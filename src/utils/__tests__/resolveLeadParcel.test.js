@@ -123,7 +123,16 @@ describe('resolveLeadParcelAtLocation', () => {
     vi.clearAllMocks()
   })
 
-  it('uses a tile hit with owner without calling LandRecords WFS/WMS', async () => {
+  it('replaces a stale tile owner with the live LandRecords owner', async () => {
+    fetchLandRecordsParcel.mockResolvedValue({
+      parcelId: '20832----1----1',
+      properties: {
+        PROP_ID: '20832----1----1',
+        OWNER_NAME: 'CURRENT OWNER',
+        SITUS_ADDR: 'WRONG ST',
+        MAIL_ADDR: '615 NE MCALISTER RD',
+      },
+    })
     const tileParcel = {
       id: '20832----1----1',
       lrid: 'a1474373-2523-bfc6-8ec9-78eecd8d18d7',
@@ -133,7 +142,7 @@ describe('resolveLeadParcelAtLocation', () => {
         SITUS_CITY: 'Burleson',
         SITUS_STATE: 'TX',
         SITUS_ZIP: '76028',
-        OWNER_NAME: 'MANESS, TINA S',
+        OWNER_NAME: 'PRIOR OWNER',
       },
     }
 
@@ -142,8 +151,35 @@ describe('resolveLeadParcelAtLocation', () => {
       tileParcel,
     })
 
-    expect(fetchLandRecordsParcel).not.toHaveBeenCalled()
+    expect(fetchLandRecordsParcel).toHaveBeenCalled()
     expect(result?.id).toBe('20832----1----1')
+    expect(result?.properties?.OWNER_NAME).toBe('CURRENT OWNER')
+    expect(result?.properties?.SITUS_ADDR).toBe('615 NE MCALISTER RD')
+    expect(result?.address).toContain('615 NE MCALISTER RD')
+  })
+
+  it('keeps the tile owner when LandRecords returns no owner', async () => {
+    fetchLandRecordsParcel.mockResolvedValue(null)
+    const tileParcel = {
+      id: '20832----1----1',
+      lrid: 'a1474373-2523-bfc6-8ec9-78eecd8d18d7',
+      properties: {
+        PROP_ID: '20832----1----1',
+        SITUS_ADDR: '615 NE MCALISTER RD',
+        SITUS_CITY: 'Burleson',
+        SITUS_STATE: 'TX',
+        SITUS_ZIP: '76028',
+        OWNER_NAME: 'CURRENT OWNER',
+      },
+    }
+
+    const result = await resolveLeadParcelAtLocation(32.566, -97.33, {
+      lrid: tileParcel.lrid,
+      tileParcel,
+    })
+
+    expect(fetchLandRecordsParcel).toHaveBeenCalled()
+    expect(result?.properties?.OWNER_NAME).toBe('CURRENT OWNER')
     expect(result?.address).toContain('615 NE MCALISTER RD')
   })
 

@@ -87,4 +87,41 @@ describe('mergeParcelProperties', () => {
     expect(merged.OWNER_NAME).toBe('JANE DOE')
     expect(merged.MKT_VAL).toBe(100)
   })
+
+  it('replaces a cached tile owner with the live assessor owner', () => {
+    const merged = mergeParcelProperties(
+      {
+        PROP_ID: 'aaa',
+        SITUS_ADDR: '123 MAIN',
+        OWNER_NAME: 'PRIOR OWNER',
+        MAIL_ADDR: '9 OLD RD',
+        MKT_VAL: 100000,
+      },
+      {
+        PROP_ID: 'aaa',
+        SITUS_ADDR: 'WRONG ST',
+        OWNER_NAME: 'CURRENT OWNER',
+        MAIL_ADDR: '123 MAIN',
+        MKT_VAL: 250000,
+        SALE_DATE: '2021-04-01',
+        LAST_UPDATED: '2026-10-01',
+      },
+    )
+    expect(merged.SITUS_ADDR).toBe('123 MAIN')
+    expect(merged.OWNER_NAME).toBe('CURRENT OWNER')
+    expect(merged.MAIL_ADDR).toBe('123 MAIN')
+    expect(merged.MKT_VAL).toBe(250000)
+    expect(merged.SALE_DATE).toBe('2021-04-01')
+    expect(merged.LAST_UPDATED).toBe('2026-10-01')
+  })
+
+  it('keeps the tile owner when the live record has no owner', () => {
+    const merged = mergeParcelProperties(
+      { OWNER_NAME: 'CURRENT OWNER', SITUS_ADDR: '123 MAIN' },
+      { OWNER_NAME: '', SITUS_ADDR: 'WRONG ST', MKT_VAL: 10 },
+    )
+    expect(merged.OWNER_NAME).toBe('CURRENT OWNER')
+    expect(merged.SITUS_ADDR).toBe('123 MAIN')
+    expect(merged.MKT_VAL).toBe(10)
+  })
 })

@@ -198,10 +198,26 @@ export function mapProperties(raw) {
   return canonical
 }
 
-/** True when the tile already has an owner — skip WFS. Address-only tiles do not count. */
+/** True when a parcel record already has an owner name. Address-only tiles do not count. */
 export function tileHasOwnerName(properties = {}) {
   return !!String(properties.OWNER_NAME || properties.OWNER || properties.OWNERNME1 || '').trim()
 }
+
+/**
+ * Assessor fields that change when a property sells or is reassessed.
+ * Vector tiles include `ownername` but are cached for up to 90 days and do
+ * not carry the source `updated` date, so a live LandRecords record replaces
+ * them. Situs stays on the tile: that is the polygon the user tapped.
+ */
+const LIVE_ASSESSOR_KEYS = new Set([
+  'OWNER_NAME', 'OWNER', 'OWNERNME1', 'MAIL_OWNER', 'OWNER_TYPE', 'PARCEL_TYPE',
+  'MAIL_ADDR', 'MAIL_CITY', 'MAIL_STATE', 'MAIL_ZIP',
+  'SALE_PRICE', 'SALE_DATE', 'PRIOR_SALE_PRICE', 'PRIOR_SALE_DATE',
+  'MKT_VAL', 'LAND_VAL', 'IMPR_VAL', 'AG_VAL',
+  'TAX_YEAR', 'TAX_ACCT', 'HOMESTEAD_EXEMPTION',
+  'LAST_UPDATED',
+  'DPV_MATCH', 'DPV_NOTES',
+])
 
 export function formatAssessorCurrency(value) {
   if (value == null || value === '') return ''
@@ -210,12 +226,18 @@ export function formatAssessorCurrency(value) {
   return `$${num.toLocaleString()}`
 }
 
-/** Fill empty tile fields from a matching WFS/WMS record — never overwrite situs. */
+/**
+ * Fill empty tile fields from a matching WFS/WMS record.
+ * Never overwrite situs. Live assessor fields (owner, mailing address, sale,
+ * value) replace the tile snapshot when the live record has a value, so a
+ * cached tile cannot keep showing a previous owner.
+ */
 export function mergeParcelProperties(base = {}, extra = {}) {
   const out = { ...base }
   for (const [k, v] of Object.entries(extra || {})) {
     if (v == null || v === '') continue
-    if (out[k] == null || out[k] === '') out[k] = v
+    const missing = out[k] == null || out[k] === ''
+    if (missing || LIVE_ASSESSOR_KEYS.has(k)) out[k] = v
   }
   return out
 }

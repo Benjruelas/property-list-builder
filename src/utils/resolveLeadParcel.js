@@ -1,5 +1,5 @@
 import { fetchLandRecordsParcel } from './fetchLandRecordsParcel'
-import { resolveParcelId, mergeParcelProperties, tileHasOwnerName } from './parcelPropertyMap'
+import { resolveParcelId, mergeParcelProperties } from './parcelPropertyMap'
 import { getFullAddress } from './dealPipeline'
 import { buildLeadPrefillFromParcel } from './leads'
 import { geocodeAddressForLead } from './geocodeAddress'
@@ -40,21 +40,13 @@ export function parcelDataFromTileHit(tileHit, lat, lng) {
   return parcelData
 }
 
-function tileHitHasAssessorData(tileParcel) {
-  return tileHasOwnerName(tileParcel?.properties)
-}
-
 /**
  * Resolve assessor parcel at coordinates.
- * Use rich vector-tile hits first — LandRecords WFS/WMS coverage can lag tiles
- * and 404 in counties that still paint on the map.
+ * Always ask LandRecords for the live owner. Cached vector tiles keep
+ * ownername long after a sale. If the lookup 404s, the tile owner remains.
  */
 export async function resolveLeadParcelAtLocation(lat, lng, { lrid, signal, tileParcel } = {}) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
-
-  if (tileHitHasAssessorData(tileParcel)) {
-    return parcelDataFromTileHit(tileParcel, lat, lng)
-  }
 
   const result = await fetchLandRecordsParcel({ lat, lng, lrid, signal })
   const fromApi = parcelDataFromLandRecords(result, lat, lng)

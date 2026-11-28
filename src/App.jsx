@@ -33,7 +33,7 @@ import { fetchLists, updateList, deleteList, validateShareEmail } from './utils/
 import { fetchPipelines, createPipeline, updatePipeline, deletePipeline, validateShareEmail as validatePipelineShareEmail, canAddDealsToPipeline, canAddLeadsToPipeline, localPipelineMigrationKey, pipelinesUserCanWorkIn } from './utils/pipelines'
 import { auth } from './config/firebase'
 import { skipTraceParcels, pollSkipTraceJobUntilComplete, saveSkipTracedParcel, saveSkipTracedParcels, getSkipTracedParcel, isParcelSkipTraced, deleteSkipTracedParcel, buildSkipTraceRequest } from './utils/skipTrace'
-import { resolveParcelId, mergeParcelProperties, tileHasOwnerName, formatAssessorCurrency } from './utils/parcelPropertyMap'
+import { resolveParcelId, mergeParcelProperties, formatAssessorCurrency } from './utils/parcelPropertyMap'
 import { resolveParcelCenter } from './utils/parcelGeometry'
 import { resolveLeadParcelAtLocation, parcelDataFromLandRecords } from './utils/resolveLeadParcel'
 import { addParcelToSkipTracedList, addListToSkipTracedList } from './utils/skipTracedList'
@@ -2674,11 +2674,13 @@ function App() {
 
     const tileDisplay = resolveParcelDisplayAddress(tileProperties)
     const hasStreet = tileDisplay.hasStreetAddress
-    const needsEnrichment = !tileHasOwnerName(tileProperties)
+    // Tiles ship ownername, but R2 holds them for 90 days and they omit the
+    // source updated date. Always reconcile with the live assessor record so
+    // a long-owned property is not left on the previous owner.
     const buildTileParcelData = () => ({
       id: tileParcelId,
       properties: tileProperties,
-      address: hasStreet ? tileDisplay.title : (needsEnrichment ? 'Loading…' : tileDisplay.title),
+      address: hasStreet ? tileDisplay.title : 'Loading…',
       addressDisplay: hasStreet ? tileDisplay : undefined,
       lat: parcelCenter.lat,
       lng: parcelCenter.lng,
@@ -2793,8 +2795,8 @@ function App() {
             })
             return newMap
           })
-          // Tile may have situs but no owner — still hit /api/parcel to fill assessor fields.
-          if (needsEnrichment) loadLandRecordsParcel()
+          // Live assessor record replaces a cached tile owner.
+          loadLandRecordsParcel()
         }
         return newSet
       })
@@ -2813,7 +2815,7 @@ function App() {
         presentParcelOnMap(data)
       }
 
-      if (needsEnrichment) loadLandRecordsParcel(presentWhenCentered)
+      loadLandRecordsParcel(presentWhenCentered)
 
       if (parcelRecenterTimerRef.current) clearTimeout(parcelRecenterTimerRef.current)
       centerMapOnParcel({
