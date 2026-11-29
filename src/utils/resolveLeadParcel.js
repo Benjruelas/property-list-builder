@@ -1,5 +1,4 @@
 import { fetchLandRecordsParcel } from './fetchLandRecordsParcel'
-import { preferFresherAssessor } from './parcelHit'
 import { resolveParcelId, mergeParcelProperties } from './parcelPropertyMap'
 import { getFullAddress } from './dealPipeline'
 import { buildLeadPrefillFromParcel } from './leads'
@@ -46,14 +45,10 @@ export function parcelDataFromTileHit(tileHit, lat, lng) {
  * Always ask LandRecords for the live owner. Cached vector tiles keep
  * ownername long after a sale. If the lookup 404s, the tile owner remains.
  */
-export async function resolveLeadParcelAtLocation(lat, lng, { lrid, alternateLrid, signal, tileParcel } = {}) {
+export async function resolveLeadParcelAtLocation(lat, lng, { lrid, signal, tileParcel } = {}) {
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
 
-  const primary = await fetchLandRecordsParcel({ lat, lng, lrid, signal })
-  const secondary = alternateLrid && alternateLrid !== lrid
-    ? await fetchLandRecordsParcel({ lat, lng, lrid: alternateLrid, signal })
-    : null
-  const result = preferFresherAssessor(primary, secondary)
+  const result = await fetchLandRecordsParcel({ lat, lng, lrid, signal })
   const fromApi = parcelDataFromLandRecords(result, lat, lng)
   if (fromApi && tileParcel?.properties) {
     return parcelDataFromTileHit({

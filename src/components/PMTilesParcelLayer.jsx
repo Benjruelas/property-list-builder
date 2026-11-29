@@ -1,11 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { mapProperties } from '@/utils/parcelPropertyMap'
-import {
-  pickParcelHit,
-  alternateLridForHit,
-  legacyLridsCoveredByCurrent,
-  lineOpacityHidingDuplicates,
-} from '@/utils/parcelHit'
 import { parcelTileUrl } from '@/config/mapProviders'
 import {
   PARCEL_SOURCE_MIN_ZOOM,
@@ -165,6 +159,38 @@ const LIST_HIGHLIGHT_COLORS = [
   '#06b6d4', '#f43f5e', '#8b5cf6', '#10b981', '#0ea5e9',
   '#d946ef', '#ea580c', '#2563eb', '#16a34a', '#db2777',
 ]
+
+/** Smallest bbox area first — when polygons overlap at a tap, MapLibre returns arbitrary order; pick the smallest footprint. */
+function approxBBoxArea(geometry) {
+  if (!geometry?.coordinates) return Infinity
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  const scan = (coords) => {
+    if (typeof coords[0] === 'number') {
+      const x = coords[0]
+      const y = coords[1]
+      minX = Math.min(minX, x)
+      maxX = Math.max(maxX, x)
+      minY = Math.min(minY, y)
+      maxY = Math.max(maxY, y)
+    } else {
+      for (const c of coords) scan(c)
+    }
+  }
+  scan(geometry.coordinates)
+  if (minX === Infinity) return Infinity
+  const w = maxX - minX
+  const h = maxY - minY
+  return w * h
+}
+
+function pickBestFeature(features) {
+  if (!features?.length) return null
+  if (features.length === 1) return features[0]
+  return [...features].sort((a, b) => approxBBoxArea(a.geometry) - approxBBoxArea(b.geometry))[0]
+}
 
 function pidMatch(pid) {
   const id = String(pid)
@@ -351,8 +377,6 @@ export function PMTilesParcelLayer({
   const parcelIdToFeatureStateIdRef = useRef(new Map())
   /** promoteId target (lrid) for clicked feature-state — survives tile reloads */
   const clickedFeatureIdRef = useRef(null)
-  /** parcel_us lrids whose outline is hidden because `parcels` already draws that lot. */
-  const duplicateLridsRef = useRef(new Set())
   /** promoteId → status hex currently applied via feature-state */
   const leadFeatureStateRef = useRef(new Map())
   const leadParcelColorsRef = useRef(null)
@@ -434,12 +458,8 @@ export function PMTilesParcelLayer({
         if (!map.getLayer(fillId)) continue
         map.setPaintProperty(fillId, 'fill-color',
           buildFillColorExpression(clicked, idxMap, color))
-        map.setPaintProperty(fillId, 'fill-opacity', [
-          'case',
-          ['boolean', ['feature-state', 'duplicate'], false],
-          0,
-          buildFillOpacityExpression(clicked, idxMap),
-        ])
+        map.setPaintProperty(fillId, 'fill-opacity',
+          buildFillOpacityExpression(clicked, idxMap))
       }
       for (const lineId of PARCEL_LINE_LAYERS) {
         if (!map.getLayer(lineId)) continue
@@ -448,7 +468,7 @@ export function PMTilesParcelLayer({
         map.setPaintProperty(lineId, 'line-width',
           buildWidthExpression(clicked, idxMap))
         map.setPaintProperty(lineId, 'line-opacity',
-          lineOpacityHidingDuplicates(opacityRef.current ?? 80))
+          (opacityRef.current ?? 80) / 100)
       }
       map.triggerRepaint()
     } catch { /* ignore if layers not ready */ }
@@ -703,41 +723,8 @@ export function PMTilesParcelLayer({
     // Keep prior name as alias — move/zoom/idle handlers still call this.
     const refreshLabels = refreshViewportOverlays
 
-    function hideDuplicateOutlines() {
-      if (cancelled) return
-      let features = []
-      try {
-        if (map.getZoom() < PARCEL_LAYER_MIN_ZOOM) return
-        features = map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS })
-      } catch {
-        return
-      }
-      const hide = new Set(legacyLridsCoveredByCurrent(features))
-      const prev = duplicateLridsRef.current
-      for (const id of prev) {
-        if (hide.has(id)) continue
-        try {
-          map.setFeatureState(
-            { source: SOURCE_ID, sourceLayer: 'parcel_us', id },
-            { duplicate: false },
-          )
-        } catch { /* tile dropped */ }
-      }
-      // Re-apply after tile reloads; feature-state does not survive a dropped tile.
-      for (const id of hide) {
-        try {
-          map.setFeatureState(
-            { source: SOURCE_ID, sourceLayer: 'parcel_us', id },
-            { duplicate: true },
-          )
-        } catch { /* tile not ready */ }
-      }
-      duplicateLridsRef.current = hide
-    }
-
     function scheduleLabelRefreshAfterMove() {
       refreshLabels()
-      hideDuplicateOutlines()
       reapplyClickedHighlightRef.current?.()
       reapplySelectedFeatureStatesRef.current?.()
       syncLeadFeatureStatesRef.current?.()
@@ -745,7 +732,6 @@ export function PMTilesParcelLayer({
       idleLabelHandler = () => {
         idleLabelHandler = null
         refreshLabels()
-        hideDuplicateOutlines()
         syncLeadFeatureStatesRef.current?.()
       }
       map.once('idle', idleLabelHandler)
@@ -792,7 +778,6 @@ export function PMTilesParcelLayer({
         layersAddedRef.current = true
         repaint()
         refreshLabels()
-        hideDuplicateOutlines()
         syncLeadFeatureStatesRef.current?.()
       } catch {
         layersAddedRef.current = false
@@ -830,19 +815,8 @@ export function PMTilesParcelLayer({
     // were pegging CPU/memory and could freeze the tab.
     map.on('moveend', scheduleLabelRefreshAfterMove)
     map.on('zoomend', scheduleLabelRefreshAfterMove)
-    const hideOnFirstIdle = () => {
-      if (!cancelled) hideDuplicateOutlines()
-    }
-    map.once('idle', hideOnFirstIdle)
 
     const onClick = (e) => {
-      // Both source layers listen. One tap hits each, and the second call was
-      // opening the older copy. Handle the point once.
-      const token = `${e.lngLat.lng.toFixed(5)},${e.lngLat.lat.toFixed(5)}`
-      const now = Date.now()
-      if (onClick.lastToken === token && now - onClick.lastAt < 50) return
-      onClick.lastToken = token
-      onClick.lastAt = now
       // Lead markers sit above parcels; prefer lead click over parcel popup.
       try {
         const leadHits = map.queryRenderedFeatures(e.point, {
@@ -850,15 +824,11 @@ export function PMTilesParcelLayer({
         })
         if (leadHits?.length) return
       } catch { /* lead layers may not exist */ }
-      // The layer listener only includes that layer's features. Query both
-      // so the legacy twin is visible to the picker.
-      let features = []
-      try {
-        features = map.queryRenderedFeatures(e.point, { layers: PARCEL_FILL_LAYERS })
-      } catch { /* style not ready */ }
-      if (!features?.length) features = e.features || []
+      const features = e.features?.length ? e.features : (() => {
+        try { return map.queryRenderedFeatures(e.point, { layers: PARCEL_FILL_LAYERS }) } catch { return [] }
+      })()
       if (!features?.length || !onParcelClickRef.current) return
-      const feature = pickParcelHit(features)
+      const feature = pickBestFeature(features)
       if (!feature) return
       const raw = feature.properties || {}
       const properties = mapProperties(raw)
@@ -886,7 +856,6 @@ export function PMTilesParcelLayer({
         geometry: feature.geometry,
         parcelId,
         lrid: raw.lrid || '',
-        alternateLrid: alternateLridForHit(features, feature),
       })
     }
 
@@ -905,7 +874,6 @@ export function PMTilesParcelLayer({
       if (labelUpdateTimer) clearTimeout(labelUpdateTimer)
       map.off('moveend', scheduleLabelRefreshAfterMove)
       map.off('zoomend', scheduleLabelRefreshAfterMove)
-      map.off('idle', hideOnFirstIdle)
       if (idleLabelHandler) {
         map.off('idle', idleLabelHandler)
         idleLabelHandler = null
@@ -946,7 +914,7 @@ export function PMTilesParcelLayer({
         )
       }
       if (!features.length) return null
-      const feature = pickParcelHit(features)
+      const feature = pickBestFeature(features)
       if (!feature) return null
       const raw = feature.properties || {}
       const properties = mapProperties(raw)
@@ -958,7 +926,6 @@ export function PMTilesParcelLayer({
         lat,
         lng,
         lrid: raw.lrid || raw.parcelid || '',
-        alternateLrid: alternateLridForHit(features, feature),
         geometry: feature.geometry,
       }
     } catch {
@@ -979,7 +946,6 @@ export function PMTilesParcelLayer({
         geometry: hit.geometry,
         parcelId: hit.id,
         lrid: hit.lrid,
-        alternateLrid: hit.alternateLrid || '',
       })
       return true
     }
@@ -1000,7 +966,7 @@ export function PMTilesParcelLayer({
     if (!map) return
     for (const lineId of PARCEL_LINE_LAYERS) {
       if (map.getLayer(lineId)) {
-        map.setPaintProperty(lineId, 'line-opacity', lineOpacityHidingDuplicates(opacity))
+        map.setPaintProperty(lineId, 'line-opacity', opacity / 100)
       }
     }
   }, [mapRef])
