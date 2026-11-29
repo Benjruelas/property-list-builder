@@ -7,7 +7,6 @@ import {
   transientParcelTileStatus,
 } from './_lib/parcelTileEmpty.js'
 import { landRecordsAuthHeaders, originParcelTileUrls } from './_lib/landRecordsAuth.js'
-import { prepareParcelTile } from './_lib/dedupeParcelTile.js'
 
 const TTL_MS = 90 * 24 * 60 * 60 * 1000 // 90 days
 const EMPTY_MARKER = Buffer.alloc(0)
@@ -140,28 +139,6 @@ function putToR2(key, body) {
   }))
 }
 
-/**
- * The app already in the store paints both LandRecords layers and keeps a
- * tile owner name. Rewrite each tile on the way out: one outline per lot,
- * and no ownername, so that app draws the lot once and loads the live owner.
- * The raw R2 object stays untouched. `served-v1` is the rewritten copy.
- */
-function sendPreparedTile(res, raw, servedKey) {
-  let body = raw
-  try {
-    const prepared = prepareParcelTile(raw)
-    if (prepared?.length) {
-      body = prepared
-      if (servedKey) putToR2(servedKey, body).catch((e) => console.error('R2 served-tile write error:', e.message))
-    }
-  } catch (e) {
-    console.error('parcel tile prepare failed:', e.message)
-  }
-  res.setHeader('Content-Type', 'application/x-protobuf')
-  res.setHeader('Cache-Control', TILE_CACHE_CONTROL)
-  return res.status(200).send(body)
-}
-
 export default async function handler(req, res) {
   // Map tiles can't carry a bearer token, so throttle abuse per-IP instead.
   if (await enforceIpRateLimit(req, res, { name: 'tiles', limit: 4000, windowSec: 60 })) return
@@ -175,20 +152,6 @@ export default async function handler(req, res) {
   const xi = parseInt(x, 10)
   const yi = parseInt(y, 10)
   const r2Key = `tiles/${zi}/${xi}/${yi}.pbf`
-  const servedKey = `tiles/served-v1/${zi}/${xi}/${yi}.pbf`
-
-  // Rewritten tiles (one outline, no cached owner). The installed app requests
-  // the same z/x/y, so this is what it draws without a new build.
-  try {
-    const served = await getFromR2(servedKey)
-    if (served?.length) {
-      res.setHeader('Content-Type', 'application/x-protobuf')
-      res.setHeader('Cache-Control', TILE_CACHE_CONTROL)
-      return res.status(200).send(served)
-    }
-  } catch (e) {
-    console.error('R2 served-tile read error:', e.message)
-  }
 
   // 1. Check R2 cache
   try {
@@ -198,7 +161,9 @@ export default async function handler(req, res) {
         // Empty marker — no parcels at this z/x/y (may exist on a parent zoom)
         return sendEmptyTile(res, zi)
       }
-      return sendPreparedTile(res, cached, servedKey)
+      res.setHeader('Content-Type', 'application/x-protobuf')
+      res.setHeader('Cache-Control', TILE_CACHE_CONTROL)
+      return res.status(200).send(cached)
     }
   } catch (e) {
     console.error('R2 read error (falling through to origin):', e.message)
@@ -234,7 +199,11 @@ export default async function handler(req, res) {
     return sendEmptyTile(res, zi)
   }
 
-  // 3. Keep the raw tile, and return the single-outline copy.
+  // 3. Write to R2 (fire-and-forget)
   putToR2(r2Key, buf).catch(e => console.error('R2 write error:', e.message))
-  return sendPreparedTile(res, buf, servedKey)
+
+  // 4. Return tile
+  res.setHeader('Content-Type', 'application/x-protobuf')
+  res.setHeader('Cache-Control', TILE_CACHE_CONTROL)
+  return res.status(200).send(buf)
 }
