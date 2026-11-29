@@ -4,11 +4,6 @@
     "GHSA-hq66-cqwq-w95j": "pdfjs-dist 5.x. Fix requires a major 5->6 upgrade; PDFs rendered are app-generated/user-supplied within the user's own session. Track deliberate major upgrade.",
     "GHSA-jmr9-qjv8-65gv": "extract-zip (via puppeteer-core/@puppeteer/browsers). Fix requires puppeteer-core major bump; only runs in serverless PDF rendering with trusted inputs.",
     "GHSA-7pqw-9j4j-h8q3": "extract-zip (via puppeteer-core/@puppeteer/browsers). Same trusted server-side PDF pipeline as GHSA-jmr9-qjv8-65gv; no upstream fix without puppeteer-core major bump.",
-    "GHSA-jrc7-96c5-q579": "maplibre-gl 5.x XSS sanitizer bypass. Fix requires maplibre 6.x (CSP worker path breaking change). Map content is first-party tiles and user-owned GeoJSON; track deliberate v6 migration.",
-    "GHSA-m9gg-hp2v-232j": "@grpc/grpc-js via firebase 12. @firebase/firestore pins ~1.9.0; the patched release is 1.14.5+, and npm's suggested fix downgrades firebase to 9.14.0. The client SDK does not call getAuthContext.",
-    "GHSA-c475-qrg2-pj4r": "basic-ftp via puppeteer-core's browser download (get-uri). The DoS is in Client.list() against an untrusted FTP listing. The app does not list user-supplied FTP directories. Fix requires puppeteer-core 25.",
-    "GHSA-5gmw-xhrv-c9v3": "tinypool via vitest 3, a devDependency that is not shipped. The RCE gadget needs polluted worker options inside the test runner. Fix requires vitest 5.",
-    "GHSA-85c8-ppgw-ccpr": "tinypool via vitest 3, a devDependency that is not shipped. Same test-runner gadget as GHSA-5gmw-xhrv-c9v3. Fix requires vitest 5.",
-    "GHSA-mrhx-c7xc-m3w5": "zod 3 via puppeteer-core/chromium-bidi. Memory exhaustion needs an attacker-supplied oversized schema; BiDi validates fixed internal schemas. Fix is zod 4, which chromium-bidi does not accept."
+    "GHSA-jrc7-96c5-q579": "maplibre-gl 5.x XSS sanitizer bypass. Fix requires maplibre 6.x (CSP worker path breaking change). Map content is first-party tiles and user-owned GeoJSON; track deliberate v6 migration."
   }
 }
