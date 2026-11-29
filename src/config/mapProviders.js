@@ -1,3 +1,5 @@
+import { getApiBase } from '@/utils/apiBase'
+
 /** Map style settings (Settings panel) → Google session API mapType param */
 export const MAP_STYLE_SETTINGS = ['satellite', 'street', 'hybrid']
 
@@ -10,11 +12,15 @@ export const CARTO_LABEL_TILES = {
 }
 export const CARTO_LABEL_ATTRIBUTION = '&copy; OpenStreetMap &copy; CARTO'
 
-/** Same-origin parcel vector tiles (LandRecords via R2 cache). */
+/**
+ * Parcel vector tiles (LandRecords via the API tile cache).
+ * Native builds are served from capacitor://localhost, so this must use the
+ * API host rather than window.location.origin. `v=5` drops tiles cached
+ * before duplicate outlines and cached owner names were removed.
+ */
 export function parcelTileUrl() {
-  // `v=4`: bust SW/browser caches after transient-403 / maxzoom-17 tile handling.
-  if (typeof window === 'undefined') return '/api/tiles?z={z}&x={x}&y={y}&v=4'
-  return `${window.location.origin}/api/tiles?z={z}&x={x}&y={y}&v=4`
+  const base = getApiBase().replace(/\/$/, '')
+  return `${base}/tiles?z={z}&x={x}&y={y}&v=5`
 }
 
 const MAPBOX_TOKEN = () => import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || ''

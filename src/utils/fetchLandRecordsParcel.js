@@ -1,5 +1,6 @@
 import { mapProperties, canonicalParcelId } from './parcelPropertyMap'
 import { propertiesMatchRequestedLrid } from './parcelLookup.js'
+import { resolveApiUrl } from './apiBase'
 
 /**
  * Fetch full parcel attributes from LandRecords via /api/parcel (WMS/WFS proxy).
@@ -19,7 +20,7 @@ export async function fetchLandRecordsParcel({ lat, lng, lrid, signal }) {
 
   let res
   try {
-    res = await fetch(`/api/parcel?${params}`, { signal })
+    res = await fetch(resolveApiUrl(`/api/parcel?${params}`), { signal })
   } catch (err) {
     if (err?.name === 'AbortError') throw err
     return null
