@@ -35,6 +35,7 @@ import { auth } from './config/firebase'
 import { skipTraceParcels, pollSkipTraceJobUntilComplete, saveSkipTracedParcel, saveSkipTracedParcels, getSkipTracedParcel, isParcelSkipTraced, deleteSkipTracedParcel, buildSkipTraceRequest } from './utils/skipTrace'
 import { resolveParcelId, mergeParcelProperties, formatAssessorCurrency } from './utils/parcelPropertyMap'
 import { shouldCancelInFlightParcelLookup } from './utils/parcelPopupRefresh'
+import { preferFresherAssessor } from './utils/parcelHit'
 import { resolveParcelCenter } from './utils/parcelGeometry'
 import { resolveLeadParcelAtLocation, parcelDataFromLandRecords } from './utils/resolveLeadParcel'
 import { addParcelToSkipTracedList, addListToSkipTracedList } from './utils/skipTracedList'
@@ -1769,6 +1770,7 @@ function App() {
 
     return resolveLeadParcelAtLocation(lat, lng, {
       lrid: tileHit?.lrid || '',
+      alternateLrid: tileHit?.alternateLrid || '',
       tileParcel: tileHit || null,
     })
   }, [])
@@ -2719,13 +2721,27 @@ function App() {
       parcelFetchAbortRef.current?.abort()
       const controller = new AbortController()
       parcelFetchAbortRef.current = controller
-      fetchLandRecordsParcel({
+      const primaryLrid = event.lrid || tileProperties.lrid || ''
+      const alternateLrid = event.alternateLrid && event.alternateLrid !== primaryLrid
+        ? event.alternateLrid
+        : ''
+      const primary = fetchLandRecordsParcel({
         lat: parcelCenter.lat,
         lng: parcelCenter.lng,
-        lrid: event.lrid || tileProperties.lrid || '',
+        lrid: primaryLrid,
         signal: controller.signal,
-      }).then((result) => {
+      })
+      const secondary = alternateLrid
+        ? fetchLandRecordsParcel({
+          lat: parcelCenter.lat,
+          lng: parcelCenter.lng,
+          lrid: alternateLrid,
+          signal: controller.signal,
+        })
+        : Promise.resolve(null)
+      Promise.all([primary, secondary]).then(([primaryResult, alternateResult]) => {
         if (controller.signal.aborted || currentPopupRef.current !== requestId) return
+        const result = preferFresherAssessor(primaryResult, alternateResult)
         const parcelData = applyLandRecordsParcel(result)
         if (!parcelData) {
           // WFS/WMS often 404s while tiles still paint — show the tile owner
