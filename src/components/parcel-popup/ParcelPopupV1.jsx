@@ -75,12 +75,10 @@ export function ParcelPopupV1({
             {popupData.addressSubtitle && (
               <p className="parcel-popup-card__muted text-xs truncate mt-0.5">{popupData.addressSubtitle}</p>
             )}
-            {popupData.assessorPending ? (
-              <p className="parcel-popup-card__muted text-xs truncate mt-0.5">Loading owner…</p>
-            ) : popupData.ownerName ? (
+            {popupData.ownerName && (
               <p className="parcel-popup-card__muted text-xs truncate mt-0.5">{popupData.ownerName}</p>
-            ) : null}
-            {!popupData.assessorPending && popupData.marketValue && (
+            )}
+            {popupData.marketValue && (
               <p className="parcel-popup-card__muted text-xs truncate mt-0.5">{popupData.marketValue}</p>
             )}
           </div>

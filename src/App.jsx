@@ -34,7 +34,6 @@ import { fetchPipelines, createPipeline, updatePipeline, deletePipeline, validat
 import { auth } from './config/firebase'
 import { skipTraceParcels, pollSkipTraceJobUntilComplete, saveSkipTracedParcel, saveSkipTracedParcels, getSkipTracedParcel, isParcelSkipTraced, deleteSkipTracedParcel, buildSkipTraceRequest } from './utils/skipTrace'
 import { resolveParcelId, mergeParcelProperties, formatAssessorCurrency } from './utils/parcelPropertyMap'
-import { shouldCancelInFlightParcelLookup } from './utils/parcelPopupRefresh'
 import { resolveParcelCenter } from './utils/parcelGeometry'
 import { resolveLeadParcelAtLocation, parcelDataFromLandRecords } from './utils/resolveLeadParcel'
 import { addParcelToSkipTracedList, addListToSkipTracedList } from './utils/skipTracedList'
@@ -601,16 +600,10 @@ function App() {
 
   const prevClickedParcelIdRef = useRef(clickedParcelId)
   useEffect(() => {
-    const previousParcelId = prevClickedParcelIdRef.current
-    prevClickedParcelIdRef.current = clickedParcelId
-    if (shouldCancelInFlightParcelLookup({
-      previousParcelId,
-      clickedParcelId,
-      detailsOpen: isParcelDetailsOpen,
-      inFlightId: currentPopupRef.current,
-    })) {
+    if (prevClickedParcelIdRef.current != null && clickedParcelId == null && !isParcelDetailsOpen) {
       cancelParcelPopupWork()
     }
+    prevClickedParcelIdRef.current = clickedParcelId
   }, [clickedParcelId, isParcelDetailsOpen, cancelParcelPopupWork])
   /** Viewport to restore after closing Hail Data / storm map (saved before storm zoom). */
   const hailViewportRestoreRef = useRef(null)
@@ -2613,9 +2606,6 @@ function App() {
     const currentYear = new Date().getFullYear()
     const yearBuilt = properties.YEAR_BUILT ? parseInt(properties.YEAR_BUILT) : null
     const age = yearBuilt ? currentYear - yearBuilt : null
-    // Tile owner/value can be months stale. Hide them until the live record
-    // replaces this card, instead of flashing the previous owner.
-    const assessorPending = !!data.assessorPending
     const hasSkipTraced = isParcelSkipTraced(parcelId)
     const isSkipTracingInProgress = skipTracingInProgress.has(parcelId)
     const listsWithParcel = (lists || []).filter(l => (l.parcels || []).some(p => (p.id || p) === parcelId))
@@ -2630,12 +2620,11 @@ function App() {
       popupData: {
         parcelId, lat, lng, address,
         addressSubtitle: display.subtitle || '',
-        assessorDataLimited: !isLoading && !assessorPending && !display.hasStreetAddress,
-        assessorPending,
-        ownerName: assessorPending ? '' : (properties.OWNER_NAME || ''),
-        marketValue: assessorPending ? '' : formatAssessorCurrency(properties.MKT_VAL),
-        age: assessorPending ? null : age,
-        ownerOccupied: assessorPending ? null : computeOwnerOccupied(properties),
+        assessorDataLimited: !isLoading && !display.hasStreetAddress,
+        ownerName: properties.OWNER_NAME || '',
+        marketValue: formatAssessorCurrency(properties.MKT_VAL),
+        age,
+        ownerOccupied: computeOwnerOccupied(properties),
         listNames: listsWithParcel.map(l => l.name),
         hasSkipTraced, isSkipTracing: isSkipTracingInProgress,
       },
@@ -2688,14 +2677,13 @@ function App() {
     // Tiles ship ownername, but R2 holds them for 90 days and they omit the
     // source updated date. Always reconcile with the live assessor record so
     // a long-owned property is not left on the previous owner.
-    const buildTileParcelData = (assessorPending = true) => ({
+    const buildTileParcelData = () => ({
       id: tileParcelId,
       properties: tileProperties,
       address: hasStreet ? tileDisplay.title : 'Loading…',
       addressDisplay: hasStreet ? tileDisplay : undefined,
       lat: parcelCenter.lat,
       lng: parcelCenter.lng,
-      assessorPending,
     })
 
     const applyLandRecordsParcel = (result) => {
@@ -2711,7 +2699,6 @@ function App() {
         addressDisplay: display,
         lat: parcelCenter.lat,
         lng: parcelCenter.lng,
-        assessorPending: false,
       }
     }
 
@@ -2728,30 +2715,31 @@ function App() {
         if (controller.signal.aborted || currentPopupRef.current !== requestId) return
         const parcelData = applyLandRecordsParcel(result)
         if (!parcelData) {
-          // WFS/WMS often 404s while tiles still paint — show the tile owner
-          // only after the live lookup fails, and drop "Loading…".
-          const fallback = {
-            ...buildTileParcelData(false),
-            address: hasStreet ? tileDisplay.title : (tileDisplay.title || 'Parcel'),
-            addressDisplay: tileDisplay.hasStreetAddress ? tileDisplay : {
-              ...tileDisplay,
-              title: tileDisplay.title || 'Parcel',
-            },
-          }
-          if (isMultiSelectActive) {
-            setSelectedParcelsData((prevData) => {
-              if (!prevData.has(tileParcelId)) return prevData
-              const newMap = new Map(prevData)
-              newMap.set(tileParcelId, {
-                id: fallback.id,
-                properties: fallback.properties,
-                latlng: parcelCenter,
-                address: fallback.address,
+          // WFS/WMS often 404s while tiles still paint — keep tile attrs, drop "Loading…".
+          if (!hasStreet) {
+            const fallback = {
+              ...buildTileParcelData(),
+              address: tileDisplay.title || 'Parcel',
+              addressDisplay: tileDisplay.hasStreetAddress ? tileDisplay : {
+                ...tileDisplay,
+                title: tileDisplay.title || 'Parcel',
+              },
+            }
+            if (isMultiSelectActive) {
+              setSelectedParcelsData((prevData) => {
+                if (!prevData.has(tileParcelId)) return prevData
+                const newMap = new Map(prevData)
+                newMap.set(tileParcelId, {
+                  id: fallback.id,
+                  properties: fallback.properties,
+                  latlng: parcelCenter,
+                  address: fallback.address,
+                })
+                return newMap
               })
-              return newMap
-            })
-          } else {
-            onParcelReady?.(fallback)
+            } else {
+              onParcelReady?.(fallback)
+            }
           }
           return
         }
@@ -2773,14 +2761,13 @@ function App() {
         }
       }).catch((err) => {
         if (err?.name === 'AbortError') return
-        onParcelReady?.({
-          ...buildTileParcelData(false),
-          address: hasStreet ? tileDisplay.title : (tileDisplay.title || 'Parcel'),
-          addressDisplay: tileDisplay.hasStreetAddress ? tileDisplay : {
-            ...tileDisplay,
-            title: tileDisplay.title || 'Parcel',
-          },
-        })
+        if (!hasStreet) {
+          onParcelReady?.({
+            ...buildTileParcelData(),
+            address: tileDisplay.title || 'Parcel',
+            addressDisplay: tileDisplay,
+          })
+        }
       })
     }
 
