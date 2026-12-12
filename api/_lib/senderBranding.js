@@ -82,12 +82,21 @@ export function normalizeEmailBranding(input) {
 /**
  * @param {{ uid: string, email?: string }} user
  */
+export function senderDisplayName({ profileName = '', displayName = '', email = '' } = {}) {
+  const profile = String(profileName || '').trim()
+  const account = String(displayName || '').trim()
+  const emailLocal = String(email || '').split('@')[0] || ''
+  return profile || account || emailLocal || 'Your representative'
+}
+
 export async function resolveSenderBranding(user) {
   const data = await getUserDataBlob(user.uid)
   const appSettings = data?.appSettings || {}
-  const profileName = (appSettings?.profile?.displayName || '').trim()
-  const emailLocal = (user.email || '').split('@')[0] || ''
-  const senderName = profileName || emailLocal || 'Your representative'
+  const senderName = senderDisplayName({
+    profileName: appSettings?.profile?.displayName,
+    displayName: user.displayName,
+    email: user.email,
+  })
 
   const allTeams = await getAllTeams()
   const userTeams = loadTeamsForUser(allTeams, user.uid)
