@@ -24,6 +24,9 @@ let guardTarget = null
 let pageTeardownInstalled = false
 let pageTeardownHandler = null
 let pageTeardownTarget = null
+let pageErrorInstalled = false
+let pageErrorHandler = null
+let pageErrorTarget = null
 
 export function authSessionGeneration() {
   return sessionGeneration
@@ -51,6 +54,12 @@ export function isAbortLikeError(error) {
 
 export function isIgnoredAuthSessionError(error, now = Date.now()) {
   if (now > ignoreAuthErrorsUntil) return false
+  return isAbortLikeError(error)
+}
+
+/** Boot loaders should drop the result instead of logging or rethrowing. */
+export function shouldIgnoreBootLoadError(error) {
+  if (isAuthSessionSignedOut() || isTeardownSilenceOpen() || isIgnoredAuthSessionError(error)) return true
   return isAbortLikeError(error)
 }
 
@@ -227,6 +236,20 @@ function installAuthSessionGuard(target) {
     event.stopImmediatePropagation?.()
   }
   windowObj.addEventListener('unhandledrejection', guardHandler, true)
+  installPageErrorSilence(windowObj)
+}
+
+function installPageErrorSilence(windowObj) {
+  if (!windowObj || pageErrorInstalled || typeof windowObj.addEventListener !== 'function') return
+  pageErrorInstalled = true
+  pageErrorTarget = windowObj
+  pageErrorHandler = (event) => {
+    const message = event?.message || event?.error
+    if (!isWebKitFetchConsoleNoise(message) && !shouldSilenceSessionRejection(event?.error)) return
+    event.preventDefault?.()
+    event.stopImmediatePropagation?.()
+  }
+  windowObj.addEventListener('error', pageErrorHandler, true)
 }
 
 function installPageTeardownSilence(target) {
@@ -272,6 +295,12 @@ export function uninstallAuthSessionFetch(target = globalThis) {
   pageTeardownHandler = null
   pageTeardownTarget = null
   pageTeardownInstalled = false
+  if (pageErrorTarget && pageErrorHandler) {
+    pageErrorTarget.removeEventListener('error', pageErrorHandler, true)
+  }
+  pageErrorHandler = null
+  pageErrorTarget = null
+  pageErrorInstalled = false
   restoreSignOutConsoleFilter(target)
   installed = false
 }
@@ -285,6 +314,7 @@ export function resetAuthSessionForTests(target = globalThis) {
   sessionGeneration = 0
   guardInstalled = false
   pageTeardownInstalled = false
+  pageErrorInstalled = false
   if (!sessionController.signal.aborted) sessionController.abort()
   sessionController = new AbortController()
 }

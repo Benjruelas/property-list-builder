@@ -28,6 +28,7 @@ import { ShareResourceDialog } from '../ShareResourceDialog'
 import { VISIBILITY, normalizeResourceVisibility } from '@/utils/access'
 import { OptionsMenuDropdown, OptionsMenuItem } from '../ui/OptionsMenuDropdown'
 import { cn } from '@/lib/utils'
+import { shouldIgnoreBootLoadError } from '@/utils/authSession'
 import {
   fetchTemplates,
   createTemplate,
@@ -167,6 +168,7 @@ export function FormsPanel({
       const list = await fetchTemplates(getToken)
       setTemplates(list)
     } catch (e) {
+      if (shouldIgnoreBootLoadError(e)) return
       if (!silent) showToast(e.message || 'Failed to load form templates', 'error')
     } finally {
       if (!silent) setLoading(false)
