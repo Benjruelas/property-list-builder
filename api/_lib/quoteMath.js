@@ -46,7 +46,7 @@ export function quoteTaxError(taxRate) {
   if (taxRate === undefined || taxRate === null || taxRate === '') return null
   if (!isPlainNumber(taxRate)) return 'Tax rate must be a number'
   const n = parseQuoteAmount(taxRate)
-  if (n < 0 || n > 100) return 'Tax rate must be between 0 and 100'
+  if (n < 0 || n >= 100) return 'Tax rate must be from 0 up to but not including 100'
   return null
 }
 
