@@ -319,3 +319,75 @@ export async function watchLocation(onPosition, onError) {
     navigator.geolocation.clearWatch(id)
   }
 }
+
+/**
+ * One location watch that can be torn down and started again.
+ * Recording start and app resume call restart() so a watch that began
+ * before the device had a fix is not left running for the rest of the process.
+ */
+export function createLocationWatchController({
+  isNative,
+  hasFix,
+  seed,
+  onPosition,
+  onError,
+}) {
+  let generation = 0
+  let stop = null
+  let stopped = false
+  let running = false
+  let pending = false
+
+  async function startOnce() {
+    const gen = ++generation
+    const previous = stop
+    stop = null
+    try { previous?.() } catch { /* already stopped */ }
+    if (stopped || gen !== generation) return
+    const next = await startLocationUpdates({
+      isNative,
+      hasFix: Boolean(typeof hasFix === 'function' ? hasFix() : hasFix),
+      seed,
+      onPosition: (position) => {
+        if (stopped || gen !== generation) return
+        onPosition?.(position)
+      },
+      onError: (error) => {
+        if (stopped || gen !== generation) return
+        onError?.(error)
+      },
+    })
+    if (stopped || gen !== generation) {
+      try { next?.() } catch { /* ignore */ }
+      return
+    }
+    stop = next
+  }
+
+  return {
+    async restart() {
+      if (stopped) return
+      if (running) {
+        pending = true
+        return
+      }
+      running = true
+      try {
+        do {
+          pending = false
+          await startOnce()
+        } while (pending && !stopped)
+      } finally {
+        running = false
+      }
+    },
+    stop() {
+      stopped = true
+      generation += 1
+      pending = false
+      const previous = stop
+      stop = null
+      try { previous?.() } catch { /* ignore */ }
+    },
+  }
+}

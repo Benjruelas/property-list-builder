@@ -59,9 +59,14 @@ import {
   requestLocationAccess,
   shouldProbeLocationOnStartup,
   syncLocationAccessAttained,
-  startLocationUpdates,
+  createLocationWatchController,
 } from './utils/geolocation'
-import { describePathStop } from './utils/pathRecording'
+import {
+  createRecordingGpsSession,
+  describePathStop,
+  resumeRestartsLocationWatch,
+  WAITING_FOR_GPS,
+} from './utils/pathRecording'
 import { panelLazy, prefetchPanel, prefetchAllPanels } from './utils/panelChunks'
 import { useStickyPanelMount } from './hooks/useStickyPanelMount'
 import { useLazyPanelReady } from './hooks/useLazyPanelReady'
@@ -556,6 +561,7 @@ function App() {
   const [dealPipelineAddTaskKey, setDealPipelineAddTaskKey] = useState(0)
   const [dealPipelineAddTaskParcelId, setDealPipelineAddTaskParcelId] = useState(null)
   const [isPathTrackingActive, setIsPathTrackingActive] = useState(false)
+  const [pathGpsWaiting, setPathGpsWaiting] = useState(false)
   const [isMapSearchOpen, setIsMapSearchOpen] = useState(false)
   const [paths, setPaths] = useState([])
   const pathColorMap = useMemo(() => buildPathColorMap(paths), [paths])
@@ -582,6 +588,7 @@ function App() {
     applyUiTheme(getUiThemeFromSettings(settings))
   }, [settings.uiTheme])
   const pathTrackerRef = useRef(null)
+  const locationWatchRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const mapRef = useRef(null)
   const parcelLayerRef = useRef(null)
@@ -1055,17 +1062,18 @@ function App() {
     }
 
     let cancelled = false
-    let stopWatching = null
     let lastUpdateTime = 0
     const UPDATE_THROTTLE_MS = 1000
 
     const applyPosition = (position) => {
+      const at = Date.now()
       setCurrentUserLocation({
         lat: position.coords.latitude,
         lng: position.coords.longitude,
         accuracy: position.coords.accuracy,
+        at,
       })
-      lastUpdateTime = Date.now()
+      lastUpdateTime = at
     }
 
     const seedInitialFix = async () => {
@@ -1084,67 +1092,117 @@ function App() {
       }
     }
 
-    const start = async () => {
-      try {
-        stopWatching = await startLocationUpdates({
-          isNative: isNativeApp(),
-          hasFix: Boolean(getUserLocation()),
-          seed: seedInitialFix,
-          onError: (error) => {
-          if (isLocationPermissionDenied(error)) {
-            setLocationPermission(LOCATION_PERMISSION.DENIED)
-            return
-          }
-          // POSITION_UNAVAILABLE is common on desktops without a current fix.
-          if (error?.code !== 2) console.warn('Error watching location:', error)
-          },
-          onPosition: (position) => {
-          if (cancelled) return
-          const now = Date.now()
-          if (now - lastUpdateTime < UPDATE_THROTTLE_MS) return
-
-          const location = {
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
-            accuracy: position.coords.accuracy,
-          }
-
-          const prevLocation = getUserLocation()
-          if (!prevLocation) {
-            lastUpdateTime = now
-            setCurrentUserLocation(location)
-            return
-          }
-
-          const latDiff = Math.abs(location.lat - prevLocation.lat)
-          const lngDiff = Math.abs(location.lng - prevLocation.lng)
-          const distanceMeters = Math.sqrt(
-            Math.pow(latDiff * 111000, 2) +
-            Math.pow(lngDiff * 111000 * Math.cos(location.lat * Math.PI / 180), 2)
-          )
-
-          if (distanceMeters >= 2) {
-            lastUpdateTime = now
-            setCurrentUserLocation(location)
-          }
-        },
-        })
-        if (cancelled) stopWatching?.()
-      } catch (error) {
+    const controller = createLocationWatchController({
+      isNative: isNativeApp(),
+      hasFix: () => Boolean(getUserLocation()),
+      seed: seedInitialFix,
+      onError: (error) => {
         if (isLocationPermissionDenied(error)) {
           setLocationPermission(LOCATION_PERMISSION.DENIED)
-        } else {
-          console.warn('Unable to watch location:', error)
+          return
         }
+        // POSITION_UNAVAILABLE is common on desktops without a current fix.
+        if (error?.code !== 2) console.warn('Error watching location:', error)
+      },
+      onPosition: (position) => {
+        if (cancelled) return
+        const now = Date.now()
+        if (now - lastUpdateTime < UPDATE_THROTTLE_MS) return
+
+        const location = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          at: now,
+        }
+
+        const prevLocation = getUserLocation()
+        if (!prevLocation) {
+          lastUpdateTime = now
+          setCurrentUserLocation(location)
+          return
+        }
+
+        const latDiff = Math.abs(location.lat - prevLocation.lat)
+        const lngDiff = Math.abs(location.lng - prevLocation.lng)
+        const distanceMeters = Math.sqrt(
+          Math.pow(latDiff * 111000, 2) +
+          Math.pow(lngDiff * 111000 * Math.cos(location.lat * Math.PI / 180), 2)
+        )
+
+        if (distanceMeters >= 2) {
+          lastUpdateTime = now
+          setCurrentUserLocation(location)
+        }
+      },
+    })
+    locationWatchRef.current = controller
+    void controller.restart().catch((error) => {
+      if (cancelled) return
+      if (isLocationPermissionDenied(error)) {
+        setLocationPermission(LOCATION_PERMISSION.DENIED)
+      } else {
+        console.warn('Unable to watch location:', error)
       }
-    }
-    void start()
+    })
 
     return () => {
       cancelled = true
-      stopWatching?.()
+      controller.stop()
+      if (locationWatchRef.current === controller) locationWatchRef.current = null
     }
   }, [permissionsReady, locationPermission, currentUser])
+
+  // A watch started before the first fix can stay silent for the life of the
+  // process. Resume and a new recording both tear it down and start another.
+  useEffect(() => {
+    if (!currentUser || locationPermission !== LOCATION_PERMISSION.GRANTED) return undefined
+    let cancelled = false
+    let removeCapacitor = () => {}
+
+    const restartIfResumed = (state) => {
+      if (!resumeRestartsLocationWatch(state)) return
+      void locationWatchRef.current?.restart()
+    }
+    const onVisibility = () => {
+      restartIfResumed({ visibilityState: document.visibilityState })
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    if (isNativeApp()) {
+      import('@capacitor/app').then(({ App: CapApp }) => {
+        if (cancelled) return
+        CapApp.addListener('appStateChange', ({ isActive }) => {
+          restartIfResumed({ isActive })
+        }).then((handle) => {
+          if (cancelled) handle.remove()
+          else removeCapacitor = () => { handle.remove() }
+        }).catch(() => {})
+      }).catch(() => {})
+    }
+
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', onVisibility)
+      removeCapacitor()
+    }
+  }, [currentUser, locationPermission])
+
+  useEffect(() => {
+    if (!isPathTrackingActive) {
+      setPathGpsWaiting(false)
+      return undefined
+    }
+    const session = createRecordingGpsSession({
+      restartWatch: () => locationWatchRef.current?.restart(),
+      subscribeLocation: subscribeUserLocation,
+      onWaiting: (waiting, meta) => {
+        setPathGpsWaiting(waiting)
+        if (meta?.recreated) showToast(WAITING_FOR_GPS, 'info')
+      },
+    })
+    return () => session.stop()
+  }, [isPathTrackingActive])
 
   // Load user data (deal pipeline, leads, tasks, notes, skip traced, etc.) when signed in
   useEffect(() => {
@@ -4639,6 +4697,7 @@ function App() {
           handleTogglePathTracking()
         }}
         isPathTrackingActive={isPathTrackingActive}
+        pathGpsWaiting={pathGpsWaiting}
         currentUser={currentUser}
         leads={leads}
         pipelines={pipelines}

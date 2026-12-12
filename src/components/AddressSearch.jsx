@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils'
 import { useMapboxGeocode } from '@/hooks/useMapboxGeocode'
 import { useMapEntitySearch } from '@/hooks/useMapEntitySearch'
 import { isAddressLikeQuery } from '@/utils/mapEntitySearch'
+import { WAITING_FOR_GPS } from '@/utils/pathRecording'
 import {
   MAP_CHROME_BTN,
   MAP_CHROME_BTN_OFFSET_LEFT,
@@ -49,6 +50,7 @@ export function AddressSearch({
   onOpenListPanel,
   onTogglePathTracking,
   isPathTrackingActive,
+  pathGpsWaiting = false,
   currentUser,
   leads = [],
   pipelines = [],
@@ -324,7 +326,7 @@ export function AddressSearch({
 
       <div
         className={cn(
-          'map-chrome-slot flex shrink-0 items-center justify-center transition-opacity duration-150',
+          'map-chrome-slot relative flex shrink-0 items-center justify-center transition-opacity duration-150',
           isOpen && 'opacity-0 pointer-events-none'
         )}
         aria-hidden={isOpen || undefined}
@@ -343,13 +345,30 @@ export function AddressSearch({
           disabled={!currentUser}
           title={!currentUser
             ? "Sign in to record paths"
-            : isPathTrackingActive
-              ? "Recording path - tap to stop & save"
-              : "Start recording path"}
+            : pathGpsWaiting
+              ? WAITING_FOR_GPS
+              : isPathTrackingActive
+                ? "Recording path - tap to stop & save"
+                : "Start recording path"}
+          aria-label={!currentUser
+            ? "Sign in to record paths"
+            : pathGpsWaiting
+              ? WAITING_FOR_GPS
+              : isPathTrackingActive
+                ? "Recording path - tap to stop and save"
+                : "Start recording path"}
           tabIndex={isOpen ? -1 : undefined}
         >
           <Route />
         </Button>
+        {pathGpsWaiting && (
+          <span
+            role="status"
+            className="pointer-events-none absolute left-full top-1/2 z-20 ml-2 -translate-y-1/2 whitespace-nowrap rounded-full bg-zinc-900/90 px-2 py-0.5 text-[11px] font-medium text-white shadow"
+          >
+            {WAITING_FOR_GPS}
+          </span>
+        )}
       </div>
 
       {showResultsPanel && (

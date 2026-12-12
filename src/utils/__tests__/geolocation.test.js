@@ -40,6 +40,7 @@ import {
   setLocationAccessAttained,
   shouldProbeLocationOnStartup,
   syncLocationAccessAttained,
+  createLocationWatchController,
   startLocationUpdates,
   watchLocation,
 } from '../geolocation'
@@ -281,5 +282,28 @@ describe('location permission adapter', () => {
     expect(onPosition).toHaveBeenCalledWith(position)
     stop()
     expect(geolocationPlugin.clearWatch).toHaveBeenCalledWith({ id: 'watch-b' })
+  })
+
+  it('clears and recreates the watch when restart is called', async () => {
+    native.value = true
+    geolocationPlugin.checkPermissions.mockResolvedValue({ location: 'granted' })
+    geolocationPlugin.watchPosition
+      .mockResolvedValueOnce('watch-1')
+      .mockResolvedValueOnce('watch-2')
+    const controller = createLocationWatchController({
+      isNative: true,
+      hasFix: () => false,
+      seed: async () => {},
+      onPosition: vi.fn(),
+      onError: vi.fn(),
+    })
+
+    await controller.restart()
+    await controller.restart()
+
+    expect(geolocationPlugin.clearWatch).toHaveBeenCalledWith({ id: 'watch-1' })
+    expect(geolocationPlugin.watchPosition).toHaveBeenCalledTimes(2)
+    controller.stop()
+    expect(geolocationPlugin.clearWatch).toHaveBeenCalledWith({ id: 'watch-2' })
   })
 })
