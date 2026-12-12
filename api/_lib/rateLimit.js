@@ -21,6 +21,7 @@ function memoryLimit(key, limit, windowSec, increment = 1) {
       allowed,
       remaining: Math.max(0, limit - increment),
       retryAfter: allowed ? 0 : Math.ceil(windowMs / 1000),
+      count: increment,
     }
   }
   entry.count += increment
@@ -29,6 +30,7 @@ function memoryLimit(key, limit, windowSec, increment = 1) {
     allowed,
     remaining: Math.max(0, limit - entry.count),
     retryAfter: allowed ? 0 : Math.ceil((entry.reset - now) / 1000),
+    count: entry.count,
   }
 }
 
@@ -63,7 +65,7 @@ export async function rateLimit({ key, limit, windowSec, increment = 1 }) {
       const ttl = await kv.ttl(bucketKey)
       retryAfter = ttl > 0 ? ttl : windowSec
     }
-    return { allowed, remaining: Math.max(0, limit - count), retryAfter }
+    return { allowed, remaining: Math.max(0, limit - count), retryAfter, count }
   } catch (e) {
     console.warn('[rateLimit] KV error, falling back to memory:', e?.message || e)
     return memoryLimit(bucketKey, limit, windowSec, delta)

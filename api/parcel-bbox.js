@@ -5,13 +5,22 @@
  * single-lrid WFS).
  */
 
-import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { enforceIpRateLimit, clientIp } from './_lib/rateLimit.js'
 import { landRecordsFetch } from './_lib/landRecordsAuth.js'
 import {
   wfsGetFeatureByBboxXml,
   parseGeoJsonFeatures,
   occupancyMapFromWfsFeatures,
 } from './_lib/parcelWfs.js'
+import {
+  OCCUPANCY_ZOOM,
+  parseTileQuery,
+  tilesCoveringBbox,
+} from '../shared/parcelGrid.js'
+import { applyBboxCache, R2_BBOX_TTL_MS, TRANSIENT_CACHE_CONTROL } from './_lib/parcelCachePolicy.js'
+import { getR2Object, putR2Object } from './_lib/r2ObjectCache.js'
+import { loadOccupancyChunks } from './_lib/parcelBboxCache.js'
+import { consumeUpstreamParcelCall } from './_lib/parcelUpstreamBudget.js'
 
 const WFS_BASE = 'https://api.landrecords.us/pro/wfs'
 const MAX_COUNT = 200
@@ -56,6 +65,24 @@ async function fetchWfsByBbox({ south, west, north, east, apiKey }) {
   return { status: get.status, features }
 }
 
+function tilesForRequest(query) {
+  const parsed = parseTileQuery(query.tiles)
+  if (parsed?.length) return parsed
+  const west = parseBound(query.west)
+  const south = parseBound(query.south)
+  const east = parseBound(query.east)
+  const north = parseBound(query.north)
+  if (![west, south, east, north].every(Number.isFinite) || east <= west || north <= south) {
+    return { error: 'tiles or west, south, east, north required' }
+  }
+  if (east - west > 0.05 || north - south > 0.05) {
+    return { error: 'bbox too large' }
+  }
+  const tiles = tilesCoveringBbox({ west, south, east, north }, OCCUPANCY_ZOOM)
+  if (!tiles?.length) return { error: 'bbox too large' }
+  return tiles
+}
+
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Origin', '*')
@@ -68,17 +95,11 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  if (await enforceIpRateLimit(req, res, { name: 'parcel-bbox', limit: 400, windowSec: 60 })) return
+  if (await enforceIpRateLimit(req, res, { name: 'parcel-bbox', limit: 120, windowSec: 60 })) return
 
-  const west = parseBound(req.query.west)
-  const south = parseBound(req.query.south)
-  const east = parseBound(req.query.east)
-  const north = parseBound(req.query.north)
-  if (![west, south, east, north].every(Number.isFinite) || east <= west || north <= south) {
-    return res.status(400).json({ error: 'west, south, east, north required' })
-  }
-  if (east - west > 0.2 || north - south > 0.2) {
-    return res.status(400).json({ error: 'bbox too large' })
+  const tiles = tilesForRequest(req.query)
+  if (!Array.isArray(tiles)) {
+    return res.status(400).json({ error: tiles.error || 'tiles required' })
   }
 
   const apiKey = process.env.LANDRECORDS_API_KEY
@@ -86,13 +107,30 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'LandRecords API not configured' })
   }
 
+  const ip = clientIp(req)
   try {
-    const { status, features } = await fetchWfsByBbox({ south, west, north, east, apiKey })
-    res.setHeader('X-Parcel-Wfs', String(status || ''))
-    res.setHeader('Cache-Control', 'private, max-age=60')
-    return res.status(200).json({ occupancy: occupancyMapFromWfsFeatures(features) })
+    const result = await loadOccupancyChunks({
+      tiles,
+      get: (key) => getR2Object(key, R2_BBOX_TTL_MS),
+      put: (key, body) => putR2Object(key, body, 'application/json'),
+      allowUpstream: () => consumeUpstreamParcelCall({ ip, kind: 'bbox' }),
+      fetchChunk: async (_tile, bounds) => {
+        const { features } = await fetchWfsByBbox({ ...bounds, apiKey })
+        return occupancyMapFromWfsFeatures(features)
+      },
+    })
+    if (result.limited && result.upstream === 0 && result.hits === 0) {
+      res.setHeader('Cache-Control', TRANSIENT_CACHE_CONTROL)
+      res.setHeader('Retry-After', String(result.retryAfter || 3600))
+      return res.status(429).json({ error: 'Parcel lookup budget exceeded. Please try again later.' })
+    }
+    res.setHeader('X-Parcel-Cache', result.upstream === 0 ? 'r2' : 'miss')
+    res.setHeader('X-Parcel-Chunks', String(tiles.length))
+    applyBboxCache(res)
+    return res.status(200).json({ occupancy: result.occupancy })
   } catch (e) {
     console.error('parcel-bbox error:', e.message)
+    res.setHeader('Cache-Control', TRANSIENT_CACHE_CONTROL)
     return res.status(502).json({ error: 'parcel occupancy lookup failed' })
   }
 }

@@ -1,4 +1,10 @@
 import { resolveApiUrl } from './apiBase'
+import {
+  OCCUPANCY_MIN_ZOOM,
+  shouldFetchOccupancy,
+  tileQueryValue,
+  tilesCoveringBbox,
+} from '../../shared/parcelGrid.js'
 
 const occupancyByLrid = new Map()
 const MAX_CACHE = 2500
@@ -38,19 +44,36 @@ function roundBound(n) {
   return Math.round(Number(n) * 1e4) / 1e4
 }
 
-/** Fetch mailing/homestead for the viewport so house-number labels can show OO icons. */
-export async function fetchViewportOccupancy({ west, south, east, north, signal }) {
-  if (![west, south, east, north].every(Number.isFinite)) return {}
-  const params = new URLSearchParams({
-    west: String(roundBound(west)),
-    south: String(roundBound(south)),
-    east: String(roundBound(east)),
-    north: String(roundBound(north)),
+/**
+ * Fetch mailing/homestead for the viewport so house-number labels can show OO icons.
+ * The viewport is snapped to z16 chunks. The same chunk list is one cache key
+ * for the browser, the service worker, and the CDN.
+ */
+export async function fetchViewportOccupancy({
+  west,
+  south,
+  east,
+  north,
+  zoom,
+  signal,
+  previousKey = '',
+}) {
+  if (typeof zoom === 'number' && zoom < OCCUPANCY_MIN_ZOOM) {
+    return { occupancy: {}, key: previousKey, fetched: false }
+  }
+  const tiles = tilesCoveringBbox({
+    west: roundBound(west),
+    south: roundBound(south),
+    east: roundBound(east),
+    north: roundBound(north),
   })
+  const decision = shouldFetchOccupancy({ zoom, tiles, previousKey })
+  if (!decision.fetch) return { occupancy: {}, key: decision.key, fetched: false }
+  const params = new URLSearchParams({ tiles: tileQueryValue(tiles) })
   const res = await fetch(resolveApiUrl(`/api/parcel-bbox?${params}`), { signal })
-  if (!res.ok) return {}
+  if (!res.ok) return { occupancy: {}, key: previousKey, fetched: false }
   const data = await res.json()
   const occupancy = data?.occupancy && typeof data.occupancy === 'object' ? data.occupancy : {}
   rememberOccupancyMap(occupancy)
-  return occupancy
+  return { occupancy, key: decision.key, fetched: true }
 }

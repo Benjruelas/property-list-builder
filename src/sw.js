@@ -157,10 +157,29 @@ registerRoute(
   new CacheFirst({
     cacheName: TILE_CACHE,
     plugins: [
-      new CacheableResponsePlugin({ statuses: [200] }),
+      new CacheableResponsePlugin({ statuses: [200, 204, 410] }),
       new ExpirationPlugin({
         maxEntries: 2500,
         maxAgeSeconds: 7 * 24 * 60 * 60,
+        purgeOnQuotaError: true,
+      }),
+    ],
+  }),
+)
+
+const BBOX_CACHE = 'knockscout-parcel-bbox-v1'
+registerRoute(
+  ({ url, request }) => {
+    if (request.method !== 'GET') return false
+    return isSameOriginApi(url.href, '/api/parcel-bbox')
+  },
+  new CacheFirst({
+    cacheName: BBOX_CACHE,
+    plugins: [
+      new CacheableResponsePlugin({ statuses: [200] }),
+      new ExpirationPlugin({
+        maxEntries: 400,
+        maxAgeSeconds: 6 * 60 * 60,
         purgeOnQuotaError: true,
       }),
     ],

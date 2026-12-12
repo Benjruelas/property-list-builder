@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest'
+import { loadOccupancyChunks } from '../parcelBboxCache.js'
+import { bboxObjectKey } from '../parcelCachePolicy.js'
+import { readVersionedObject } from '../r2ObjectCache.js'
+import { applyBboxCache, applyTileCache, TILE_CDN_SECONDS, TILE_SWR_SECONDS } from '../parcelCachePolicy.js'
+
+describe('parcel chunk cache', () => {
+  it('calls the provider once per chunk and then serves R2', async () => {
+    const store = new Map()
+    let fetches = 0
+    const tiles = [{ z: 16, x: 15148, y: 26345 }]
+    const deps = {
+      tiles,
+      get: async (key) => (store.has(key) ? store.get(key) : null),
+      put: async (key, body) => { store.set(key, body) },
+      allowUpstream: async () => ({ allowed: true }),
+      fetchChunk: async () => {
+        fetches += 1
+        return { 'lrid-1': { owneraddr: '1 Main', homestead_exemption: 'Y' } }
+      },
+    }
+    const first = await loadOccupancyChunks(deps)
+    const second = await loadOccupancyChunks(deps)
+    expect(fetches).toBe(1)
+    expect(first.upstream).toBe(1)
+    expect(second.hits).toBe(1)
+    expect(second.upstream).toBe(0)
+    expect(second.occupancy['lrid-1'].owneraddr).toBe('1 Main')
+    expect(store.has(bboxObjectKey(16, 15148, 26345))).toBe(true)
+  })
+
+  it('does not call the provider when the daily budget is spent', async () => {
+    let fetches = 0
+    const result = await loadOccupancyChunks({
+      tiles: [{ z: 16, x: 1, y: 2 }],
+      get: async () => null,
+      put: async () => {},
+      allowUpstream: async () => ({ allowed: false, retryAfter: 90 }),
+      fetchChunk: async () => {
+        fetches += 1
+        return {}
+      },
+    })
+    expect(fetches).toBe(0)
+    expect(result.limited).toBe(true)
+    expect(result.retryAfter).toBe(90)
+  })
+
+  it('reads a legacy tile key without a second provider fetch', async () => {
+    const store = new Map()
+    store.set('tiles/14/1/2.pbf', Buffer.from('pbf'))
+    const body = await readVersionedObject({
+      get: async (key) => (store.has(key) ? store.get(key) : null),
+      put: async (key, value) => { store.set(key, value) },
+      key: 'tiles/landrecords/v4/14/1/2.pbf',
+      legacyKey: 'tiles/14/1/2.pbf',
+    })
+    expect(body.toString()).toBe('pbf')
+    expect(store.get('tiles/landrecords/v4/14/1/2.pbf').toString()).toBe('pbf')
+  })
+
+  it('marks tile and bbox responses public for the CDN', () => {
+    const headers = {}
+    const res = { setHeader: (key, value) => { headers[key] = value } }
+    applyTileCache(res)
+    expect(headers['Cache-Control']).toBe('public, max-age=86400')
+    expect(headers['Vercel-CDN-Cache-Control']).toContain(`s-maxage=${TILE_CDN_SECONDS}`)
+    expect(headers['Vercel-CDN-Cache-Control']).toContain(`stale-while-revalidate=${TILE_SWR_SECONDS}`)
+    expect(headers['CDN-Cache-Control']).toBe(headers['Vercel-CDN-Cache-Control'])
+    const bbox = {}
+    applyBboxCache({ setHeader: (key, value) => { bbox[key] = value } })
+    expect(bbox['Cache-Control']).toBe('public, max-age=21600')
+    expect(bbox['Vercel-CDN-Cache-Control']).toContain('s-maxage=86400')
+    expect(bbox['Vercel-CDN-Cache-Control']).toContain('stale-while-revalidate=21600')
+  })
+})

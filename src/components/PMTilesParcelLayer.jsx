@@ -20,6 +20,7 @@ import {
   fetchViewportOccupancy,
   occupancyCacheSnapshot,
 } from '@/utils/fetchParcelOccupancy'
+import { shouldFetchOccupancy, tilesCoveringBbox } from '../../shared/parcelGrid.js'
 import {
   buildLeadMapGeoJSON,
   buildParcelCentroidIndex,
@@ -677,6 +678,9 @@ export function PMTilesParcelLayer({
     let occupancyAbort = null
     let iconPadding = 2
     const LABEL_DEBOUNCE_MS = 200
+    const OCCUPANCY_DEBOUNCE_MS = 800
+    let lastOccupancyKey = ''
+    let occupancyTimer = null
     const LABEL_MIN_INTERVAL_MS = 400
 
     const tileUrl = parcelTileUrl()
@@ -748,27 +752,52 @@ export function PMTilesParcelLayer({
         currentLeadPoints(),
       )
       if (!labelLridsMissingOccupancy(preview, occupancyCacheSnapshot()).length) return
+      const zoom = map.getZoom()
+      const bounds = map.getBounds()
+      if (!bounds || zoom < 17) return
+      const tiles = tilesCoveringBbox({
+        west: bounds.getWest(),
+        south: bounds.getSouth(),
+        east: bounds.getEast(),
+        north: bounds.getNorth(),
+      })
+      const decision = shouldFetchOccupancy({ zoom, tiles, previousKey: lastOccupancyKey })
+      if (!decision.fetch) return
       if (!restart && occupancyAbort && !occupancyAbort.signal.aborted) return
+      lastOccupancyKey = decision.key
       occupancyAbort?.abort()
       const controller = new AbortController()
       occupancyAbort = controller
       try {
-        const bounds = map.getBounds()
-        if (!bounds) return
-        await fetchViewportOccupancy({
+        const result = await fetchViewportOccupancy({
           west: bounds.getWest(),
           south: bounds.getSouth(),
           east: bounds.getEast(),
           north: bounds.getNorth(),
+          zoom,
+          previousKey: '',
           signal: controller.signal,
         })
+        if (!result.fetched) lastOccupancyKey = ''
         if (cancelled || controller.signal.aborted) return
         const live = currentLabelFeatures()
         if (!live) return
         applyLabelGeoJSON(live.labelSrc, live.features, { force: true, relayout: true })
       } catch (err) {
         if (err?.name === 'AbortError') return
+        lastOccupancyKey = ''
       }
+    }
+
+    function scheduleOccupancy() {
+      if (occupancyTimer) clearTimeout(occupancyTimer)
+      occupancyTimer = setTimeout(() => {
+        occupancyTimer = null
+        if (cancelled) return
+        const live = currentLabelFeatures()
+        if (!live) return
+        enrichLabelOccupancy(live.features)
+      }, OCCUPANCY_DEBOUNCE_MS)
     }
 
     function refreshViewportOverlays() {
@@ -793,14 +822,12 @@ export function PMTilesParcelLayer({
           }
           const features = map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS })
           if (tooSoon) {
-            // House numbers can wait; still resolve occupancy so icons paint
-            // without a zoom. Do not abort a fetch that is already in flight.
-            enrichLabelOccupancy(features, { restart: false })
+            scheduleOccupancy()
             return
           }
           applyLabelGeoJSON(labelSrc, features, { force: true })
           lastLabelRefreshAt = now
-          enrichLabelOccupancy(features)
+          scheduleOccupancy()
         } catch { /* ignore */ }
       }, LABEL_DEBOUNCE_MS)
     }
@@ -962,6 +989,7 @@ export function PMTilesParcelLayer({
     return () => {
       cancelled = true
       occupancyAbort?.abort()
+      if (occupancyTimer) clearTimeout(occupancyTimer)
       if (labelUpdateTimer) clearTimeout(labelUpdateTimer)
       refreshLabelsForLeadsRef.current = null
       map.off('moveend', scheduleLabelRefreshAfterMove)

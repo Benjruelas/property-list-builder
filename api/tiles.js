@@ -1,5 +1,4 @@
-import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
-import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { enforceIpRateLimit, clientIp } from './_lib/rateLimit.js'
 import {
   emptyParcelTileStatus,
   isTransientParcelUpstreamStatus,
@@ -7,11 +6,17 @@ import {
   transientParcelTileStatus,
 } from './_lib/parcelTileEmpty.js'
 import { landRecordsAuthHeaders, originParcelTileUrls } from './_lib/landRecordsAuth.js'
+import {
+  applyTileCache,
+  legacyTileObjectKey,
+  R2_TILE_TTL_MS,
+  tileObjectKey,
+  TRANSIENT_CACHE_CONTROL,
+} from './_lib/parcelCachePolicy.js'
+import { getR2Object, putR2Object, readVersionedObject } from './_lib/r2ObjectCache.js'
+import { consumeUpstreamParcelCall } from './_lib/parcelUpstreamBudget.js'
 
-const TTL_MS = 90 * 24 * 60 * 60 * 1000 // 90 days
 const EMPTY_MARKER = Buffer.alloc(0)
-const TILE_CACHE_CONTROL = 'public, max-age=86400, s-maxage=86400, stale-while-revalidate=3600'
-const TRANSIENT_CACHE_CONTROL = 'private, no-store'
 const TRANSIENT_RETRY_DELAY_MS = 250
 
 /**
@@ -26,7 +31,7 @@ const TRANSIENT_RETRY_DELAY_MS = 250
  * minzoom is 14 — see api/_lib/parcelTileEmpty.js.
  */
 function sendEmptyTile(res, zi) {
-  res.setHeader('Cache-Control', TILE_CACHE_CONTROL)
+  applyTileCache(res)
   return res.status(emptyParcelTileStatus(zi)).end()
 }
 
@@ -99,48 +104,18 @@ async function fetchLandRecordsPbf(zi, xi, yi) {
   return { error: lastError }
 }
 
-let _s3
-function getS3() {
-  if (_s3) return _s3
-  _s3 = new S3Client({
-    region: 'auto',
-    endpoint: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`,
-    credentials: {
-      accessKeyId: process.env.R2_ACCESS_KEY_ID,
-      secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
-    },
-  })
-  return _s3
+function readTile(key) {
+  return getR2Object(key, R2_TILE_TTL_MS)
 }
 
-async function getFromR2(key) {
-  try {
-    const res = await getS3().send(new GetObjectCommand({
-      Bucket: process.env.R2_BUCKET_NAME,
-      Key: key,
-    }))
-    const age = Date.now() - (res.LastModified?.getTime() ?? 0)
-    if (age > TTL_MS) return null // stale
-    const chunks = []
-    for await (const chunk of res.Body) chunks.push(chunk)
-    return Buffer.concat(chunks)
-  } catch (e) {
-    if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) return null
-    throw e
-  }
-}
-
-function putToR2(key, body) {
-  return getS3().send(new PutObjectCommand({
-    Bucket: process.env.R2_BUCKET_NAME,
-    Key: key,
-    Body: body,
-    ContentType: 'application/x-protobuf',
-  }))
+function writeTile(key, body) {
+  return putR2Object(key, body, 'application/x-protobuf')
 }
 
 export default async function handler(req, res) {
-  // Map tiles can't carry a bearer token, so throttle abuse per-IP instead.
+  // Geographic tiles are not user-specific and cannot carry a bearer token.
+  // Per-IP throttling is abuse protection. The provider budget is separate
+  // and only runs on an R2 miss, so CDN and R2 hits do not count.
   if (await enforceIpRateLimit(req, res, { name: 'tiles', limit: 4000, windowSec: 60 })) return
 
   const { z, x, y } = req.query
@@ -151,25 +126,36 @@ export default async function handler(req, res) {
   const zi = parseInt(z, 10)
   const xi = parseInt(x, 10)
   const yi = parseInt(y, 10)
-  const r2Key = `tiles/${zi}/${xi}/${yi}.pbf`
+  if (![zi, xi, yi].every(Number.isFinite)) {
+    return res.status(400).json({ error: 'z, x, y required' })
+  }
+  const r2Key = tileObjectKey(zi, xi, yi)
 
-  // 1. Check R2 cache
   try {
-    const cached = await getFromR2(r2Key)
+    const cached = await readVersionedObject({
+      get: readTile,
+      put: (key, body) => writeTile(key, body).catch(() => {}),
+      key: r2Key,
+      legacyKey: legacyTileObjectKey(zi, xi, yi),
+    })
     if (cached !== null) {
-      if (cached.length === 0) {
-        // Empty marker — no parcels at this z/x/y (may exist on a parent zoom)
-        return sendEmptyTile(res, zi)
-      }
+      res.setHeader('X-Parcel-Cache', 'r2')
+      if (cached.length === 0) return sendEmptyTile(res, zi)
       res.setHeader('Content-Type', 'application/x-protobuf')
-      res.setHeader('Cache-Control', TILE_CACHE_CONTROL)
+      applyTileCache(res)
       return res.status(200).send(cached)
     }
   } catch (e) {
     console.error('R2 read error (falling through to origin):', e.message)
   }
 
-  // 2. Fetch from LandRecords (TMS Y-flip is applied only for /tms/ bases).
+  const budget = await consumeUpstreamParcelCall({ ip: clientIp(req), kind: 'tile' })
+  if (!budget.allowed) {
+    res.setHeader('Cache-Control', TRANSIENT_CACHE_CONTROL)
+    res.setHeader('Retry-After', String(budget.retryAfter || 3600))
+    return res.status(429).json({ error: 'Parcel tile budget exceeded. Please try again later.' })
+  }
+
   const { upstream, error: fetchError } = await fetchLandRecordsPbf(zi, xi, yi)
   if (fetchError || !upstream) {
     console.error('LandRecords fetch error:', fetchError?.message || 'no response')
@@ -177,8 +163,8 @@ export default async function handler(req, res) {
   }
 
   if (upstream.status === 404 || upstream.status === 204) {
-    // No parcels at this zoom — cache empty marker so we don't re-fetch
-    putToR2(r2Key, EMPTY_MARKER).catch(() => {})
+    writeTile(r2Key, EMPTY_MARKER).catch(() => {})
+    res.setHeader('X-Parcel-Cache', 'miss')
     return sendEmptyTile(res, zi)
   }
 
@@ -195,15 +181,15 @@ export default async function handler(req, res) {
   const buf = Buffer.from(await upstream.arrayBuffer())
 
   if (buf.length === 0) {
-    putToR2(r2Key, EMPTY_MARKER).catch(() => {})
+    writeTile(r2Key, EMPTY_MARKER).catch(() => {})
+    res.setHeader('X-Parcel-Cache', 'miss')
     return sendEmptyTile(res, zi)
   }
 
-  // 3. Write to R2 (fire-and-forget)
-  putToR2(r2Key, buf).catch(e => console.error('R2 write error:', e.message))
+  writeTile(r2Key, buf).catch((e) => console.error('R2 write error:', e.message))
 
-  // 4. Return tile
   res.setHeader('Content-Type', 'application/x-protobuf')
-  res.setHeader('Cache-Control', TILE_CACHE_CONTROL)
+  res.setHeader('X-Parcel-Cache', 'miss')
+  applyTileCache(res)
   return res.status(200).send(buf)
 }
