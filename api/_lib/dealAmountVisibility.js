@@ -12,30 +12,78 @@ export function viewerCanSeeDealAmounts(team, uid) {
   return features?.dealAmounts !== false
 }
 
-const LINE_MONEY_KEYS = [
-  'amount', 'unitPrice', 'unitCost', 'costTotal', 'price', 'total', 'subtotal',
-  'taxAmount', 'profit', 'margin', 'marginPercent', 'totalCost', 'totalSell',
-]
+/**
+ * Money fields stored on deals, quotes, and finance lines.
+ * Names are matched case-insensitively, and *Amount / *Value / *Price suffixes
+ * cover schema fields such as dealValue and expectedValue.
+ */
+const MONEY_KEYS = new Set([
+  'amount', 'value', 'price', 'total', 'subtotal', 'grandtotal',
+  'profit', 'commission', 'commissionamount', 'commissionvalue',
+  'dealvalue', 'expectedvalue', 'contractvalue', 'estimatedvalue',
+  'saleprice', 'salesprice', 'jobvalue', 'projectvalue', 'contractamount',
+  'balance', 'deposit', 'fee', 'discount', 'revenue', 'payout', 'cost',
+  'tax', 'taxamount', 'taxtotal',
+  'margin', 'marginpercent',
+  'totalcost', 'totalsell', 'unitprice', 'unitcost', 'costtotal',
+  'collected', 'outstanding', 'paid', 'unpaid',
+])
 
-function stripMoneyKeys(item) {
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return item
-  const next = { ...item }
-  for (const key of LINE_MONEY_KEYS) delete next[key]
-  if (Array.isArray(next.lineItems)) next.lineItems = next.lineItems.map(stripMoneyKeys)
+export function isMoneyKey(key) {
+  const normalized = String(key || '').replace(/[^a-z0-9]/gi, '').toLowerCase()
+  if (!normalized) return false
+  if (MONEY_KEYS.has(normalized)) return true
+  return /(amount|price|profit|commission|subtotal|revenue|payout|dealvalue|expectedvalue|contractvalue|estimatedvalue)$/.test(normalized)
+}
+
+function stripMoneyTree(node, seen) {
+  if (!node || typeof node !== 'object') return node
+  if (seen.has(node)) return node
+  seen.add(node)
+  if (Array.isArray(node)) return node.map((item) => stripMoneyTree(item, seen))
+  const next = { ...node }
+  for (const key of Object.keys(next)) {
+    if (isMoneyKey(key)) {
+      delete next[key]
+      continue
+    }
+    if (next[key] && typeof next[key] === 'object') {
+      next[key] = stripMoneyTree(next[key], seen)
+    }
+  }
   return next
 }
 
-/** Copy a deal with payment, cost, and quote amounts removed. Names and settled flags stay. */
+/** Copy a deal with payment, cost, quote, and scalar money fields removed. */
 export function stripDealAmounts(deal) {
   if (!deal || typeof deal !== 'object') return deal
-  const next = { ...deal }
-  for (const key of ['amount', 'value', 'price', 'total', 'profit', 'contractValue', 'estimatedValue']) {
-    delete next[key]
+  return stripMoneyTree(deal, new Set())
+}
+
+function restoreMoneyFields(stripped, prev, seen) {
+  if (!prev || typeof prev !== 'object' || seen.has(prev)) return stripped
+  seen.add(prev)
+  if (Array.isArray(prev)) {
+    if (!Array.isArray(stripped)) return prev
+    return prev.map((item, index) => restoreMoneyFields(stripped[index], item, seen))
   }
-  if (Array.isArray(next.payments)) next.payments = next.payments.map(stripMoneyKeys)
-  if (Array.isArray(next.costs)) next.costs = next.costs.map(stripMoneyKeys)
-  if (Array.isArray(next.lineItems)) next.lineItems = next.lineItems.map(stripMoneyKeys)
-  if (Array.isArray(next.quotes)) next.quotes = next.quotes.map(stripMoneyKeys)
+  const next = stripped && typeof stripped === 'object' && !Array.isArray(stripped)
+    ? { ...stripped }
+    : {}
+  for (const key of Object.keys(prev)) {
+    const prevVal = prev[key]
+    if (isMoneyKey(key)) {
+      next[key] = prevVal
+      continue
+    }
+    if (key === 'payments' || key === 'costs') {
+      next[key] = prevVal
+      continue
+    }
+    if (prevVal && typeof prevVal === 'object') {
+      next[key] = restoreMoneyFields(next[key], prevVal, seen)
+    }
+  }
   return next
 }
 
@@ -56,7 +104,13 @@ export function redactDealPayload(value, canSee, seen = new Set()) {
   if (Array.isArray(value.deals) || Array.isArray(value.leads) || value.isTeamPipe || value.canonicalType === 'deals') {
     return redactPipelineAmounts(value)
   }
-  if (Array.isArray(value.payments) || Array.isArray(value.costs) || Array.isArray(value.lineItems)) {
+  if (
+    Array.isArray(value.payments)
+    || Array.isArray(value.costs)
+    || Array.isArray(value.lineItems)
+    || Array.isArray(value.quotes)
+    || Object.keys(value).some((key) => isMoneyKey(key))
+  ) {
     return stripDealAmounts(value)
   }
   const next = { ...value }
@@ -72,9 +126,8 @@ export function redactDealPayload(value, canSee, seen = new Set()) {
 export function keepStoredDealFinances(incoming, prev) {
   if (!incoming || typeof incoming !== 'object') return incoming
   if (!prev) return stripDealAmounts(incoming)
-  return {
-    ...incoming,
-    payments: Array.isArray(prev.payments) ? prev.payments : [],
-    costs: Array.isArray(prev.costs) ? prev.costs : [],
-  }
+  const restored = restoreMoneyFields(stripDealAmounts(incoming), prev, new Set())
+  restored.payments = Array.isArray(prev.payments) ? prev.payments : []
+  restored.costs = Array.isArray(prev.costs) ? prev.costs : []
+  return restored
 }
