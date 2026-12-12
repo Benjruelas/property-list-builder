@@ -429,6 +429,12 @@ export default async function handler(req, res) {
       } catch (e) {
         console.warn('revoke lead share links', e.message)
       }
+      try {
+        const { cascadeDeleteLeadDocuments } = await import('./_lib/leadDocumentCascade.js')
+        await cascadeDeleteLeadDocuments(removed.id)
+      } catch (e) {
+        console.warn('lead document cascade', e.message)
+      }
 
       const label = actorLabel(user)
       const name = leadDisplayName(removed)
