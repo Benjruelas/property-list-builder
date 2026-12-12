@@ -13,6 +13,7 @@ import { paginateArray } from './_lib/pagination.js'
 import { deleteQuoteInvitesForQuote } from './_lib/quoteInvites.js'
 import { quoteLeadLinkError } from './_lib/quoteLeadLink.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { quoteVisibleToUser } from './_lib/quoteVisibility.js'
 
 async function rejectForeignLead(user, res, leadId) {
   if (!leadId) return false
@@ -106,8 +107,10 @@ export default async function handler(req, res) {
   try {
     if (method === 'GET') {
       const { quoteId, dealId } = req.query || {}
-      const all = await getAllQuotes()
-      let quotes = all.filter((q) => q.ownerId === user.uid)
+      const { getVisibleLeads } = await import('./_lib/leadAccess.js')
+      const [all, visibleLeads] = await Promise.all([getAllQuotes(), getVisibleLeads(user)])
+      const visibleLeadIds = new Set(visibleLeads.map((lead) => lead.id))
+      let quotes = all.filter((q) => quoteVisibleToUser(q, user, visibleLeadIds))
 
       if (quoteId) {
         const q = quotes.find((x) => x.id === quoteId)
