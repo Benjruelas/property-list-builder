@@ -81,6 +81,12 @@ export async function startBillingCheckout(getToken, { plan, billing = 'monthly'
   return data
 }
 
+/** Shown in Settings → Team when the signed-in plan cannot use teams. */
+export function teamsPlanUpgradeMessage({ billing, canAccessTeams, hasTeamMembership } = {}) {
+  if (!billing || canAccessTeams || hasTeamMembership) return ''
+  return 'Teams need the Team plan.'
+}
+
 export function trialRemainingLabel(trialEndsAt) {
   if (!trialEndsAt) return null
   const end = Date.parse(trialEndsAt)

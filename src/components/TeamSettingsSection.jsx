@@ -10,6 +10,7 @@ import {
   declineTeamInvite,
 } from '@/utils/teams'
 import { useBilling } from '@/hooks/useBilling'
+import { teamsPlanUpgradeMessage } from '@/utils/billing'
 
 const TEAM_LIST_ITEM_CLASS =
   'teams-panel-list-item map-panel-list-item w-full flex flex-col items-stretch p-3 rounded-lg transition-all cursor-pointer text-left border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] active:scale-[0.98]'
@@ -56,7 +57,7 @@ export function TeamSettingsSection({
   settingsPanelOpen = false,
 }) {
   const isTeamAdmin = teamMembership?.role === 'admin'
-  const { canAccessTeams } = useBilling(getToken, currentUser)
+  const { canAccessTeams, billing, loading: billingLoading } = useBilling(getToken, currentUser)
   const [open, setOpen] = useState(defaultOpen)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
@@ -81,6 +82,13 @@ export function TeamSettingsSection({
   }, [teams, currentUser])
 
   const canCreateTeam = canAccessTeams && !teamMembership && sortedTeams.length === 0
+  const teamPlanMessage = billingLoading
+    ? ''
+    : teamsPlanUpgradeMessage({
+      billing,
+      canAccessTeams,
+      hasTeamMembership: Boolean(teamMembership) || sortedTeams.length > 0,
+    })
 
   useEffect(() => {
     if (!canCreateTeam) {
@@ -160,6 +168,10 @@ export function TeamSettingsSection({
       </button>
       {open && (
         <div className="px-4 pb-4 space-y-3">
+          {teamPlanMessage ? (
+            <p className="text-sm text-gray-300">{teamPlanMessage}</p>
+          ) : null}
+
           <TeamInvitesBanner
             invites={incomingInvites}
             inviteBusy={inviteBusy}
