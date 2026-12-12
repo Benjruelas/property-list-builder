@@ -23,11 +23,17 @@ export function buildAccessContext(allTeams, user) {
   }
 }
 
-/** Prefer the resource's team for role checks (multi-team users). */
+/**
+ * Role checks use the record's own team. A missing teamId does not fall
+ * back to the viewer's membership — that made every unscoped record look
+ * like it belonged to whichever team the admin was on.
+ */
 export function accessContextForResource(ctx, resource) {
-  const tid = resource?.teamId
-  const team = tid && ctx.teamsIndex?.[tid] ? ctx.teamsIndex[tid] : ctx.team
-  return { team, teamsIndex: ctx.teamsIndex }
+  const tid = resource?.teamId == null ? '' : String(resource.teamId).trim()
+  if (!tid) return { team: null, teamsIndex: ctx.teamsIndex }
+  const indexed = ctx.teamsIndex?.[tid] || null
+  const active = ctx.team && String(ctx.team.id) === tid ? ctx.team : null
+  return { team: indexed || active, teamsIndex: ctx.teamsIndex }
 }
 
 export function getResourceAccess(resource, user, ctx) {

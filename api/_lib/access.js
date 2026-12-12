@@ -53,7 +53,8 @@ export function normalizeResourceVisibility(resource, defaultTeamId = null) {
 
   const teamShares = Array.isArray(r.teamShares) ? r.teamShares.filter(Boolean) : []
   if (teamShares.length > 0) {
-    r.teamId = r.teamId || teamShares[0] || defaultTeamId
+    // Only an id stored on the record counts. Never inherit the viewer's team.
+    r.teamId = r.teamId || teamShares[0]
     r.visibility = VISIBILITY.TEAM
     r.sharedMemberUids = []
   } else {
@@ -61,7 +62,7 @@ export function normalizeResourceVisibility(resource, defaultTeamId = null) {
     r.sharedMemberUids = Array.isArray(r.sharedMemberUids) ? r.sharedMemberUids : []
   }
 
-  if (r.teamId == null && defaultTeamId) r.teamId = defaultTeamId
+  void defaultTeamId
   return r
 }
 

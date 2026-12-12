@@ -129,7 +129,9 @@ export function resolveResourceAccess(resource, user, team = null, teams = []) {
   const userEmail = (user.email || '').toLowerCase().trim()
   if (!ownerId && ownerEmail && userEmail && ownerEmail === userEmail) return 'owner'
 
-  const contextTeam = teamById(teams, r.teamId) || team
+  const contextTeam = nonEmptyId(r.teamId)
+    ? (teamById(teams, r.teamId) || (team && sameNonEmptyId(team.id, r.teamId) ? team : null))
+    : null
   const role = contextTeam ? getTeamMemberRole(contextTeam, user.uid) : null
   const isAdmin = role === 'admin'
 

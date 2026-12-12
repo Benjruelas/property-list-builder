@@ -67,6 +67,39 @@ describe('team visibility does not leak across teams', () => {
     expect(canEdit(getResourceAccess(lists[0], admin, ctx(team)))).toBe(true)
   })
 
+  it('hides unscoped records from a team owner and admin, including writes', () => {
+    const teamWithAdmin = {
+      ...team,
+      members: [...team.members, { uid: 'admin-2', role: 'admin' }],
+    }
+    const adminUser = { uid: 'admin-2', email: 'admin@example.com' }
+    const context = {
+      team: teamWithAdmin,
+      teamsIndex: { [teamWithAdmin.id]: teamWithAdmin, [otherTeam.id]: otherTeam },
+    }
+    const foreign = [
+      { id: 'list', ownerId: 'customer-1', ownerEmail: 'office@allslopesroofingco.com' },
+      { id: 'path', ownerId: 'customer-2', ownerEmail: 'a@allslopesroofingandexteriors.com', visibility: 'private' },
+      { id: 'form', ownerId: 'customer-3', teamId: null },
+      { id: 'pipeline', ownerId: 'customer-4', teamId: '', visibility: 'team' },
+      { id: 'lead', ownerId: 'customer-5', teamId: undefined, visibility: 'private' },
+      { id: 'quote', ownerId: 'customer-6' },
+      { id: 'report', ownerId: 'customer-7', teamId: null, visibility: 'team' },
+    ]
+    for (const viewer of [admin, adminUser]) {
+      expect(filterVisibleResources(foreign, viewer, context)).toEqual([])
+      for (const record of foreign) {
+        const access = getResourceAccess(record, viewer, context)
+        expect(access).toBeNull()
+        expect(canEdit(access)).toBe(false)
+        expect(canDelete(access)).toBe(false)
+      }
+    }
+    const scoped = { id: 'scoped', ownerId: 'member-1', teamId, visibility: 'team' }
+    expect(getResourceAccess(scoped, admin, context)).toBe('admin')
+    expect(canEdit(getResourceAccess(scoped, admin, context))).toBe(true)
+  })
+
   it('does not treat a missing team id as a match, for lists or other resources', () => {
     const resources = [
       { id: 'list', ownerId: 'owner-1', visibility: 'team', teamId: undefined },
