@@ -139,22 +139,23 @@ export function canCollaborateOnPipeline(user, pipeline, teams = []) {
   return canAddDealsToPipeline(user, pipeline, teams)
 }
 
-let pipelinesListEtag = null
+let pipelinesListVersion = null
 
 export function resetPipelinesListEtag() {
-  pipelinesListEtag = null
+  pipelinesListVersion = null
 }
 
 export async function fetchPipelines(getToken) {
   const token = await getToken()
   if (!token || shouldIgnoreBootLoadError()) return []
   const headers = { Authorization: `Bearer ${token}` }
-  if (pipelinesListEtag) headers['If-None-Match'] = pipelinesListEtag
+  if (pipelinesListVersion) headers['X-Data-Version'] = pipelinesListVersion
   let res
   try {
     res = await fetch(`${getApiBase()}/pipelines`, {
       method: 'GET',
       headers,
+      cache: 'no-store',
     })
   } catch (error) {
     if (shouldIgnoreBootLoadError(error)) return []
@@ -163,9 +164,10 @@ export async function fetchPipelines(getToken) {
   if (shouldIgnoreBootLoadError()) return []
   if (res.status === 304) return { notModified: true }
   if (!res.ok) throw new Error('Failed to fetch pipelines')
-  const etag = res.headers.get('ETag')
-  if (etag) pipelinesListEtag = etag.replace(/^W\//, '').replace(/"/g, '')
+  const version = res.headers.get('X-Data-Version')
+  if (version) pipelinesListVersion = version.trim()
   const data = await res.json()
+  if (data?.notModified) return { notModified: true }
   return normalizePipelineList(data.pipelines || []).map(normalizePipelineForClient)
 }
 

@@ -209,18 +209,35 @@ export function resumeAuthSession() {
   if (sessionController.signal.aborted) sessionController = new AbortController()
 }
 
+function withoutConditionalRevalidation(input, init = {}) {
+  const headers = new Headers(init.headers || {})
+  headers.delete('If-None-Match')
+  headers.delete('If-Modified-Since')
+  if (typeof Request !== 'undefined' && input instanceof Request) {
+    const requestHeaders = new Headers(input.headers)
+    headers.forEach((value, key) => requestHeaders.set(key, value))
+    requestHeaders.delete('If-None-Match')
+    requestHeaders.delete('If-Modified-Since')
+    return [new Request(input, { headers: requestHeaders, cache: 'no-store' }), { ...init, headers, cache: 'no-store' }]
+  }
+  return [input, { ...init, headers, cache: 'no-store' }]
+}
+
 export function installAuthSessionFetch(target = globalThis) {
   const fetchImpl = target?.fetch
   if (installed || typeof fetchImpl !== 'function' || fetchImpl.__authSession) return
   installed = true
   const original = fetchImpl.bind(target)
   const wrapped = (input, init = {}) => {
-    if (!isAppApiRequest(input) || isPublicApiRequest(input)) return original(input, init)
+    const [nextInput, nextInit] = isAppApiRequest(input)
+      ? withoutConditionalRevalidation(input, init)
+      : [input, init]
+    if (!isAppApiRequest(nextInput) || isPublicApiRequest(nextInput)) return original(nextInput, nextInit)
     const generation = sessionGeneration
     if (signedOut) return Promise.resolve(signedOutResponse())
     let request
     try {
-      request = original(input, init)
+      request = original(nextInput, nextInit)
     } catch (error) {
       if (signedOut || generation !== sessionGeneration || shouldSilenceSessionRejection(error)) {
         return Promise.resolve(signedOutResponse())

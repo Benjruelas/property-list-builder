@@ -18,7 +18,9 @@ import { getPipelinesForUser } from './_lib/pipelineRepo.js'
 import { flags } from './_lib/flags.js'
 import {
   DATAVER_PIPELINES,
-  getUserDataVersion,
+  applyAuthedJsonResponseHeaders,
+  replyIfClientHasCurrentVersion,
+  stampDataVersion,
 } from './_lib/dataVersion.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { paginateArray } from './_lib/pagination.js'
@@ -263,7 +265,8 @@ async function runPipelineActivityLog({
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, If-None-Match')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Data-Version')
+  applyAuthedJsonResponseHeaders(res)
 
   if (req.method === 'OPTIONS') return res.status(200).end()
 
@@ -277,11 +280,11 @@ export default async function handler(req, res) {
 
   try {
     if (method === 'GET') {
-      // Never answer If-None-Match with 304. Vercel strips
-      // Access-Control-Allow-Origin from 304 responses, and WebKit then
-      // reports the conditional GET as a pageerror even when the promise is
-      // caught: "Fetch API cannot load https://knockscout.app/api/pipelines
-      // due to access control checks." A normal 200 keeps the CORS headers.
+      // A standard ETag lets Vercel's edge rewrite a matching conditional
+      // request into a 304 with no Access-Control-Allow-Origin. WebKit reports
+      // that as "Fetch API cannot load …/api/pipelines due to access control
+      // checks." The version is X-Data-Version, and a match is still HTTP 200.
+      if (await replyIfClientHasCurrentVersion(res, req, DATAVER_PIPELINES, user.uid)) return
       const [allTeams, userAppSettings] = await Promise.all([
         getAllTeams(),
         loadUserAppSettings(user.uid),
@@ -309,10 +312,7 @@ export default async function handler(req, res) {
         }
         await hydrateUserRegistryFromTagMeta(kv, user.uid, 'deals', [...byId.values()])
       }
-      if (flags.VERSIONED_POLL()) {
-        const serverVer = await getUserDataVersion(DATAVER_PIPELINES, user.uid)
-        res.setHeader('ETag', `"${serverVer}"`)
-      }
+      await stampDataVersion(res, DATAVER_PIPELINES, user.uid)
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(pipelines, req.query || {})
       if (page.paginated) {

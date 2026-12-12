@@ -8,11 +8,24 @@ function sourceMatches(source, pathname) {
 }
 
 describe('conditional GET keeps CORS headers WebKit can see', () => {
-  it('does not answer pipelines or leads with a 304', () => {
+  it('does not answer pipelines or leads with a 304 or a standard ETag', () => {
     const pipelines = readFileSync(new URL('../../pipelines.js', import.meta.url), 'utf8')
     const leads = readFileSync(new URL('../../leads.js', import.meta.url), 'utf8')
-    expect(pipelines).not.toContain('status(304)')
-    expect(leads).not.toContain('status(304)')
+    const clientPipelines = readFileSync(new URL('../../../src/utils/pipelines.js', import.meta.url), 'utf8')
+    const clientLeads = readFileSync(new URL('../../../src/utils/leads.js', import.meta.url), 'utf8')
+    for (const source of [pipelines, leads, clientPipelines, clientLeads]) {
+      expect(source).not.toContain('status(304)')
+      expect(source).not.toContain('If-None-Match')
+      expect(source).not.toMatch(/setHeader\(\s*['"]ETag['"]/i)
+    }
+    const dataVersion = readFileSync(new URL('../dataVersion.js', import.meta.url), 'utf8')
+    expect(pipelines).toContain('applyAuthedJsonResponseHeaders')
+    expect(leads).toContain('applyAuthedJsonResponseHeaders')
+    expect(pipelines).toContain('X-Data-Version')
+    expect(leads).toContain('X-Data-Version')
+    expect(dataVersion).toContain("res.setHeader('Cache-Control', 'private, no-store')")
+    expect(dataVersion).toContain("res.setHeader('Access-Control-Expose-Headers', 'X-Data-Version')")
+    expect(dataVersion).not.toContain('if-none-match')
   })
 })
 

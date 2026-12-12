@@ -31,7 +31,9 @@ import { withRepairedLeadOwnership } from './_lib/leadOwnership.js'
 import { flags } from './_lib/flags.js'
 import {
   DATAVER_LEADS,
-  getUserDataVersion,
+  applyAuthedJsonResponseHeaders,
+  replyIfClientHasCurrentVersion,
+  stampDataVersion,
 } from './_lib/dataVersion.js'
 import { projectLeadsForList } from './_lib/leadListProjection.js'
 import { paginateArray } from './_lib/pagination.js'
@@ -147,7 +149,8 @@ async function logLeadActivity(type, lead, user, summary, { audience, delta = 1,
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, If-None-Match, Idempotency-Key')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Data-Version, Idempotency-Key')
+  applyAuthedJsonResponseHeaders(res)
 
   if (req.method === 'OPTIONS') return res.status(200).end()
 
@@ -161,10 +164,13 @@ export default async function handler(req, res) {
   const query = req.query || {}
 
   try {
-    // Never answer If-None-Match with 304. Vercel strips
-    // Access-Control-Allow-Origin from 304 responses, and WebKit reports that
-    // conditional GET as "Fetch API cannot load <url> due to access control
-    // checks" even when the caller catches the rejection.
+    // A standard ETag lets Vercel's edge rewrite a matching conditional
+    // request into a 304 with no Access-Control-Allow-Origin. The version is
+    // X-Data-Version, and a match is still HTTP 200.
+    const singleLeadIdEarly = String(query.leadId || '').trim()
+    if (method === 'GET' && !singleLeadIdEarly) {
+      if (await replyIfClientHasCurrentVersion(res, req, DATAVER_LEADS, user.uid)) return
+    }
     const [allTeams, userAppSettings] = await Promise.all([
       getAllTeams(),
       loadUserAppSettings(user.uid),
@@ -180,10 +186,7 @@ export default async function handler(req, res) {
       if (singleLeadId) {
         const lead = leads.find((l) => l.id === singleLeadId)
         if (!lead) return res.status(404).json({ error: 'Lead not found' })
-        if (flags.VERSIONED_POLL()) {
-          const serverVer = await getUserDataVersion(DATAVER_LEADS, user.uid)
-          res.setHeader('ETag', `"${serverVer}"`)
-        }
+        await stampDataVersion(res, DATAVER_LEADS, user.uid)
         return res.status(200).json({ lead })
       }
 
@@ -194,10 +197,7 @@ export default async function handler(req, res) {
         const tagMeta = collectTagMetaFromEntities(leads)
         await hydrateUserRegistryFromTagMeta(kv, user.uid, 'leads', tagMeta)
       }
-      if (flags.VERSIONED_POLL()) {
-        const serverVer = await getUserDataVersion(DATAVER_LEADS, user.uid)
-        res.setHeader('ETag', `"${serverVer}"`)
-      }
+      await stampDataVersion(res, DATAVER_LEADS, user.uid)
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(payload, query)
       if (page.paginated) {
