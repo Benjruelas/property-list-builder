@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
 import { PipelineDropdown } from '../PipelineDropdown.jsx'
+
+afterEach(() => cleanup())
 
 const personal = { id: 'pipe-mine', title: 'Deals', ownerId: 'member-1' }
 const teamPipe = {
@@ -27,5 +29,34 @@ describe('PipelineDropdown labels', () => {
     fireEvent.click(screen.getByRole('combobox'))
     expect(screen.getByRole('option', { name: 'Deals (mine)' })).toBeTruthy()
     expect(screen.getByRole('option', { name: 'Team Pipe — QA Team' })).toBeTruthy()
+  })
+
+  it('shows a teammate private Deals pipe under that teammate’s name', () => {
+    render(
+      <PipelineDropdown
+        showLabel={false}
+        value=""
+        onChange={() => {}}
+        pipelines={[
+          { id: 'pipe-admin', title: 'Deals', ownerId: 'owner-1', visibility: 'private' },
+          { id: 'pipe-sam', title: 'Deals', ownerId: 'sam-1', visibility: 'private' },
+          teamPipe,
+        ]}
+        teams={[{
+          id: 'team-1',
+          name: 'QA Team',
+          ownerId: 'owner-1',
+          members: [
+            { uid: 'owner-1', displayName: 'Olivia Owner' },
+            { uid: 'sam-1', displayName: 'Sam Rivera' },
+          ],
+        }]}
+        currentUser={{ uid: 'owner-1' }}
+      />,
+    )
+    fireEvent.click(screen.getByRole('combobox'))
+    expect(screen.getByRole('option', { name: 'Deals (mine)' })).toBeTruthy()
+    expect(screen.getByRole('option', { name: 'Deals — Sam Rivera' })).toBeTruthy()
+    expect(screen.queryByRole('option', { name: 'Deals' })).toBeNull()
   })
 })

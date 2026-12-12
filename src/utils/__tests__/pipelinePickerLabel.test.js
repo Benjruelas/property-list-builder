@@ -33,4 +33,49 @@ describe('pipelinePickerLabel', () => {
   it('still names a team pipe when the team record has no name', () => {
     expect(pipelinePickerLabel(teamPipe, { pipelines: [teamPipe], teams: [] })).toBe('Team Pipe')
   })
+
+  it('labels a teammate private Deals pipe with the owner name for an admin', () => {
+    const teammate = {
+      id: 'pipe-sam',
+      title: 'Deals',
+      ownerId: 'sam-1',
+      visibility: 'private',
+    }
+    const adminTeams = [{
+      id: 'team-1',
+      name: 'QA Team',
+      ownerId: 'owner-1',
+      members: [
+        { uid: 'owner-1', displayName: 'Olivia Owner' },
+        { uid: 'sam-1', displayName: 'Sam Rivera' },
+        { uid: 'member-1', displayName: 'Mina Member' },
+      ],
+    }]
+    const pipelines = [
+      { id: 'pipe-admin', title: 'Deals', ownerId: 'owner-1', visibility: 'private' },
+      personal,
+      teammate,
+      teamPipe,
+    ]
+    const admin = { pipelines, teams: adminTeams, currentUser: { uid: 'owner-1' } }
+    expect(pipelinePickerLabel(pipelines[0], admin)).toBe('Deals (mine)')
+    expect(pipelinePickerLabel(personal, admin)).toBe('Deals — Mina Member')
+    expect(pipelinePickerLabel(teammate, admin)).toBe('Deals — Sam Rivera')
+    expect(pipelinePickerLabel(teamPipe, admin)).toBe('Team Pipe — QA Team')
+  })
+
+  it('keeps a pipe that was shared with the admin under its own title', () => {
+    const shared = {
+      id: 'pipe-shared',
+      title: 'Roofing',
+      ownerId: 'sam-1',
+      visibility: 'members',
+      sharedMemberUids: ['owner-1'],
+    }
+    expect(pipelinePickerLabel(shared, {
+      pipelines: [shared],
+      teams: [],
+      currentUser: { uid: 'owner-1' },
+    })).toBe('Roofing')
+  })
 })

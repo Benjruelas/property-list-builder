@@ -2,7 +2,8 @@
  * User-scoped pipelines API. All methods require an async getToken() that returns Firebase ID token.
  */
 
-import { canEdit, resolveResourceAccess, userActiveTeam } from './access'
+import { canEdit, normalizeResourceVisibility, resolveResourceAccess, userActiveTeam, VISIBILITY } from './access'
+import { displayLeadOwnerLabel } from './leadOwner'
 
 const LOCAL_PIPELINE_MIGRATION_PREFIX = 'knockscout_local_pipeline_migrated:'
 
@@ -76,7 +77,15 @@ function isTeamPipelineRecord(pipeline) {
   return pipeline?.isTeamPipe === true || String(pipeline?.id || '').startsWith('pipe_team_')
 }
 
-/** Picker label so a personal Deals pipe and the team Deals pipe are not identical. */
+function isPrivatePipelineRecord(pipeline) {
+  if (isTeamPipelineRecord(pipeline)) return false
+  return normalizeResourceVisibility(pipeline)?.visibility === VISIBILITY.PRIVATE
+}
+
+/**
+ * Picker label so a personal Deals pipe, a teammate's private Deals pipe,
+ * and the team Deals pipe are not identical.
+ */
 export function pipelinePickerLabel(pipeline, { pipelines = [], teams = [], currentUser } = {}) {
   const title = String(pipeline?.title || '').trim() || 'Deals'
   if (isTeamPipelineRecord(pipeline)) {
@@ -87,13 +96,17 @@ export function pipelinePickerLabel(pipeline, { pipelines = [], teams = [], curr
     const teamName = String(team?.name || '').trim()
     return teamName ? `Team Pipe — ${teamName}` : 'Team Pipe'
   }
+  const mine = Boolean(currentUser?.uid && pipeline?.ownerId === currentUser.uid)
+  if (!mine && pipeline?.ownerId && isPrivatePipelineRecord(pipeline)) {
+    const owner = displayLeadOwnerLabel(pipeline, { teams }) || 'teammate'
+    return `${title} — ${owner}`
+  }
   const key = title.toLowerCase()
   const duplicate = (pipelines || []).some((other) => (
     other?.id
     && other.id !== pipeline?.id
     && String(other.title || '').trim().toLowerCase() === key
   ))
-  const mine = Boolean(currentUser?.uid && pipeline?.ownerId === currentUser.uid)
   if (mine && duplicate) return `${title} (mine)`
   return title
 }
