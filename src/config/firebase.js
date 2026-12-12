@@ -1,4 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app'
+import { firebaseStartupMessage } from './firebaseEnv.js'
 import {
   getAuth,
   initializeAuth,
@@ -50,7 +51,11 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 }
 
-const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig)
+export const firebaseStartupError = firebaseStartupMessage(import.meta.env)
+
+const app = firebaseStartupError
+  ? null
+  : (getApps().length ? getApps()[0] : initializeApp(firebaseConfig))
 
 /**
  * Capacitor WKWebView: getAuth()+setPersistence can leave signInWithCustomToken
@@ -68,4 +73,4 @@ function createAuth(firebaseApp) {
   return getAuth(firebaseApp)
 }
 
-export const auth = createAuth(app)
+export const auth = app ? createAuth(app) : null
