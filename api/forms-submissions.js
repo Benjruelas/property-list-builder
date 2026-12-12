@@ -6,6 +6,7 @@ import { getAllSubmissions, saveAllSubmissions, getAllInvites, saveAllInvites } 
 import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceContext.js'
 import { isWellFormedFormSubmissionPdfKey } from './_lib/formPdfKey.js'
 import { canViewFormSubmission, canDeleteFormSubmission } from './_lib/formSubmissionAccess.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 /**
  * Auth'd form submissions list + completed PDF download/delete.
@@ -70,6 +71,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'forms')) return
 
   try {
     const [templates, allTeams, submissions] = await Promise.all([

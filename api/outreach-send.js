@@ -8,6 +8,7 @@ import {
 } from './_lib/senderBranding.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { sanitizeHeader } from './_lib/emailSafety.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 const DEFAULT_FROM = 'KnockScout <onboarding@resend.dev>'
@@ -77,6 +78,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'outreach')) return
 
   const rl = await rateLimit({ key: `outreach-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {

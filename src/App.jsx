@@ -96,7 +96,7 @@ import { buildPathColorMap } from './utils/pathColors'
 import { shareTemplate as shareTemplateApi, shareTemplateWithTeams as shareTemplateWithTeamsApi } from './utils/forms'
 import { fetchTeamContext } from './utils/teams'
 import { getAllTeamMembers } from './utils/teamTaskUtils'
-import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEAM_FEATURE_ACCESS_DENIED_MESSAGE, featureIdForFeedNav } from './utils/teamFeatures'
+import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEAM_FEATURE_ACCESS_DENIED_MESSAGE, featureIdForFeedNav, hiddenMenuFeatureIds } from './utils/teamFeatures'
 import { useBilling } from './hooks/useBilling'
 import { subscribeToWebPush } from './utils/pushNotifications'
 import { setNativePushActionHandler } from './utils/nativePush'
@@ -4698,6 +4698,7 @@ function App() {
         onOpenSettings={openSettingsPanel}
         currentUser={currentUser}
         onLogin={openLogin}
+        hiddenFeatureIds={hiddenMenuFeatureIds(teamMembership, teamMemberFeatures)}
       />
 
       <ListPanel

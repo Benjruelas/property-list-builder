@@ -68,6 +68,26 @@ export function resolveTeamMemberFeatures(membership, teams, currentUser) {
   return normalizeMemberFeatures(member?.features)
 }
 
+export const MENU_FEATURE_IDS = [
+  'quotes',
+  'forms',
+  'outreach',
+  'tasks',
+  'schedule',
+  'leads',
+  'deals',
+  'lists',
+  'paths',
+  'reports',
+  'activity',
+]
+
+/** Menu and action-bar ids to hide when a restricted member lacks the feature. */
+export function hiddenMenuFeatureIds(membership, features) {
+  if (!membership || membership.role === 'admin') return []
+  return MENU_FEATURE_IDS.filter((id) => !canAccessTeamFeature(membership, features, id))
+}
+
 export function canAccessTeamFeature(membership, features, featureId) {
   if (!membership) return true
   if (membership.role === 'admin') return true

@@ -3,6 +3,7 @@ import { requireAuth } from './_lib/apiAuth.js'
 import { getAllTeams } from './_lib/teams.js'
 import { getAllFormTemplates } from './_lib/formTemplateStore.js'
 import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceContext.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 import {
   getAllInvites,
   saveAllInvites,
@@ -50,6 +51,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'forms')) return
 
   try {
     const {

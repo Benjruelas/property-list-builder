@@ -17,6 +17,7 @@ import {
   isTeamAdmin,
 } from './_lib/resourceContext.js'
 import { canonicalFormPdfKey, assertCanonicalFormPdfKey } from './_lib/formPdfKey.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 /**
  * Vercel Serverless Function - form templates. Firebase Bearer auth.
@@ -112,6 +113,7 @@ export default async function handler(req, res) {
   if (!user) {
     return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
+  if (await denyMemberFeature(user, res, 'forms')) return
 
   const { method, body = {} } = req
 

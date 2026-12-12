@@ -10,6 +10,7 @@ import {
   applyResourceVisibilityPatch,
 } from './_lib/resourceContext.js'
 import { getAllOutreachTemplates, saveAllOutreachTemplates } from './_lib/outreachTemplateStore.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 function normalizeChannel(v) {
   return v === 'text' ? 'text' : 'email'
@@ -44,6 +45,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'outreach')) return
 
   const { method, body = {} } = req
 

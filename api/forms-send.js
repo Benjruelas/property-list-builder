@@ -13,6 +13,7 @@ import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceC
 import { canonicalFormSubmissionPdfKey } from './_lib/formPdfKey.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { sanitizeHeader } from './_lib/emailSafety.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 /**
  * Vercel Serverless Function - emails a flattened form PDF and records the submission.
@@ -94,6 +95,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'forms')) return
 
   const rl = await rateLimit({ key: `forms-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {

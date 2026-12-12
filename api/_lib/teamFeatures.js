@@ -73,3 +73,16 @@ export function memberCanUseFeature(features, featureId) {
   if (!features) return true
   return features[featureId] !== false
 }
+
+export const MEMBER_FEATURE_DENIED = "Don't have access to this feature"
+
+/** Null when the member may use the feature. Admins and people with no team are allowed. */
+export function memberFeatureDeniedMessage(team, uid, featureId) {
+  if (!team || !uid || !featureId) return null
+  const member = (team.members || []).find((row) => row?.uid === uid)
+    || (team.ownerId === uid ? { uid, role: 'admin' } : null)
+  if (!member) return null
+  const features = resolveMemberFeatures(member, team, uid)
+  if (memberCanUseFeature(features, featureId)) return null
+  return MEMBER_FEATURE_DENIED
+}

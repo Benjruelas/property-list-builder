@@ -12,6 +12,7 @@ import {
 } from './_lib/resourceContext.js'
 import { getAllQuoteTemplates, saveAllQuoteTemplates } from './_lib/quoteStore.js'
 import { computeQuoteTotals, defaultValidUntil } from './_lib/quoteMath.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 /**
  * Quote templates CRUD — mirrors api/forms.js pattern.
@@ -58,6 +59,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'quotes')) return
 
   const { method, body = {} } = req
 

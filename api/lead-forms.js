@@ -2,6 +2,7 @@ import { requireAuth } from './_lib/apiAuth.js'
 import { getAllTeams } from './_lib/teams.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
 import { listLeadFormActivityForUser } from './_lib/leadForms.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 /**
  * GET ?leadId= — form invites and submissions for a lead.
@@ -15,6 +16,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'forms')) return
 
   try {
     const leadId = String(req.query?.leadId || '').trim()
