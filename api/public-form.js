@@ -13,6 +13,8 @@ import {
   mergeInviteValues,
 } from './_lib/formInvites.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { optionalAuth } from './_lib/apiAuth.js'
+import { shouldRecordRecipientView } from './_lib/quoteView.js'
 
 /**
  * Vercel Serverless Function - token-gated public form access (no auth).
@@ -121,7 +123,7 @@ export const config = {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
 
   if (await enforceIpRateLimit(req, res, { name: 'public-form', limit: 120, windowSec: 60 })) return
@@ -159,9 +161,18 @@ export default async function handler(req, res) {
       }
 
       // Metadata GET counts as a view (not the PDF stream — fill UI loads both).
+      // Owner/sender loads of the same invite do not count as recipient opens.
       let viewedInvite = invite
+      const viewer = await optionalAuth(req)
+      const recordView = shouldRecordRecipientView({
+        viewerUid: viewer?.uid,
+        ownerId: invite.ownerId,
+        senderUid: invite.sentByUid,
+      })
       try {
-        const viewResult = await recordInviteView(token)
+        const viewResult = recordView
+          ? await recordInviteView(token)
+          : { ok: false, invite, isFirst: false }
         if (viewResult.ok) {
           viewedInvite = viewResult.invite
           if (viewResult.isFirst) {

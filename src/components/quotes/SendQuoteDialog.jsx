@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
-import { Loader2, CheckCircle2, Copy, MessageSquare, Mail } from 'lucide-react'
+import { Loader2, CheckCircle2, Copy, MessageSquare, Mail, Briefcase } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -110,7 +110,16 @@ function ContactField({
   )
 }
 
-export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], teams = [], teamMembership = null }) {
+export function SendQuoteDialog({
+  open,
+  quote,
+  onClose,
+  onSent,
+  leads = [],
+  teams = [],
+  teamMembership = null,
+  onEnsureDealForQuote = null,
+}) {
   const { getToken, currentUser } = useAuth()
   const [tab, setTab] = useState('email')
   const [selectedLead, setSelectedLead] = useState(null)
@@ -123,6 +132,9 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
   const [sending, setSending] = useState(false)
   const [sentTo, setSentTo] = useState(null)
   const [lastLink, setLastLink] = useState('')
+  const [dealStep, setDealStep] = useState(null) // null | 'prompt' | 'skipped' | 'linked'
+  const [ensuringDeal, setEnsuringDeal] = useState(false)
+  const [workingQuote, setWorkingQuote] = useState(quote)
   const subjectEditorRef = useRef(null)
   const emailEditorRef = useRef(null)
   const textEditorRef = useRef(null)
@@ -145,9 +157,18 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
     }, 120)
   }
 
+  const activeQuote = workingQuote || quote
+
+  const needsDealPrompt = useMemo(() => {
+    if (!onEnsureDealForQuote) return false
+    if (!activeQuote?.leadId) return false
+    if (activeQuote?.dealId) return false
+    return dealStep !== 'skipped' && dealStep !== 'linked'
+  }, [onEnsureDealForQuote, activeQuote?.leadId, activeQuote?.dealId, dealStep])
+
   const linkedLead = useMemo(
-    () => findLeadById(leads, quote?.leadId),
-    [quote?.leadId, leads],
+    () => findLeadById(leads, activeQuote?.leadId),
+    [activeQuote?.leadId, leads],
   )
 
   const leadCustomFields = useMemo(
@@ -175,15 +196,15 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
     lastName: selectedLead?.lastName || '',
     clientName: selectedLead
       ? displayLeadName(selectedLead) || ''
-      : quote?.clientName || recipient.split('@')[0] || '',
-    quoteTitle: quote?.title || '',
-    quoteTotal: quote?.total,
+      : activeQuote?.clientName || recipient.split('@')[0] || '',
+    quoteTitle: activeQuote?.title || '',
+    quoteTotal: activeQuote?.total,
     quoteLink: lastLink || '',
     senderName: getSenderDisplayName(currentUser),
     senderEmail: currentUser?.email || '',
-    validUntil: quote?.validUntil?.slice(0, 10) || '',
+    validUntil: activeQuote?.validUntil?.slice(0, 10) || '',
     companyName: getCompanyNameForSends(teams, teamMembership),
-  }, selectedLead, leadCustomFields), [quote, selectedLead, recipient, lastLink, currentUser, teams, teamMembership, leadCustomFields])
+  }, selectedLead, leadCustomFields), [activeQuote, selectedLead, recipient, lastLink, currentUser, teams, teamMembership, leadCustomFields])
 
   const sendTags = useMemo(
     () => withLeadFieldTags(QUOTE_SEND_TAGS, leadCustomFields),
@@ -191,13 +212,15 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
   )
 
   const subtitle = useMemo(() => {
-    const title = quote?.title || 'Quote'
-    const total = formatQuoteMoney(quote?.total)
+    const title = activeQuote?.title || 'Quote'
+    const total = formatQuoteMoney(activeQuote?.total)
     return total ? `${title} — ${total}` : title
-  }, [quote?.title, quote?.total])
+  }, [activeQuote?.title, activeQuote?.total])
 
   useEffect(() => {
     if (!open || !quote?.id) return
+    setWorkingQuote(quote)
+    setDealStep(quote.dealId ? 'linked' : null)
     const initialLead = linkedLead || null
     setTab('email')
     setSelectedLead(initialLead)
@@ -214,11 +237,12 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
     setSentTo(null)
     setLastLink('')
     setFocusedField(null)
+    setEnsuringDeal(false)
     const templates = getQuoteSendTemplatesFromSettings(getSettings())
     setSubject(templates.email.subject)
     setBody(templates.email.body)
     setTextBody(templates.text.body)
-  }, [open, quote?.id, quote?.clientEmail, quote?.clientPhone, linkedLead])
+  }, [open, quote?.id, quote?.clientEmail, quote?.clientPhone, quote?.dealId, linkedLead])
 
   useEffect(() => {
     setFocusedField(null)
@@ -247,19 +271,41 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
     }
   }
 
+  const handleCreateDealAndContinue = async () => {
+    if (!onEnsureDealForQuote || !activeQuote?.id) return
+    setEnsuringDeal(true)
+    try {
+      const updated = await onEnsureDealForQuote(activeQuote)
+      if (updated?.dealId) {
+        setWorkingQuote(updated)
+        setDealStep('linked')
+        showToast('Deal created and linked to quote', 'success')
+      } else {
+        showToast('Could not create deal for this quote', 'error')
+      }
+    } catch (e) {
+      showToast(e.message || 'Could not create deal', 'error')
+    } finally {
+      setEnsuringDeal(false)
+    }
+  }
+
+  const handleSendWithoutDeal = () => {
+    setDealStep('skipped')
+  }
+
   const ensureQuoteLink = async () => {
     if (lastLink) return lastLink
-    const email = recipient.trim() || quote?.clientEmail || ''
-    if (!EMAIL_RE.test(email)) {
-      throw new Error('Enter a recipient email to generate a link')
-    }
+    const email = recipient.trim() || activeQuote?.clientEmail || ''
     const res = await sendQuoteEmail(getToken, {
-      quoteId: quote.id,
-      recipientEmail: email,
+      quoteId: activeQuote.id,
+      recipientEmail: EMAIL_RE.test(email) ? email : undefined,
       generateOnly: true,
       recipientPhone: (phone || '').replace(/\D/g, '').slice(-10) || undefined,
+      token: activeQuote.publicToken,
     })
-    const link = res.quoteLink || ''
+    const link = res.quoteLink || res.publicUrl || ''
+    if (!link) throw new Error('Could not create quote link')
     setLastLink(link)
     return link
   }
@@ -270,22 +316,23 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
       showToast('Enter a valid recipient email', 'error')
       return
     }
-    if (!quote?.id) return
+    if (!activeQuote?.id) return
     setSending(true)
     try {
       const res = await sendQuoteEmail(getToken, {
-        quoteId: quote.id,
+        quoteId: activeQuote.id,
         recipientEmail: trimmed,
+        token: activeQuote.publicToken,
         subject: replaceQuoteTags(subject, {
           ...tagData,
           clientName: selectedLead
             ? displayLeadName(selectedLead) || trimmed.split('@')[0]
-            : quote.clientName || trimmed.split('@')[0],
+            : activeQuote.clientName || trimmed.split('@')[0],
         }),
         message: replaceQuoteTags(body, { ...tagData, quoteLink: '{{quoteLink}}' }),
         recipientPhone: phone.trim() || undefined,
       })
-      setLastLink(res.quoteLink || '')
+      setLastLink(res.quoteLink || res.publicUrl || '')
       setSentTo(trimmed)
       showToast(`Quote sent to ${trimmed}`, 'success')
       onSent?.(res.quote)
@@ -334,7 +381,7 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
     else emailEditorRef.current?.insertTag(key)
   }
 
-  if (!quote) return null
+  if (!activeQuote) return null
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) resetAndClose() }}>
@@ -346,7 +393,42 @@ export function SendQuoteDialog({ open, quote, onClose, onSent, leads = [], team
         confirmLayer
         data-send-quote-dialog
       >
-        {sentTo ? (
+        {needsDealPrompt ? (
+          <>
+            <DialogHeader
+              className="px-6 pt-6 pb-3 border-b border-white/10 flex-shrink-0 text-left"
+              style={{ paddingTop: 'calc(1.5rem + env(safe-area-inset-top, 0px))' }}
+            >
+              <PanelHeader onBack={resetAndClose} title="Link a deal?" icon={Briefcase} />
+              <DialogDescription className="text-sm opacity-80 mt-1">
+                Create a deal for this lead so accepted quote lines sync to job finances, or send without a deal.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="px-6 py-4 space-y-3 flex-1 min-h-0">
+              <p className="text-sm opacity-70">{subtitle}</p>
+            </div>
+            <DialogFooter
+              className="px-6 pt-3 pb-6 border-t border-white/10 flex-shrink-0 flex-col gap-2 sm:flex-col"
+              style={{ paddingBottom: 'calc(1.5rem + env(safe-area-inset-bottom, 0px))' }}
+            >
+              <Button
+                className="send-form-btn send-form-btn--primary w-full min-h-[44px]"
+                onClick={handleCreateDealAndContinue}
+                disabled={ensuringDeal || sending}
+              >
+                {ensuringDeal ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Create deal and send'}
+              </Button>
+              <Button
+                variant="outline"
+                className="send-form-btn w-full min-h-[44px]"
+                onClick={handleSendWithoutDeal}
+                disabled={ensuringDeal || sending}
+              >
+                Send without a deal
+              </Button>
+            </DialogFooter>
+          </>
+        ) : sentTo ? (
           <>
             <DialogHeader
               className="px-6 pt-6 pb-3 flex-shrink-0"

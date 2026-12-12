@@ -15,7 +15,7 @@
 
 import { addRoute, cleanupOutdatedCaches, matchPrecache, precache } from 'workbox-precaching'
 import { registerRoute } from 'workbox-routing'
-import { CacheFirst, StaleWhileRevalidate } from 'workbox-strategies'
+import { CacheFirst, NetworkFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
 
@@ -27,7 +27,19 @@ self.addEventListener('install', () => {
 })
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim())
+  event.waitUntil((async () => {
+    await self.clients.claim()
+    try {
+      const keys = await caches.keys()
+      await Promise.all(
+        keys
+          .filter((k) => k.startsWith('knockscout-parcel-details-') && k !== PARCEL_CACHE)
+          .map((k) => caches.delete(k)),
+      )
+    } catch {
+      /* ignore */
+    }
+  })())
 })
 
 /**
@@ -106,9 +118,24 @@ registerRoute(
 // Precache route for hashed assets / shell files (non-navigation requests win here).
 addRoute()
 
-// v5: tile/parcel runtime caches (bump to drop any poisoned iOS entries).
+// v6: parcel details must NetworkFirst — SWR was serving poisoned `{properties:null}`
+// from earlier failed lookups around the user, so clicks never showed owner/OO fields.
 const TILE_CACHE = 'knockscout-map-tiles-v5'
-const PARCEL_CACHE = 'knockscout-parcel-details-v5'
+const PARCEL_CACHE = 'knockscout-parcel-details-v6'
+
+/** Only cache successful assessor payloads — never cache empty misses. */
+const parcelDetailsCachePlugin = {
+  cacheWillUpdate: async ({ response }) => {
+    if (!response || response.status !== 200) return null
+    try {
+      const data = await response.clone().json()
+      if (!data?.properties || typeof data.properties !== 'object') return null
+      return response
+    } catch {
+      return null
+    }
+  },
+}
 
 function isSameOriginApi(url, pathPrefix) {
   try {
@@ -143,15 +170,19 @@ registerRoute(
 registerRoute(
   ({ url, request }) => {
     if (request.method !== 'GET') return false
+    // Match /api/parcel only (not /api/parcel-bbox).
     return isSameOriginApi(url.href, '/api/parcel')
+      && !url.pathname.startsWith('/api/parcel-')
   },
-  new StaleWhileRevalidate({
+  new NetworkFirst({
     cacheName: PARCEL_CACHE,
+    networkTimeoutSeconds: 8,
     plugins: [
       new CacheableResponsePlugin({ statuses: [200] }),
+      parcelDetailsCachePlugin,
       new ExpirationPlugin({
         maxEntries: 300,
-        maxAgeSeconds: 24 * 60 * 60,
+        maxAgeSeconds: 6 * 60 * 60,
         purgeOnQuotaError: true,
       }),
     ],

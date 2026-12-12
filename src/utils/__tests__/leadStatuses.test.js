@@ -132,12 +132,18 @@ describe('getLeadStatus', () => {
     { id: 'lost', label: 'Lost', color: 'd' },
   ])
 
-  it('derives converted when lead has deals', () => {
-    expect(getLeadStatus({ status: 'new' }, 1, registry)).toBe('converted')
+  it('honors the stored status even when the lead has deals', () => {
+    expect(getLeadStatus({ status: 'new' }, 1, registry)).toBe('new')
+    expect(getLeadStatus({ status: 'contacted' }, 1, registry)).toBe('contacted')
+    expect(getLeadStatus({ status: 'converted' }, 1, registry)).toBe('converted')
   })
 
   it('preserves lost even with deals', () => {
     expect(getLeadStatus({ status: 'lost' }, 2, registry)).toBe('lost')
+  })
+
+  it('falls back to converted for unknown status when the lead has deals', () => {
+    expect(getLeadStatus({ status: 'legacy_stage' }, 1, registry)).toBe('converted')
   })
 })
 

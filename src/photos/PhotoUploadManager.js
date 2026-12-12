@@ -115,6 +115,10 @@ class PhotoUploadManager {
     return Array.from(this.jobs.values())
   }
 
+  getCachedBlobs(jobId) {
+    return this.blobCache.get(jobId) || null
+  }
+
   getJobsForEntity(ref) {
     const key = entityKey(ref)
     if (!key || key === 'lead:' || key.startsWith('deal::')) return EMPTY_ENTITY_JOBS

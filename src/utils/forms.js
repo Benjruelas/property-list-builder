@@ -200,10 +200,17 @@ export async function createFormInvite(getToken, {
   return parseJsonSafe(res)
 }
 
-export async function fetchPublicForm(formToken) {
+export async function fetchPublicForm(formToken, { getToken } = {}) {
   const token = String(formToken || '').trim()
   if (!token) throw new Error('Form link is missing')
-  const res = await fetch(`${getApiBase()}/public-form?token=${encodeURIComponent(token)}`)
+  const headers = {}
+  try {
+    const auth = await getToken?.()
+    if (auth) headers.Authorization = `Bearer ${auth}`
+  } catch {
+    /* public fetch */
+  }
+  const res = await fetch(`${getApiBase()}/public-form?token=${encodeURIComponent(token)}`, { headers })
   const data = await parseJsonSafe(res)
   if (!res.ok) throw new Error(data.error || 'Failed to load form')
   return data

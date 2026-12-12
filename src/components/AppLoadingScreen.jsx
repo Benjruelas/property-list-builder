@@ -2,15 +2,22 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { APP_LOADING_MESSAGES } from '@/config/appLoadingMessages'
 import {
+  beginLogoSplashPlayback,
   clearBootLogoLayout,
-  scheduleLogoSplashComplete,
+  configureLogoVideoElement,
+  ensureBootLogoSplashVideo,
+  freezeLogoSplashToPoster,
+  hasLogoSplashPlayed,
   LOGO_SPLASH_ANIM_MS,
-  LOGO_SPLASH_WEBP_SRC,
+  LOGO_SPLASH_MP4_SRC,
   LOGO_SPLASH_POSTER_SRC,
+  watchLogoSplashProgress,
 } from '@/utils/logoSplashPlayback'
 
 /** Match `.app-loading-screen.is-exiting` / `#initial-loader.is-exiting` duration. */
-const FADE_OUT_MS = 320
+const FADE_OUT_MS = 700
+/** Absolute ceiling so a hung basemap/leads fetch cannot trap the splash forever. */
+const BOOT_HOLD_MAX_MS = 20000
 const BOOT_LOADER_ID = 'initial-loader'
 const LOGO_PLATE = '#000000'
 
@@ -25,43 +32,64 @@ function prefersReducedMotion() {
 
 /**
  * Full-screen KnockScout boot splash.
- * Uses an animated WebP <img> (not <video>) so iOS 26 Home Screen / PWA
- * media regressions cannot freeze the logo mark.
+ * Plays the logo MP4 once, freezes on the last frame / poster, and only fades
+ * out once `hold` is false (auth + map + leads ready) so the app reveals ready.
  *
- * @param {{ active: boolean, message?: string, onVisibleChange?: (visible: boolean) => void }} props
+ * @param {{
+ *   active: boolean,
+ *   hold?: boolean,
+ *   holdForAuth?: boolean,
+ *   message?: string,
+ *   onVisibleChange?: (visible: boolean) => void,
+ * }} props
  */
 export function AppLoadingScreen({
   active,
+  hold = false,
+  holdForAuth = false,
   message = APP_LOADING_MESSAGES.mapAuth,
   onVisibleChange,
 }) {
   const reduceMotion = prefersReducedMotion()
-  const [mounted, setMounted] = useState(active)
+  const alreadyPlayed = !reduceMotion && hasLogoSplashPlayed()
+  const keepHeld = hold || holdForAuth
+  const [mounted, setMounted] = useState(active || keepHeld)
   const [exiting, setExiting] = useState(false)
-  const [playCompleted, setPlayCompleted] = useState(() => reduceMotion)
+  const [playCompleted, setPlayCompleted] = useState(() => reduceMotion || alreadyPlayed)
   const [host, setHost] = useState(() => (
     typeof document !== 'undefined'
-      && document.getElementById(BOOT_LOADER_ID)
-      && !prefersReducedMotion()
+    && document.getElementById(BOOT_LOADER_ID)
+    && !prefersReducedMotion()
       ? 'boot'
       : 'portal'
   ))
 
   const screenRef = useRef(null)
+  const videoRef = useRef(null)
   const activeRef = useRef(active)
+  const holdRef = useRef(keepHeld)
   const playCompletedRef = useRef(playCompleted)
   const exitingRef = useRef(false)
   const onVisibleChangeRef = useRef(onVisibleChange)
   onVisibleChangeRef.current = onVisibleChange
   activeRef.current = active
+  holdRef.current = keepHeld
   playCompletedRef.current = playCompleted
 
   const tryExit = () => {
     if (exitingRef.current) return
     if (!playCompletedRef.current) return
-    if (reduceMotion && activeRef.current) return
+    // Cover until the shell is ready — otherwise users see black map → tiles → leads.
+    if (holdRef.current || activeRef.current) return
     exitingRef.current = true
     setExiting(true)
+  }
+
+  const freezeLogo = (root) => {
+    const hostEl = root || screenRef.current || document.getElementById(BOOT_LOADER_ID)
+    if (!hostEl) return
+    const media = hostEl.querySelector('video, img.boot-logo-anim, #boot-logo-anim')
+    if (media) freezeLogoSplashToPoster(media)
   }
 
   useLayoutEffect(() => {
@@ -72,15 +100,15 @@ export function AppLoadingScreen({
       return undefined
     }
 
-    const boot = document.getElementById(BOOT_LOADER_ID)
-
     const markCompleted = () => {
       if (playCompletedRef.current) return
       playCompletedRef.current = true
       setPlayCompleted(true)
+      freezeLogo()
       tryExit()
     }
 
+    const boot = document.getElementById(BOOT_LOADER_ID)
     if (boot) {
       setHost('boot')
       window.__bootSplashOwnedByReact = true
@@ -95,19 +123,34 @@ export function AppLoadingScreen({
       boot.setAttribute('aria-label', message)
       screenRef.current = boot
 
-      // Drop any leftover video/canvas from older builds.
-      boot.querySelectorAll('video, canvas').forEach((el) => el.remove())
+      const video = ensureBootLogoSplashVideo(boot)
+      videoRef.current = video
 
-      // Leave the HTML WebP src alone so React mount does not restart mid-animation.
+      if (!video) {
+        // Poster-only boot (reduced-motion / prior freeze) — still wait the brand beat.
+        const cancelWatch = watchLogoSplashProgress(
+          boot.querySelector('img.boot-logo-anim, #boot-logo-anim'),
+          { onDone: () => markCompleted(), failsafeMs: LOGO_SPLASH_ANIM_MS },
+        )
+        return () => cancelWatch()
+      }
 
-      const cancel = scheduleLogoSplashComplete(markCompleted, LOGO_SPLASH_ANIM_MS)
-      return () => cancel()
+      if (hasLogoSplashPlayed() || video.ended) {
+        markCompleted()
+        return undefined
+      }
+
+      const cancelWatch = watchLogoSplashProgress(video, {
+        onDone: () => markCompleted(),
+        failsafeMs: LOGO_SPLASH_ANIM_MS,
+      })
+      beginLogoSplashPlayback(video)
+      return () => cancelWatch()
     }
 
     setHost('portal')
     window.__removeInitialLoader?.()
-    const cancel = scheduleLogoSplashComplete(markCompleted, LOGO_SPLASH_ANIM_MS)
-    return () => cancel()
+    return undefined
   }, [message, reduceMotion])
 
   useEffect(() => {
@@ -115,7 +158,11 @@ export function AppLoadingScreen({
   }, [mounted])
 
   useEffect(() => {
-    if (active && (!playCompleted || reduceMotion)) {
+    if (playCompletedRef.current || playCompleted) {
+      if (!exiting && mounted) tryExit()
+      return undefined
+    }
+    if (active || keepHeld) {
       exitingRef.current = false
       setExiting(false)
       setMounted(true)
@@ -124,7 +171,44 @@ export function AppLoadingScreen({
     if (!mounted || exiting) return undefined
     tryExit()
     return undefined
-  }, [active, mounted, exiting, playCompleted, reduceMotion])
+  }, [active, keepHeld, mounted, exiting, playCompleted, reduceMotion])
+
+  // Absolute failsafe: never trap behind a hung network forever.
+  useEffect(() => {
+    if (reduceMotion || exiting) return undefined
+    const t = window.setTimeout(() => {
+      playCompletedRef.current = true
+      setPlayCompleted(true)
+      holdRef.current = false
+      activeRef.current = false
+      tryExit()
+    }, BOOT_HOLD_MAX_MS)
+    return () => window.clearTimeout(t)
+  }, [reduceMotion, exiting])
+
+  useLayoutEffect(() => {
+    if (host !== 'portal' || reduceMotion || playCompleted) return undefined
+    const video = videoRef.current
+    if (!video) return undefined
+    if (hasLogoSplashPlayed()) {
+      playCompletedRef.current = true
+      setPlayCompleted(true)
+      return undefined
+    }
+    configureLogoVideoElement(video)
+    const cancelWatch = watchLogoSplashProgress(video, {
+      onDone: () => {
+        if (playCompletedRef.current) return
+        playCompletedRef.current = true
+        setPlayCompleted(true)
+        freezeLogoSplashToPoster(video)
+        tryExit()
+      },
+      failsafeMs: LOGO_SPLASH_ANIM_MS,
+    })
+    beginLogoSplashPlayback(video)
+    return () => cancelWatch()
+  }, [host, reduceMotion, playCompleted])
 
   useLayoutEffect(() => {
     if (!exiting) return undefined
@@ -173,6 +257,8 @@ export function AppLoadingScreen({
 
   if (host === 'boot' && !reduceMotion) return null
 
+  const showStatic = reduceMotion || playCompleted || hasLogoSplashPlayed()
+
   return createPortal(
     <div
       ref={screenRef}
@@ -185,20 +271,26 @@ export function AppLoadingScreen({
     >
       <div className="app-loading-screen__content app-loading-screen__content--video">
         <div className="app-loading-screen__video-slot">
-          {reduceMotion ? (
-            <img
-              src={LOGO_SPLASH_POSTER_SRC}
-              alt="KnockScout"
-              className="app-loading-screen__logo-anim app-loading-screen__logo-anim--static"
-            />
-          ) : (
-            <img
-              src={`${LOGO_SPLASH_WEBP_SRC}?t=portal`}
-              alt=""
-              className="app-loading-screen__logo-anim"
-              aria-hidden="true"
-            />
-          )}
+          <div className="boot-logo-slot">
+            {showStatic ? (
+              <img
+                src={LOGO_SPLASH_POSTER_SRC}
+                alt="KnockScout"
+                className="app-loading-screen__logo-anim app-loading-screen__logo-anim--static"
+              />
+            ) : (
+              <video
+                ref={videoRef}
+                className="app-loading-screen__logo-anim"
+                src={LOGO_SPLASH_MP4_SRC}
+                poster={LOGO_SPLASH_POSTER_SRC}
+                muted
+                playsInline
+                preload="auto"
+                aria-hidden="true"
+              />
+            )}
+          </div>
         </div>
       </div>
     </div>,

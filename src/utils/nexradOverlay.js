@@ -16,11 +16,15 @@ export const STORM_SCAN_MAX_DIFF_MS = 20 * 60 * 1000
 export const N0Q_ARCHIVE_START_MS = Date.UTC(2010, 10, 13, 16, 25)
 export const STORM_LOCAL_TIME_ZONE = 'America/Chicago'
 
-const TIMELINE_CACHE_VERSION = 'v5'
+const TIMELINE_CACHE_VERSION = 'v6'
 /** Compiled SPC archive ends in 2024; later years come from 12Z convective-day files. */
 const SPC_DAILY_REPORT_START_YEAR = 2025
 const COMPOSITE_RADAR_ID = 'USCOMP'
-const SITE_PRODUCT_PREFERENCE = ['N0B', 'N0Q', 'N0R', 'N0Z']
+/**
+ * Prefer N0Q for ridge tiles. Single-site N0B often appears in IEM's scan list
+ * but 503s on tile.py for many volumes — that left storm timeline frames blank.
+ */
+const SITE_PRODUCT_PREFERENCE = ['N0Q', 'N0B', 'N0R', 'N0Z']
 /** IEM ridge tiles stay sharp through ~z10; higher zooms are stretched mosaic pixels. */
 export const IEM_RADAR_TILE_MAXZOOM = 10
 /** Pad the storm camera so the parent cell stays in view (degrees). */
@@ -256,16 +260,27 @@ export async function resolveRadarCoverage(evt) {
   }
 }
 
-/** Load site scans first; fall back to the national mosaic if the site is empty. */
+/**
+ * Load radar scans for the storm scrubber.
+ * Prefer the national mosaic: its N0Q ridge tiles are continuous. Nearest-site
+ * N0B list stamps frequently 503 on tile.py, which showed as blank frames.
+ * Site coverage is still resolved so the UI can say "Near {site}".
+ */
 export async function fetchScansForEvent(evt, start, end) {
   const coverage = await resolveRadarCoverage(evt)
+  const mosaicProduct = preferredRadarProduct(evt)
   const attempts = [
-    coverage,
     {
       radarId: COMPOSITE_RADAR_ID,
-      radarName: 'National mosaic',
-      product: preferredRadarProduct(evt),
+      radarName: coverage.radarId && coverage.radarId !== COMPOSITE_RADAR_ID
+        ? `Near ${coverage.radarName || coverage.radarId}`
+        : 'National mosaic',
+      product: mosaicProduct,
+      nearestSiteId: coverage.radarId !== COMPOSITE_RADAR_ID ? coverage.radarId : null,
+      nearestSiteName: coverage.radarId !== COMPOSITE_RADAR_ID ? (coverage.radarName || coverage.radarId) : null,
     },
+    // Last resort if mosaic list is empty (pre-N0Q era already handled via N0R product).
+    coverage,
   ]
 
   const seen = new Set()
@@ -449,10 +464,17 @@ export async function resolveStormTimeline(evt) {
   const start = new Date(reportAt.getTime() - STORM_TIMELINE_BEFORE_HOURS * 3600000 - padMs)
   const end = new Date(reportAt.getTime() + STORM_TIMELINE_AFTER_HOURS * 3600000 + padMs)
 
-  const { product, scans, radarId = COMPOSITE_RADAR_ID, radarName } = await fetchScansForEvent(evt, start, end)
+  const {
+    product,
+    scans,
+    radarId = COMPOSITE_RADAR_ID,
+    radarName,
+    nearestSiteId = null,
+    nearestSiteName = null,
+  } = await fetchScansForEvent(evt, start, end)
 
   const offsets = buildStormTimelineOffsets()
-  const frames = offsets.map((offsetHours) => {
+  const allFrames = offsets.map((offsetHours) => {
     const at = stormTimelineDate(evt, offsetHours)
     const ts = pickNearestScanTimestamp(scans, at)
     return {
@@ -462,13 +484,20 @@ export async function resolveStormTimeline(evt) {
       product,
       radarId,
       radarName: radarName || radarDisplayName(radarId),
+      nearestSiteId,
+      nearestSiteName,
       tileUrl: ts ? nexradTileUrlForTimestamp(radarId, product, ts) : null,
       label: formatStormFrameLabel(at, reportAt),
     }
   })
 
-  if (cacheKey) TIMELINE_CACHE.set(cacheKey, frames)
-  return frames
+  // Only steppable frames with an archived tile — blank steps were common with
+  // single-site N0B stamps that list() returns but tile.py 503s.
+  const frames = allFrames.filter((f) => f.tileUrl)
+  const usable = frames.length ? frames : allFrames.filter((f) => f.offsetHours === 0)
+
+  if (cacheKey) TIMELINE_CACHE.set(cacheKey, usable)
+  return usable
 }
 
 /** Resolve a tile URL, falling back to nearest archived scan if needed. */

@@ -9,7 +9,7 @@ export function PipeStageHeader({ label, count, color, collapsed, onToggle }) {
       aria-expanded={!collapsed}
       title={`${collapsed ? 'Expand' : 'Collapse'} ${label}`}
       className={cn(
-        'w-full px-2 py-2 border-b flex items-center gap-1.5 flex-shrink-0 text-left transition-colors',
+        'pipe-stage-header w-full px-2 py-2 border-b flex items-center gap-1.5 flex-shrink-0 text-left transition-colors',
         color || 'bg-white/[0.08] text-white border-white/15',
         collapsed && 'md:h-full md:flex-col md:justify-start md:py-3 md:border-b-0',
       )}

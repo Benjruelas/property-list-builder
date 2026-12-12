@@ -26,4 +26,22 @@ export function pruneDeadInvites(invites, now = Date.now()) {
   })
 }
 
+/** Quote links are permanent until deleted — never drop a still-pending invite. */
+export function pruneDeadQuoteInvites(invites, now = Date.now()) {
+  return pruneDeadReportInvites(invites, now)
+}
+
+/** Report links are permanent until deleted — never drop a still-pending invite. */
+export function pruneDeadReportInvites(invites, now = Date.now()) {
+  if (!Array.isArray(invites)) return []
+  const cutoff = now - GRACE_MS
+  return invites.filter((inv) => {
+    if (!inv) return false
+    if (inv.status === 'pending') return true
+    const endedAt = Math.max(ts(inv.revokedAt), ts(inv.submittedAt))
+    if (!endedAt) return true
+    return endedAt > cutoff
+  })
+}
+
 export default pruneDeadInvites

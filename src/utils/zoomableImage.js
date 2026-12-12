@@ -1,7 +1,9 @@
 export const MIN_SCALE = 1
-export const MAX_SCALE = 4
+export const MAX_SCALE = 6
 export const DOUBLE_TAP_SCALE = 2
 export const ZOOMED_THRESHOLD = 1.01
+export const ZOOM_BUTTON_FACTOR = 1.25
+export const ZOOM_PRESETS = [1, 2, 4]
 
 export function touchDistance(t1, t2) {
   const dx = t2.clientX - t1.clientX
@@ -59,6 +61,35 @@ export function applyPinchScale({
 }) {
   if (!startDistance) return clampScale(startScale)
   return clampScale(startScale * (currentDistance / startDistance))
+}
+
+/** Keep the pinch point under the fingers while scale changes. Origins are relative to the stage center. */
+export function translateForPinch({
+  startScale,
+  nextScale,
+  startTranslateX,
+  startTranslateY,
+  startOriginX,
+  startOriginY,
+  currentOriginX = startOriginX,
+  currentOriginY = startOriginY,
+}) {
+  const ratio = startScale > 0 ? nextScale / startScale : 1
+  return {
+    translateX: startOriginX * (1 - ratio) + startTranslateX * ratio + (currentOriginX - startOriginX),
+    translateY: startOriginY * (1 - ratio) + startTranslateY * ratio + (currentOriginY - startOriginY),
+  }
+}
+
+export function stepZoomScale(currentScale, direction) {
+  const factor = direction < 0 ? 1 / ZOOM_BUTTON_FACTOR : ZOOM_BUTTON_FACTOR
+  return clampScale(currentScale * factor)
+}
+
+export function formatZoomLabel(scale) {
+  const rounded = Math.round(scale * 10) / 10
+  const display = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+  return `${display}×`
 }
 
 export function wheelScaleDelta(deltaY, currentScale) {

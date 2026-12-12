@@ -2,12 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CAPACITOR_DEBUG</key>
+	<key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-        <string>KnockScout</string>
+	<string>KnockScout</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -20,10 +20,47 @@
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.knockscout.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.knockscout.app</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>GoogleSignIn</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(GOOGLE_IOS_URL_SCHEME)</string>
+			</array>
+		</dict>
+	</array>
+	<key>GIDClientID</key>
+	<string>$(GOOGLE_IOS_CLIENT_ID)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>KnockScout needs camera access to capture property photos in Photo Mode.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>KnockScout uses your location while the app is open to show your position on the map and support nearby property workflows.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>KnockScout uses your location while the app is open to show your position on the map and support nearby property workflows.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>KnockScout saves property photos to your library when you tap Save.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>KnockScout needs photo library access so you can pick existing property photos to upload.</string>
+	<key>NSUserNotificationsUsageDescription</key>
+	<string>KnockScout sends notifications when lists are shared, deals change stages, forms or quotes update, and tasks are due.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UILaunchStoryboardName</key>
 	<string>LaunchScreen</string>
 	<key>UIMainStoryboardFile</key>
@@ -38,6 +75,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<!-- iPad must declare all four orientations for multitasking (App Store / TestFlight). -->
 	<key>UISupportedInterfaceOrientations~ipad</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
@@ -47,13 +85,5 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
-	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>KnockScout saves property photos to your library when you tap Save.</string>
-	<key>NSCameraUsageDescription</key>
-	<string>KnockScout uses the camera to take property photos in Photo Mode.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>KnockScout uses your location while the app is open to show your position on the map and support nearby property workflows.</string>
-	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>KnockScout uses your location while the app is open to show your position on the map and support nearby property workflows.</string>
 </dict>
 </plist>

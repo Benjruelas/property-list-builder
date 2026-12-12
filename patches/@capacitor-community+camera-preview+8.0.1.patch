@@ -1,5 +1,27 @@
+diff --git a/node_modules/@capacitor-community/camera-preview/dist/esm/definitions.d.ts b/node_modules/@capacitor-community/camera-preview/dist/esm/definitions.d.ts
+index af8b871..7d091f3 100644
+--- a/node_modules/@capacitor-community/camera-preview/dist/esm/definitions.d.ts
++++ b/node_modules/@capacitor-community/camera-preview/dist/esm/definitions.d.ts
+@@ -71,6 +71,17 @@ export interface CameraPreviewPlugin {
+     setFlashMode(options: {
+         flashMode: CameraPreviewFlashMode | string;
+     }): Promise<void>;
++    setZoom(options: {
++        factor: number;
++    }): Promise<void>;
++    getCameraAuthStatus(): Promise<{
++        camera: 'granted' | 'denied' | 'prompt';
++    }>;
++    requestCameraAccess(): Promise<{
++        camera: 'granted' | 'denied' | 'prompt';
++    }>;
++    restoreOpaqueWebView(): Promise<void>;
++    openAppSettings(): Promise<void>;
+     flip(): Promise<void>;
+     setOpacity(options: CameraOpacityOptions): Promise<void>;
+     isCameraStarted(): Promise<{
 diff --git a/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraController.swift b/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraController.swift
-index 6ec075a..5fa1862 100644
+index 6ec075a..5546ce9 100644
 --- a/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraController.swift
 +++ b/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraController.swift
 @@ -160,7 +160,9 @@ extension CameraController {
@@ -13,8 +35,26 @@ index 6ec075a..5fa1862 100644
  
          updateVideoOrientation()
      }
+@@ -458,6 +460,17 @@ extension CameraController: UIGestureRecognizerDelegate {
+         }
+     }
+ 
++    func setZoom(_ factor: CGFloat) throws {
++        guard let device = self.currentCameraPosition == .rear ? rearCamera : frontCamera else {
++            throw CameraControllerError.invalidOperation
++        }
++        let clamped = max(1.0, min(factor, device.activeFormat.videoMaxZoomFactor))
++        try device.lockForConfiguration()
++        defer { device.unlockForConfiguration() }
++        device.videoZoomFactor = clamped
++        self.zoomFactor = clamped
++    }
++
+     @objc
+     private func handlePinch(_ pinch: UIPinchGestureRecognizer) {
+         guard let device = self.currentCameraPosition == .rear ? rearCamera : frontCamera else { return }
 diff --git a/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraPreviewPlugin.swift b/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraPreviewPlugin.swift
-index aa18ca7..b3b0915 100644
+index aa18ca7..42afc03 100644
 --- a/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraPreviewPlugin.swift
 +++ b/node_modules/@capacitor-community/camera-preview/ios/Sources/CameraPreviewPlugin/CameraPreviewPlugin.swift
 @@ -7,6 +7,17 @@ import UIKit
@@ -35,7 +75,19 @@ index aa18ca7..b3b0915 100644
  @objc(CameraPreview)
  public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
  
-@@ -50,28 +61,38 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
+@@ -20,6 +31,11 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
+         CAPPluginMethod(name: "flip", returnType: CAPPluginReturnPromise),
+         CAPPluginMethod(name: "getSupportedFlashModes", returnType: CAPPluginReturnPromise),
+         CAPPluginMethod(name: "setFlashMode", returnType: CAPPluginReturnPromise),
++        CAPPluginMethod(name: "setZoom", returnType: CAPPluginReturnPromise),
++        CAPPluginMethod(name: "getCameraAuthStatus", returnType: CAPPluginReturnPromise),
++        CAPPluginMethod(name: "requestCameraAccess", returnType: CAPPluginReturnPromise),
++        CAPPluginMethod(name: "restoreOpaqueWebView", returnType: CAPPluginReturnPromise),
++        CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
+         CAPPluginMethod(name: "startRecordVideo", returnType: CAPPluginReturnPromise),
+         CAPPluginMethod(name: "stopRecordVideo", returnType: CAPPluginReturnPromise),
+         CAPPluginMethod(name: "isCameraStarted", returnType: CAPPluginReturnPromise)
+@@ -50,28 +66,38 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
      }
  
      @objc func rotated() {
@@ -87,7 +139,7 @@ index aa18ca7..b3b0915 100644
      }
  
      @objc func start(_ call: CAPPluginCall) {
-@@ -125,7 +146,20 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
+@@ -125,10 +151,30 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
                      }
  
                      let adjustedHeight = self.paddingBottom != nil ? height - self.paddingBottom! : height
@@ -106,18 +158,130 @@ index aa18ca7..b3b0915 100644
 +                        self.cameraController.previewLayer?.frame = containerView.bounds
 +                    }
 +                    self.previewView = containerView
++                    // Clear every opaque WKWebView backing so toBack preview shows
++                    // through transparent HTML (underPageBackgroundColor otherwise stays black).
                      self.webView?.isOpaque = false
                      self.webView?.backgroundColor = UIColor.clear
++                    self.webView?.scrollView.isOpaque = false
                      self.webView?.scrollView.backgroundColor = UIColor.clear
-@@ -166,6 +200,11 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
++                    if #available(iOS 15.0, *) {
++                        self.webView?.underPageBackgroundColor = UIColor.clear
++                    }
++                    self.webView?.superview?.backgroundColor = UIColor.clear
+                     self.webView?.superview?.addSubview(self.previewView)
+                     if let toBack = self.toBack, toBack {
+                         self.webView?.superview?.bringSubviewToFront(self.webView!)
+@@ -166,18 +212,110 @@ public class CameraPreview: CAPPlugin, CAPBridgedPlugin {
                  if self.rotateWhenOrientationChanged == true {
                      NotificationCenter.default.removeObserver(self, name: UIDevice.orientationDidChangeNotification, object: nil)
                  }
 +                NSObject.cancelPreviousPerformRequests(
 +                    withTarget: self,
-+                    selector: #selector(applyVideoOrientationAfterRotate),
++                    selector: #selector(self.applyVideoOrientationAfterRotate),
 +                    object: nil
 +                )
  
                  if let previewView = self.previewView {
                      previewView.removeFromSuperview()
+                     self.previewView = nil
+                 }
+-                self.webView?.isOpaque = true
++            } else if let previewView = self.previewView {
++                previewView.removeFromSuperview()
++                self.previewView = nil
++            }
++            // Always restore opaque shell — even if the session never fully
++            // started — so Done/Back cannot leave a black transparent WebView.
++            self.restoreOpaqueWebViewChrome()
++            call.resolve()
++        }
++    }
++
++    private func restoreOpaqueWebViewChrome() {
++        self.webView?.isOpaque = true
++        self.webView?.backgroundColor = UIColor.black
++        self.webView?.scrollView.isOpaque = true
++        self.webView?.scrollView.backgroundColor = UIColor.black
++        if #available(iOS 15.0, *) {
++            self.webView?.underPageBackgroundColor = UIColor.black
++        }
++        self.webView?.superview?.backgroundColor = UIColor.black
++    }
++
++    @objc func setZoom(_ call: CAPPluginCall) {
++        guard let factor = call.getFloat("factor") else {
++            call.reject("factor parameter is required")
++            return
++        }
++        do {
++            try self.cameraController.setZoom(CGFloat(factor))
++            call.resolve()
++        } catch {
++            call.reject("failed to set zoom")
++        }
++    }
++
++    private func cameraPermissionLabel(_ status: AVAuthorizationStatus) -> String {
++        switch status {
++        case .authorized:
++            return "granted"
++        case .denied, .restricted:
++            return "denied"
++        case .notDetermined:
++            return "prompt"
++        @unknown default:
++            return "prompt"
++        }
++    }
++
++    /// Dedicated camera auth APIs (avoid CAPPlugin checkPermissions/requestPermissions).
++    @objc public func getCameraAuthStatus(_ call: CAPPluginCall) {
++        let status = AVCaptureDevice.authorizationStatus(for: .video)
++        call.resolve(["camera": cameraPermissionLabel(status)])
++    }
++
++    @objc public func requestCameraAccess(_ call: CAPPluginCall) {
++        // Must run on main; starting the request off the gesture/main path can
++        // suppress the iOS system permission sheet.
++        DispatchQueue.main.async {
++            let status = AVCaptureDevice.authorizationStatus(for: .video)
++            if status == .authorized {
++                call.resolve(["camera": "granted"])
++                return
++            }
++            if status == .denied || status == .restricted {
++                call.resolve(["camera": "denied"])
++                return
++            }
++            AVCaptureDevice.requestAccess(for: .video) { granted in
++                DispatchQueue.main.async {
++                    call.resolve(["camera": granted ? "granted" : "denied"])
++                }
++            }
++        }
++    }
++
++    @objc public func restoreOpaqueWebView(_ call: CAPPluginCall) {
++        DispatchQueue.main.async {
++            self.restoreOpaqueWebViewChrome()
++            call.resolve()
++        }
++    }
++
++    @objc public func openAppSettings(_ call: CAPPluginCall) {
++        DispatchQueue.main.async {
++            guard let url = URL(string: UIApplication.openSettingsURLString) else {
++                call.reject("Unable to open Settings")
++                return
++            }
++            UIApplication.shared.open(url, options: [:]) { _ in
+                 call.resolve()
+-            } else {
+-                call.reject("camera already stopped")
+             }
+         }
+     }
++
+     // Get user's cache directory path
+     @objc func getTempFilePath() -> URL {
+         let path = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]

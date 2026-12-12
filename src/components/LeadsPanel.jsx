@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from 'react'
 import { useObscuredPanelRoot } from '@/hooks/useObscuredPanelRoot'
-import { FileUp, Search, UserSearch } from 'lucide-react'
+import { useIsNarrowViewport } from '@/hooks/useIsNarrowViewport'
+import { FileUp, LayoutGrid, List, Search, UserSearch } from 'lucide-react'
 import { PanelHeader, PANEL_LIST_HEADER_CLASS, PANEL_LIST_HEADER_STYLE, PanelCreateButton, PanelOptionsButton } from './ui/panel-header'
 import { OptionsMenuDropdown, OptionsMenuItem } from './ui/OptionsMenuDropdown'
 import { Dialog, DialogContent, DialogHeader, DialogDescription } from './ui/dialog'
@@ -11,12 +12,14 @@ import { ImportLeadsDialog } from './ImportLeadsDialog'
 import { CreateDealDialog } from './CreateDealDialog'
 import { DealTemplatePickerDialog } from './DealTemplatePickerDialog'
 import { FormTemplatePickerDialog } from './forms/FormTemplatePickerDialog'
+import { LeadsStatusBoard } from './LeadsStatusBoard'
 import {
   displayLeadName,
   formatLeadAddress,
   updateLead,
   toLeadPatchBody,
   isLeadPhotosOnlyPatch,
+  isLeadStatusOnlyPatch,
   mergeLeadDetail,
   mergeLeadDetailFromPhotoApi,
   upsertLeadInLocalStore,
@@ -24,8 +27,11 @@ import {
   lastContactedAt,
   leadToParcelData,
 } from '@/utils/leads'
+import { setLeadStatus } from '@/utils/leadActivity'
+import { canMoveLeadToStatus } from '@/utils/leadsBoard'
 import { filterByTags, buildFilterableTags } from '@/utils/tags'
-import { PanelFilterMenu } from './tags/PanelFilterMenu'
+import { PanelFilterMenu, toggleStatusFilterId } from './tags/PanelFilterMenu'
+import { StatusFilterChip } from './tags/StatusFilterChip'
 import { PanelSearchInput } from './ui/PanelSearchInput'
 import { templateToCreateDealPrefill } from '@/utils/dealTemplates'
 import { cn } from '@/lib/utils'
@@ -41,6 +47,11 @@ import { showToast } from './ui/toast'
 import { LeadRow } from './LeadRow'
 import { PanelListBodyLoading } from './ui/PanelListLoadingShell'
 import { useWindowedList } from '@/hooks/useWindowedList'
+
+const LEADS_VIEW_MODES = [
+  { id: 'list', label: 'List', Icon: List },
+  { id: 'board', label: 'Board', Icon: LayoutGrid },
+]
 
 const LEADS_PANEL_MENU_W = 180
 
@@ -83,6 +94,7 @@ export function LeadsPanel({
   canAccessPhotos = true,
   canAccessReports = true,
   canAccessForms = true,
+  onQuickCamera = null,
   onCreatePhotoReport,
   onOpenPhotoReport,
   onCreateLeadForm,
@@ -99,6 +111,7 @@ export function LeadsPanel({
   tagRegistry = { leads: [], deals: [], paths: [], lists: [] },
   onRefreshTags,
   leadStatuses = [],
+  dealStatuses = [],
   leadCustomFields = [],
   dealCustomFields = [],
   leadsDetailTopLayer = false,
@@ -106,10 +119,15 @@ export function LeadsPanel({
   editLeadId = null,
   leadContactActionOpen = false,
 }) {
+  const isNarrow = useIsNarrowViewport()
   const [search, setSearch] = useState('')
   const [selectedTagIds, setSelectedTagIds] = useState([])
-  const [statusFilter, setStatusFilter] = useState(null)
+  const [statusFilter, setStatusFilter] = useState([])
   const [sortMode, setSortMode] = useState('recent')
+  const [viewMode, setViewMode] = useState('list')
+  // Board is a wide-layout feature; mobile uses status carousel + list only.
+  const effectiveViewMode = isNarrow ? 'list' : viewMode
+  const [statusBusyId, setStatusBusyId] = useState(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [leadsMenuOpen, setLeadsMenuOpen] = useState(false)
@@ -157,7 +175,7 @@ export function LeadsPanel({
 
   const statusCounts = leadAnalytics.counts
 
-  const hasActiveFilters = !!(search.trim() || statusFilter || selectedTagIds.length > 0 || sortMode !== 'recent')
+  const hasActiveFilters = !!(search.trim() || statusFilter.length > 0 || selectedTagIds.length > 0 || sortMode !== 'recent')
 
   const filterTags = useMemo(
     () => buildFilterableTags('leads', tagRegistry, leads),
@@ -168,8 +186,9 @@ export function LeadsPanel({
     const q = search.toLowerCase().trim()
     let list = [...leads]
 
-    if (statusFilter) {
-      list = list.filter((l) => getLeadStatus(l, dealCountByLead.get(l.id) || 0, leadStatuses) === statusFilter)
+    if (statusFilter.length > 0) {
+      const allowed = new Set(statusFilter)
+      list = list.filter((l) => allowed.has(getLeadStatus(l, dealCountByLead.get(l.id) || 0, leadStatuses)))
     }
 
     list = filterByTags(list, selectedTagIds)
@@ -219,6 +238,7 @@ export function LeadsPanel({
     onLeadsChange?.((prev) => upsertLeadInLocalStore(prev, updated, merge))
     if (opts.localOnly) return
     if (isLeadPhotosOnlyPatch(payload)) return
+    if (isLeadStatusOnlyPatch(payload)) return
     try {
       const saved = await updateLead(getToken, updated.id, payload)
       onLeadsChange?.((prev) => upsertLeadInLocalStore(prev, saved))
@@ -226,6 +246,30 @@ export function LeadsPanel({
       showToast(e.message || 'Could not update lead', 'error')
     }
   }, [getToken, onLeadsChange])
+
+  const handleMoveLeadStatus = useCallback(async (leadId, nextStatus) => {
+    const lead = leads.find((l) => l.id === leadId)
+    if (!lead) return
+    const dealCount = dealCountByLead.get(leadId) || 0
+    const current = getLeadStatus(lead, dealCount, leadStatuses)
+    if (nextStatus === current || statusBusyId === leadId) return
+    if (!canMoveLeadToStatus(lead, nextStatus, dealCount)) {
+      showToast('Create a deal first to mark as Converted', 'info')
+      return
+    }
+    setStatusBusyId(leadId)
+    try {
+      const saved = await setLeadStatus(getToken, leadId, nextStatus, {
+        fromStatus: lead.status || 'new',
+        leadStatuses,
+      })
+      handleLeadUpdate(saved, { localOnly: true })
+    } catch (e) {
+      showToast(e.message || 'Could not update status', 'error')
+    } finally {
+      setStatusBusyId(null)
+    }
+  }, [leads, dealCountByLead, leadStatuses, statusBusyId, getToken, handleLeadUpdate])
 
   const handleCreated = (lead) => {
     onRefreshLeads?.()
@@ -245,15 +289,25 @@ export function LeadsPanel({
     onRefreshLeads?.()
   }, [onLeadsChange, onRefreshLeads])
 
-  const startCreateDeal = useCallback((lead) => {
-    if (!lead?.id) return
+  const startCreateDeal = useCallback((prefillOrLead) => {
+    // Accept a lead object, { leadId }, or null (create without lead).
+    const leadId = prefillOrLead?.leadId
+      || (prefillOrLead?.id && !prefillOrLead?.pipelineId ? prefillOrLead.id : null)
+    const prefill = leadId
+      ? { ...(typeof prefillOrLead === 'object' ? prefillOrLead : {}), leadId }
+      : (prefillOrLead && typeof prefillOrLead === 'object' ? prefillOrLead : {})
+    if (onCreateDeal) {
+      onCreateDeal(prefill)
+      return
+    }
+    if (!leadId) return
     if (pipelinesCount > 0 && createDealPipelines.length === 0) {
       showToast('Create or open a pipeline first', 'warning')
       return
     }
-    setPendingDealPrefill({ leadId: lead.id })
+    setPendingDealPrefill({ leadId })
     setDealPickerOpen(true)
-  }, [pipelinesCount, createDealPipelines.length])
+  }, [pipelinesCount, createDealPipelines.length, onCreateDeal])
 
   const handleDealTemplatePicked = useCallback((template) => {
     const pending = pendingDealPrefill || {}
@@ -394,13 +448,59 @@ export function LeadsPanel({
                 </p>
               </div>
             )}
-            <div className="flex gap-2 mb-2">
+            {leads.length > 0 && leadStatuses.length > 0 && (
+              <div className="leads-status-chips mb-2" role="toolbar" aria-label="Filter by status">
+                <button
+                  type="button"
+                  onClick={() => setStatusFilter([])}
+                  className={cn(
+                    'panel-filter-option',
+                    statusFilter.length === 0 && 'panel-filter-option--active',
+                  )}
+                  aria-pressed={statusFilter.length === 0}
+                >
+                  All
+                  <span className="opacity-60 ml-0.5">{statusCounts.all ?? 0}</span>
+                </button>
+                {leadStatuses.map((s) => (
+                  <StatusFilterChip
+                    key={s.id}
+                    status={s}
+                    selected={statusFilter.includes(s.id)}
+                    count={statusCounts?.[s.id]}
+                    onClick={() => setStatusFilter(toggleStatusFilterId(statusFilter, s.id))}
+                  />
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2 mb-2 items-center">
               <PanelSearchInput
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search leads by name, address, phone, or email…"
                 aria-label="Search leads"
               />
+              {!isNarrow && leads.length > 0 && (
+                <div className="schedule-view-seg leads-view-seg shrink-0" role="tablist" aria-label="Leads view">
+                  {LEADS_VIEW_MODES.map((v) => (
+                    <button
+                      key={v.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={viewMode === v.id}
+                      title={v.label}
+                      className={cn(
+                        'schedule-view-seg-btn',
+                        viewMode === v.id && 'schedule-view-seg-active',
+                      )}
+                      onClick={() => setViewMode(v.id)}
+                    >
+                      <v.Icon className="h-4 w-4" aria-hidden />
+                      <span className="sr-only">{v.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <PanelFilterMenu
                 tags={filterTags}
                 selectedTagIds={selectedTagIds}
@@ -439,6 +539,22 @@ export function LeadsPanel({
                 <Search className="h-8 w-8 mx-auto mb-2 opacity-30" />
                 <p className="text-sm opacity-60">No leads match your filters.</p>
               </div>
+            ) : effectiveViewMode === 'board' ? (
+              <LeadsStatusBoard
+                leads={filteredLeads}
+                leadStatuses={
+                  statusFilter.length > 0
+                    ? leadStatuses.filter((s) => statusFilter.includes(s.id))
+                    : leadStatuses
+                }
+                dealCountByLead={dealCountByLead}
+                statusBusyId={statusBusyId}
+                onOpenLead={(l) => {
+                  document.activeElement?.blur?.()
+                  onOpenLeadDetail?.(l.id)
+                }}
+                onMoveLeadStatus={handleMoveLeadStatus}
+              />
             ) : (
               <div className="crm-list-rows">
                 <div className="crm-column-headers crm-lead-headers" aria-hidden>
@@ -542,12 +658,9 @@ export function LeadsPanel({
         prefill={createDealPrefill}
         leads={leads}
         pipelines={createDealPipelines}
-        teams={teams}
         saving={createDealSaving}
         onSubmit={handleCreateDealFormSubmit}
         nestedOverlay
-        canSeeDealAmounts={canSeeDealAmounts}
-        dealCustomFields={dealCustomFields}
       />
 
       {leadForDetail ? (
@@ -594,6 +707,7 @@ export function LeadsPanel({
             currentUser={currentUser}
             canAccessPhotos={canAccessPhotos}
             canAccessReports={canAccessReports}
+            onQuickCamera={onQuickCamera}
             onCreatePhotoReport={onCreatePhotoReport}
             onOpenPhotoReport={onOpenPhotoReport}
             canAccessForms={canAccessForms}
@@ -604,6 +718,7 @@ export function LeadsPanel({
             tagRegistry={tagRegistry}
             onRefreshTags={onRefreshTags}
             leadStatuses={leadStatuses}
+            dealStatuses={dealStatuses}
             leadCustomFields={leadCustomFields}
           />
       ) : null}

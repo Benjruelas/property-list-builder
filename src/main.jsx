@@ -7,18 +7,27 @@ import './styles/ui-theme-light-readability.css'
 import './index.css'
 import './styles/quote-panel-actions.css'
 import { applyUiThemeFromStorage } from './utils/uiTheme'
+import { isPublicDocumentPath, preparePublicDocumentShell } from './utils/publicDocumentShell'
 import { AuthProvider } from './contexts/AuthContext'
 import { initErrorTracking } from './utils/errorTracking'
 import { isIosStandalone } from './utils/isIosStandalone'
+import { isNativeApp } from './utils/apiBase'
+import { initNativeShell } from './utils/nativeShell'
 
 initErrorTracking()
-applyUiThemeFromStorage()
+if (typeof window !== 'undefined' && isPublicDocumentPath(window.location.pathname, window.location.search)) {
+  preparePublicDocumentShell()
+} else {
+  applyUiThemeFromStorage()
+}
+void initNativeShell()
 import { NavigationProvider } from './navigation/NavigationContext'
 import { ErrorBoundary } from './components/ErrorBoundary'
 
 // Production SW (Workbox + push) is built by vite-plugin-pwa from src/sw.js.
 // Skip registration in Vite dev so HMR and the /api proxy stay clean.
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
+// Skip on Capacitor native — origin is capacitor://localhost; use APNs instead.
+if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeApp()) {
   const registerServiceWorker = () => {
     navigator.serviceWorker
       .register('/sw.js')
@@ -52,7 +61,19 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
 }
 
 ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
+  // StrictMode double-invokes effects in every build (including Capacitor). That
+  // races native camera start/stop and leaves a transparent overlay on the map.
+  import.meta.env.DEV ? (
+    <React.StrictMode>
+      <ErrorBoundary>
+        <AuthProvider>
+          <NavigationProvider>
+            <AppWithPublicFormRoute />
+          </NavigationProvider>
+        </AuthProvider>
+      </ErrorBoundary>
+    </React.StrictMode>
+  ) : (
     <ErrorBoundary>
       <AuthProvider>
         <NavigationProvider>
@@ -60,5 +81,5 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         </NavigationProvider>
       </AuthProvider>
     </ErrorBoundary>
-  </React.StrictMode>,
+  ),
 )

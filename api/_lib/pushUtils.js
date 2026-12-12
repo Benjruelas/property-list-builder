@@ -1,11 +1,12 @@
 /**
- * Web Push helpers: load subscriptions from KV, read notification prefs from user blob,
- * send via web-push, and record in-app inbox entries.
+ * Push helpers: load subscriptions from KV, read notification prefs from user blob,
+ * send via web-push and/or APNs, and record in-app inbox entries.
  */
 import webpush from 'web-push'
 import { appendInAppNotification } from './notificationStore.js'
 import { buildNotificationCoalesceKey, buildNotificationContent } from './feedCoalesce.js'
 import { fullTeamsIndex } from './teams.js'
+import { isApnsConfigured, isApnsTokenGone, sendApnsNotification } from './apns.js'
 
 let kv = null
 let kvAvailable = false
@@ -102,29 +103,77 @@ function subscriptionEndpointId(sub) {
   return sub?.endpoint ? String(sub.endpoint).slice(-48) : `sub_${Date.now()}`
 }
 
-async function getPushSubscriptions(uid) {
+function nativeEntryId(entry) {
+  const platform = entry?.platform || 'ios'
+  const token = String(entry?.token || '').replace(/\s/g, '')
+  return `${platform}:${token.slice(-48) || Date.now()}`
+}
+
+/**
+ * @returns {Promise<Array<{ kind: 'web', subscription: object } | { kind: 'native', platform: string, token: string }>>}
+ */
+async function getPushEndpoints(uid) {
   if (!kvAvailable || !kv || !uid) return []
-  const subs = []
+  const endpoints = []
   try {
     const multi = await kv.get(`push_subs:${uid}`)
     const parsed = typeof multi === 'string' ? (multi ? JSON.parse(multi) : []) : multi
     if (Array.isArray(parsed)) {
       for (const entry of parsed) {
+        if (entry?.token && (entry.platform === 'ios' || entry.platform === 'android')) {
+          endpoints.push({ kind: 'native', platform: entry.platform, token: entry.token })
+          continue
+        }
         const sub = entry?.subscription || entry
-        if (sub?.endpoint) subs.push(sub)
+        if (sub?.endpoint) endpoints.push({ kind: 'web', subscription: sub })
       }
     }
-    if (subs.length === 0) {
+    if (endpoints.length === 0) {
       const legacy = await kv.get(`push_sub:${uid}`)
       if (legacy) {
         const sub = typeof legacy === 'string' ? JSON.parse(legacy) : legacy
-        if (sub?.endpoint) subs.push(sub)
+        if (sub?.endpoint) endpoints.push({ kind: 'web', subscription: sub })
       }
     }
   } catch {
     /* ignore */
   }
-  return subs
+  return endpoints
+}
+
+async function persistPushEntries(uid, email, remaining) {
+  if (!remaining.length) {
+    await kv.del(`push_subs:${uid}`)
+    await kv.del(`push_sub:${uid}`)
+    if (email) await kv.del(`push_by_email:${email}`)
+    await kv.del(`push_uid:${uid}`)
+    return
+  }
+  const serialized = remaining.map((e) => {
+    if (e.kind === 'native') {
+      return {
+        id: nativeEntryId(e),
+        platform: e.platform,
+        token: e.token,
+        updatedAt: new Date().toISOString(),
+      }
+    }
+    return {
+      id: subscriptionEndpointId(e.subscription),
+      platform: 'web',
+      subscription: e.subscription,
+      updatedAt: new Date().toISOString(),
+    }
+  })
+  await kv.set(`push_subs:${uid}`, serialized).catch(() =>
+    kv.set(`push_subs:${uid}`, JSON.stringify(serialized))
+  )
+}
+
+/** @deprecated Prefer getPushEndpoints — kept for any external callers expecting web subs only. */
+async function getPushSubscriptions(uid) {
+  const endpoints = await getPushEndpoints(uid)
+  return endpoints.filter((e) => e.kind === 'web').map((e) => e.subscription)
 }
 
 function shareAlertsEnabled(kind, prefs) {
@@ -165,7 +214,6 @@ function prefAllows(kind, prefs) {
  */
 export async function sendWebPushToEmail(recipientEmail, payload, kind, actor = {}, options = {}) {
   ensureVapid()
-  if (!vapidConfigured) return
   const e = (recipientEmail || '').toLowerCase().trim()
   if (!e) return
   const actorEmail = (actor.email || '').toLowerCase().trim()
@@ -194,48 +242,67 @@ export async function sendWebPushToEmail(recipientEmail, payload, kind, actor = 
 
   if (coalesced) return
 
-  const subs = await getPushSubscriptions(uid)
-  if (!subs.length) return
+  const endpoints = await getPushEndpoints(uid)
+  if (!endpoints.length) return
 
-  const body = JSON.stringify({
+  const pushBody = {
     title: payload.title,
     body: payload.body,
     tag: coalesceKey || payload.tag || 'property-map',
     data: { type: kind, ...(payload.data || {}) },
-  })
+  }
+  const bodyJson = JSON.stringify(pushBody)
 
-  for (const sub of subs) {
+  const stillValid = []
+  for (const endpoint of endpoints) {
+    if (endpoint.kind === 'native') {
+      if (endpoint.platform === 'ios' && isApnsConfigured()) {
+        try {
+          const result = await sendApnsNotification(endpoint.token, pushBody)
+          if (isApnsTokenGone(result)) {
+            /* drop */
+          } else if (!result.ok) {
+            console.warn('apns send failed', result.reason || result.status)
+            stillValid.push(endpoint)
+          } else {
+            stillValid.push(endpoint)
+          }
+        } catch (err) {
+          console.warn('apns send failed', err?.message || err)
+          stillValid.push(endpoint)
+        }
+      } else {
+        // Android FCM not wired yet — keep token for later.
+        stillValid.push(endpoint)
+      }
+      continue
+    }
+
+    if (!vapidConfigured) {
+      stillValid.push(endpoint)
+      continue
+    }
     try {
-      await webpush.sendNotification(sub, body, {
+      await webpush.sendNotification(endpoint.subscription, bodyJson, {
         TTL: 60 * 60,
         urgency: 'normal',
       })
+      stillValid.push(endpoint)
     } catch (err) {
       if (err.statusCode === 404 || err.statusCode === 410) {
-        try {
-          const remaining = subs.filter((s) => s.endpoint !== sub.endpoint)
-          if (remaining.length) {
-            await kv.set(
-              `push_subs:${uid}`,
-              remaining.map((s) => ({ id: subscriptionEndpointId(s), subscription: s, updatedAt: new Date().toISOString() }))
-            ).catch(() =>
-              kv.set(
-                `push_subs:${uid}`,
-                JSON.stringify(remaining.map((s) => ({ id: subscriptionEndpointId(s), subscription: s, updatedAt: new Date().toISOString() })))
-              )
-            )
-          } else {
-            await kv.del(`push_subs:${uid}`)
-            await kv.del(`push_sub:${uid}`)
-            await kv.del(`push_by_email:${e}`)
-            await kv.del(`push_uid:${uid}`)
-          }
-        } catch {
-          /* ignore */
-        }
+        /* drop */
       } else {
         console.warn('web push send failed', err.message)
+        stillValid.push(endpoint)
       }
+    }
+  }
+
+  if (stillValid.length !== endpoints.length) {
+    try {
+      await persistPushEntries(uid, e, stillValid)
+    } catch {
+      /* ignore */
     }
   }
 }
@@ -256,6 +323,17 @@ function clip(text, max = 80) {
   return s ? s.slice(0, max) : ''
 }
 
+/** Join non-empty parts with a middot for lock-screen / inbox bodies. */
+function joinParts(...parts) {
+  return parts.map((p) => String(p || '').trim()).filter(Boolean).join(' · ')
+}
+
+/** Attribute the actor without looking like another resource name. */
+function fromActor(actorEmail) {
+  const who = clip(actorEmail, 36)
+  return who ? `from ${who}` : ''
+}
+
 function shareKindForResourceType(resourceType) {
   if (resourceType === 'pipeline') return 'pipelineShared'
   if (resourceType === 'path') return 'pathShared'
@@ -263,9 +341,22 @@ function shareKindForResourceType(resourceType) {
 }
 
 function shareTitleForResourceType(resourceType) {
-  if (resourceType === 'pipeline') return 'Pipeline shared with you'
-  if (resourceType === 'path') return 'Path shared with you'
-  return 'List shared with you'
+  if (resourceType === 'pipeline') return 'Pipeline shared'
+  if (resourceType === 'path') return 'Path shared'
+  return 'List shared'
+}
+
+function teamShareTitleForResourceType(resourceType) {
+  if (resourceType === 'pipeline') return 'Pipeline shared with team'
+  if (resourceType === 'path') return 'Path shared with team'
+  return 'List shared with team'
+}
+
+function quoteRespondTitle(action) {
+  if (action === 'accept') return 'Quote accepted'
+  if (action === 'decline') return 'Quote declined'
+  if (action === 'request_change') return 'Edits requested'
+  return 'Quote updated'
 }
 
 function shortWhen(iso) {
@@ -315,7 +406,7 @@ export async function notifyNewMemberShares(newMemberUids, team, { resourceType,
   const kind = shareKindForResourceType(resourceType)
   const data = shareNavData(resourceType, resourceId)
   const title = shareTitleForResourceType(resourceType)
-  const body = clip(resourceName) || 'Untitled'
+  const body = joinParts(clip(resourceName) || 'Untitled', fromActor(actorEmail))
   for (const email of emails) {
     await sendWebPushToEmail(
       email,
@@ -333,18 +424,22 @@ export async function notifyNewMemberShares(newMemberUids, team, { resourceType,
 
 export async function notifyTeamResourceShare(newTeamIds, teamsIndex, { resourceType, resourceName, resourceId, actorEmail }) {
   const kind = shareKindForResourceType(resourceType)
+  const title = teamShareTitleForResourceType(resourceType)
   for (const tid of newTeamIds || []) {
     const team = teamsIndex[tid]
     if (!team) continue
     const data = { ...shareNavData(resourceType, resourceId), teamId: tid }
-    const name = clip(resourceName) || 'Untitled'
-    const teamName = clip(team.name, 40)
+    const body = joinParts(
+      clip(resourceName) || 'Untitled',
+      clip(team.name, 40),
+      fromActor(actorEmail),
+    )
     for (const email of getTeamMemberEmails(team)) {
       await sendWebPushToEmail(
         email,
         {
-          title: 'Shared with team',
-          body: teamName ? `${name} · ${teamName}` : name,
+          title,
+          body,
           tag: `team-share-${resourceType}-${resourceId}-${tid}`,
           data,
         },
@@ -356,12 +451,12 @@ export async function notifyTeamResourceShare(newTeamIds, teamsIndex, { resource
 }
 
 export async function notifyNewListShares(newEmails, { listName, listId, actorEmail }) {
-  const body = clip(listName) || 'Untitled list'
+  const body = joinParts(clip(listName) || 'Untitled list', fromActor(actorEmail))
   for (const email of newEmails) {
     await sendWebPushToEmail(
       email,
       {
-        title: 'List shared with you',
+        title: 'List shared',
         body,
         tag: `list-share-${listId || Date.now()}`,
         data: { type: 'listShared', listId },
@@ -373,12 +468,12 @@ export async function notifyNewListShares(newEmails, { listName, listId, actorEm
 }
 
 export async function notifyNewPipelineShares(newEmails, { pipelineTitle, pipelineId, actorEmail }) {
-  const body = clip(pipelineTitle) || 'Untitled pipeline'
+  const body = joinParts(clip(pipelineTitle) || 'Untitled pipeline', fromActor(actorEmail))
   for (const email of newEmails) {
     await sendWebPushToEmail(
       email,
       {
-        title: 'Pipeline shared with you',
+        title: 'Pipeline shared',
         body,
         tag: `pipe-share-${pipelineId || Date.now()}`,
         data: { type: 'pipelineShared', pipelineId },
@@ -390,12 +485,12 @@ export async function notifyNewPipelineShares(newEmails, { pipelineTitle, pipeli
 }
 
 export async function notifyNewPathShares(newEmails, { pathName, pathId, actorEmail }) {
-  const body = clip(pathName) || 'Untitled path'
+  const body = joinParts(clip(pathName) || 'Untitled path', fromActor(actorEmail))
   for (const email of newEmails) {
     await sendWebPushToEmail(
       email,
       {
-        title: 'Path shared with you',
+        title: 'Path shared',
         body,
         tag: `path-share-${pathId || Date.now()}`,
         data: { type: 'pathShared', pathId },
@@ -407,13 +502,12 @@ export async function notifyNewPathShares(newEmails, { pathName, pathId, actorEm
 }
 
 export async function notifyFormSubmitted(ownerEmail, { formName, submitterEmail, templateId, inviteId, submissionId, pdfKey }) {
-  const name = clip(formName) || 'Untitled form'
-  const who = clip(submitterEmail, 40)
+  const body = joinParts(clip(formName) || 'Untitled form', clip(submitterEmail, 40))
   await sendWebPushToEmail(
     ownerEmail,
     {
       title: 'Form submitted',
-      body: who ? `${name} · ${who}` : name,
+      body,
       tag: `form-submit-${inviteId || templateId || Date.now()}`,
       data: { type: 'formSubmitted', templateId, inviteId, submissionId, pdfKey },
     },
@@ -423,13 +517,12 @@ export async function notifyFormSubmitted(ownerEmail, { formName, submitterEmail
 }
 
 export async function notifyFormViewed(ownerEmail, { formName, viewerEmail, templateId, inviteId }) {
-  const name = clip(formName) || 'Untitled form'
-  const who = clip(viewerEmail, 40)
+  const body = joinParts(clip(formName) || 'Untitled form', clip(viewerEmail, 40))
   await sendWebPushToEmail(
     ownerEmail,
     {
       title: 'Form viewed',
-      body: who ? `${name} · ${who}` : name,
+      body,
       tag: `form-view-${inviteId || templateId || Date.now()}`,
       data: { type: 'formViewed', templateId, inviteId },
     },
@@ -443,7 +536,7 @@ export async function notifyTeamMemberAdded(memberEmail, { teamName, teamId, act
     memberEmail,
     {
       title: 'Added to team',
-      body: clip(teamName) || 'Untitled team',
+      body: joinParts(clip(teamName) || 'Untitled team', fromActor(actorEmail)),
       tag: `team-add-${teamId || Date.now()}`,
       data: { type: 'teamAdded', teamId },
     },
@@ -555,7 +648,8 @@ export async function notifyPipelineDealStatusChanges(
   const sampleBody = (() => {
     const to = columnName(columns, sample.newStatus)
     const label = dealLabel(sample.deal)
-    return label ? `${label} \u2192 ${to}` : to
+    const core = label ? `${label} \u2192 ${to}` : to
+    return joinParts(core, clip(pipelineTitle, 40))
   })()
   const content = buildNotificationContent('pipelineDealStage', {
     count,
@@ -603,7 +697,8 @@ export async function notifyPipelineLeadStatusChanges(
   for (const { lead, newStatus } of changes) {
     const to = columnName(columns, newStatus)
     const label = leadLabel(lead)
-    const body = label ? `${label} \u2192 ${to}` : to
+    const core = label ? `${label} \u2192 ${to}` : to
+    const body = joinParts(core, clip(pipelineTitle, 40))
     for (const email of recipients) {
       await sendWebPushToEmail(
         email,
@@ -637,13 +732,12 @@ export function diffLeadStatusChanges(oldLeads, newLeads) {
 }
 
 export async function notifyQuoteSent(ownerEmail, { quoteTitle, recipientEmail, quoteId }) {
-  const title = clip(quoteTitle) || 'Untitled quote'
-  const to = clip(recipientEmail, 40)
+  const body = joinParts(clip(quoteTitle) || 'Untitled quote', clip(recipientEmail, 40))
   await sendWebPushToEmail(
     ownerEmail,
     {
       title: 'Quote sent',
-      body: to ? `${title} \u2192 ${to}` : title,
+      body,
       tag: `quote-sent-${quoteId || Date.now()}`,
       data: { type: 'quoteSent', quoteId },
     },
@@ -653,13 +747,12 @@ export async function notifyQuoteSent(ownerEmail, { quoteTitle, recipientEmail, 
 }
 
 export async function notifyQuoteViewed(ownerEmail, { quoteTitle, clientName, quoteId }) {
-  const title = clip(quoteTitle) || 'Untitled quote'
-  const who = clip(clientName, 40)
+  const body = joinParts(clip(quoteTitle) || 'Untitled quote', clip(clientName, 40))
   await sendWebPushToEmail(
     ownerEmail,
     {
       title: 'Quote viewed',
-      body: who ? `${title} · ${who}` : title,
+      body,
       tag: `quote-view-${quoteId || Date.now()}`,
       data: { type: 'quoteViewed', quoteId },
     },
@@ -669,16 +762,14 @@ export async function notifyQuoteViewed(ownerEmail, { quoteTitle, clientName, qu
 }
 
 export async function notifyQuoteResponded(ownerEmail, { quoteTitle, action, clientName, message, quoteId }) {
-  const actionLabel = String(action || 'updated').replace(/_/g, ' ')
-  const title = clip(quoteTitle) || 'Untitled quote'
+  const quoteName = clip(quoteTitle) || 'Untitled quote'
   const who = clip(clientName, 40)
-  let body = who ? `${title} · ${who}` : title
   const note = clip(message, 60)
-  if (note) body = `${body} — ${note}`
+  const body = joinParts(quoteName, who, note)
   await sendWebPushToEmail(
     ownerEmail,
     {
-      title: `Quote ${actionLabel}`,
+      title: quoteRespondTitle(action),
       body,
       tag: `quote-respond-${quoteId || Date.now()}`,
       data: { type: 'quoteResponded', quoteId, action },
@@ -689,15 +780,15 @@ export async function notifyQuoteResponded(ownerEmail, { quoteTitle, action, cli
 }
 
 export async function notifyQuotePaid(ownerEmail, { quoteTitle, clientName, amount, quoteId }) {
-  const title = clip(quoteTitle) || 'Untitled quote'
-  const amt = amount != null ? `$${Number(amount).toFixed(2)}` : ''
-  const who = clip(clientName, 40)
-  const parts = [amt, title, who].filter(Boolean)
+  const amt = amount != null && Number.isFinite(Number(amount))
+    ? `$${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+    : ''
+  const body = joinParts(amt, clip(quoteTitle) || 'Untitled quote', clip(clientName, 40))
   await sendWebPushToEmail(
     ownerEmail,
     {
       title: 'Quote paid',
-      body: parts.join(' · '),
+      body,
       tag: `quote-paid-${quoteId || Date.now()}`,
       data: { type: 'quotePaid', quoteId },
     },
@@ -717,15 +808,18 @@ function emailForUid(uid, teamsIndex) {
 }
 
 function formatTaskAssignedMessage(entityLabel, taskTitle) {
-  const name = clip(entityLabel, 72) || 'Task'
   const taskPart = clip(taskTitle, 96) || 'Untitled task'
-  return `${name}: ${taskPart}`
+  const name = clip(entityLabel, 72)
+  return joinParts(taskPart, name)
 }
 
 /** Notify teammates when a task is assigned to them (by uid). */
 export async function notifyTaskAssigned(assignedUids, { taskTitle, taskId, actorEmail, entityLabel }, teamsIndex = {}) {
-  const title = 'A task has been assigned to you'
-  const body = formatTaskAssignedMessage(entityLabel, taskTitle)
+  const title = 'Task assigned'
+  const body = joinParts(
+    formatTaskAssignedMessage(entityLabel, taskTitle),
+    fromActor(actorEmail),
+  )
   for (const uid of assignedUids || []) {
     const email = emailForUid(uid, teamsIndex)
     if (!email) continue
@@ -754,22 +848,32 @@ export async function notifyTaskDeadline(uid, email, { taskTitle, scheduledAt, t
   if (!prefs.pushEnabled || !prefs.taskDeadline) return
 
   const title = 'Task due soon'
-  const name = clip(taskTitle) || 'Untitled task'
-  const when = shortWhen(scheduledAt)
-  const body = when ? `${name} · ${when}` : name
+  const body = joinParts(clip(taskTitle) || 'Untitled task', shortWhen(scheduledAt))
   const data = { type: 'taskDeadline', taskId }
 
   await appendInAppNotification(targetUid, { type: 'taskDeadline', title, body, data })
 
-  if (!vapidConfigured) ensureVapid()
-  if (!vapidConfigured) return
+  ensureVapid()
+  const endpoints = await getPushEndpoints(targetUid)
+  if (!endpoints.length) return
 
-  const subs = await getPushSubscriptions(targetUid)
-  const payload = JSON.stringify({ title, body, tag: `task-${taskId}`, data })
+  const pushBody = { title, body, tag: `task-${taskId}`, data }
+  const payload = JSON.stringify(pushBody)
 
-  for (const sub of subs) {
+  for (const endpoint of endpoints) {
+    if (endpoint.kind === 'native') {
+      if (endpoint.platform === 'ios' && isApnsConfigured()) {
+        try {
+          await sendApnsNotification(endpoint.token, pushBody)
+        } catch (err) {
+          console.warn('task reminder apns failed', err?.message || err)
+        }
+      }
+      continue
+    }
+    if (!vapidConfigured) continue
     try {
-      await webpush.sendNotification(sub, payload, { TTL: 60 * 60, urgency: 'normal' })
+      await webpush.sendNotification(endpoint.subscription, payload, { TTL: 60 * 60, urgency: 'normal' })
     } catch (err) {
       console.warn('task reminder push failed', err.message)
     }

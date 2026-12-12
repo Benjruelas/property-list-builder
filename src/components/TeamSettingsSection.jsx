@@ -9,6 +9,7 @@ import {
   acceptTeamInvite,
   declineTeamInvite,
 } from '@/utils/teams'
+import { useBilling } from '@/hooks/useBilling'
 
 const TEAM_LIST_ITEM_CLASS =
   'teams-panel-list-item map-panel-list-item w-full flex flex-col items-stretch p-3 rounded-lg transition-all cursor-pointer text-left border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] active:scale-[0.98]'
@@ -55,6 +56,7 @@ export function TeamSettingsSection({
   settingsPanelOpen = false,
 }) {
   const isTeamAdmin = teamMembership?.role === 'admin'
+  const { canAccessTeams } = useBilling(getToken, currentUser)
   const [open, setOpen] = useState(defaultOpen)
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
@@ -78,7 +80,7 @@ export function TeamSettingsSection({
     return list
   }, [teams, currentUser])
 
-  const canCreateTeam = !teamMembership && sortedTeams.length === 0
+  const canCreateTeam = canAccessTeams && !teamMembership && sortedTeams.length === 0
 
   useEffect(() => {
     if (!canCreateTeam) {
@@ -95,6 +97,10 @@ export function TeamSettingsSection({
     const name = newName.trim()
     if (!name) {
       showToast('Enter a team name', 'error')
+      return
+    }
+    if (!canAccessTeams) {
+      showToast('Upgrade to Team or Business on knockscout.com to create a team', 'info')
       return
     }
     if (teamMembership) {

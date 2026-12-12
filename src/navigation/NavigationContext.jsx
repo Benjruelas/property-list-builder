@@ -43,6 +43,7 @@ import {
   recipeOpenLeadDetails,
   recipeOpenStandaloneLeadDetail,
   recipeOpenLeadDetailFromSchedule,
+  recipeOpenDealDetailFromSchedule,
   recipeOpenStandaloneDealDetail,
   recipeOpenDealFromLeadDetail,
   recipeClosePromotedLeadDetail,
@@ -332,6 +333,10 @@ export function NavigationProvider({ children }) {
 
   const openLeadDetailFromSchedule = useCallback((leadId) => {
     replaceStack(recipeOpenLeadDetailFromSchedule(state.navStack, leadId, taskDockOpts()))
+  }, [state.navStack, replaceStack, taskDockOpts])
+
+  const openDealDetailFromSchedule = useCallback((dealId, pipelineId) => {
+    replaceStack(recipeOpenDealDetailFromSchedule(state.navStack, dealId, pipelineId, taskDockOpts()))
   }, [state.navStack, replaceStack, taskDockOpts])
 
   const openDealDetailFromTasks = useCallback((dealId, pipelineId) => {
@@ -648,6 +653,7 @@ export function NavigationProvider({ children }) {
     openLeadDetails,
     openLeadDetailFromTasks,
     openLeadDetailFromSchedule,
+    openDealDetailFromSchedule,
     openDealDetailFromTasks,
     openDealFromLead,
     openDealInPipes,
@@ -739,6 +745,7 @@ export function NavigationProvider({ children }) {
     openLeadDetails,
     openLeadDetailFromTasks,
     openLeadDetailFromSchedule,
+    openDealDetailFromSchedule,
     openDealDetailFromTasks,
     openDealFromLead,
     openDealInPipes,

@@ -1,24 +1,30 @@
-import { useState, useMemo, useCallback, useRef } from 'react'
+import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import { useObscuredPanelRoot } from '@/hooks/useObscuredPanelRoot'
-import { Search, Briefcase, ChevronDown, ChevronRight, Archive, Plus } from 'lucide-react'
+import { useIsNarrowViewport } from '@/hooks/useIsNarrowViewport'
+import { Search, Briefcase, ChevronDown, ChevronRight, Archive, Plus, LayoutGrid, List } from 'lucide-react'
 import { PanelHeader, PANEL_LIST_HEADER_CLASS, PANEL_LIST_HEADER_STYLE, PanelCreateButton, PanelOptionsButton } from './ui/panel-header'
 import { OptionsMenuDropdown, OptionsMenuItem } from './ui/OptionsMenuDropdown'
 import { Dialog, DialogContent, DialogHeader, DialogDescription } from './ui/dialog'
 import { ignoreRadixMapPanelDismiss, useListDialogUnderDetail } from './ui/panelDialogUtils'
 import { cn } from '@/lib/utils'
-import { flattenDealsFromPipelines } from '@/utils/deals'
+import { moveDealStatus } from '@/utils/deals'
 import { aggregateDealFinancials, formatDealMoney } from '@/utils/dealFinances'
 import { profitValueClass } from './DealLineItemsSection'
-import { DealRow, ClosedDealRow } from './DealRow'
+import { DealRow } from './DealRow'
+import { DealsStatusBoard } from './DealsStatusBoard'
 import { DealDetails } from './DealDetails'
 import { LeadDetails } from './LeadDetails'
 import { CreateDealDialog } from './CreateDealDialog'
+import { CreatePipelineDialog } from './CreatePipelineDialog'
 import { DealTemplatePickerDialog } from './DealTemplatePickerDialog'
-import { updateLead, toLeadPatchBody, isLeadPhotosOnlyPatch, mergeLeadDetail, mergeLeadDetailFromPhotoApi, upsertLeadInLocalStore } from '@/utils/leads'
+import { InlineDropdown } from './InlineDropdown'
+import { updateLead, toLeadPatchBody, isLeadPhotosOnlyPatch, isLeadStatusOnlyPatch, mergeLeadDetail, mergeLeadDetailFromPhotoApi, upsertLeadInLocalStore } from '@/utils/leads'
 import { templateToCreateDealPrefill } from '@/utils/dealTemplates'
-import { loadClosedDeals } from '@/utils/closedDeals'
+import { isLostDealStatus, isTerminalDealStatus, isWonDealStatus } from '@/utils/dealStatuses'
+import { canCollaborateOnPipeline, pipelinesUserCanWorkIn } from '@/utils/pipelines'
 import { filterByTags, buildFilterableTags } from '@/utils/tags'
-import { PanelFilterMenu } from './tags/PanelFilterMenu'
+import { PanelFilterMenu, toggleStatusFilterId } from './tags/PanelFilterMenu'
+import { StatusFilterChip } from './tags/StatusFilterChip'
 import { PanelSearchInput } from './ui/PanelSearchInput'
 import { showToast } from './ui/toast'
 import { PanelListBodyLoading } from './ui/PanelListLoadingShell'
@@ -26,6 +32,11 @@ import { useWindowedList } from '@/hooks/useWindowedList'
 
 import { leadToParcelData } from '@/utils/leads'
 const DEALS_PANEL_MENU_W = 220
+
+const DEALS_VIEW_MODES = [
+  { id: 'list', label: 'List', Icon: List },
+  { id: 'board', label: 'Board', Icon: LayoutGrid },
+]
 
 const STUCK_IN_STAGE_MS = 7 * 24 * 60 * 60 * 1000
 
@@ -41,11 +52,6 @@ function msInCurrentStage(deal) {
   return cumMs + currentStintMs
 }
 
-function isFirstStage(deal, columns) {
-  const firstId = columns?.[0]?.id
-  return !!(firstId && deal.status === firstId)
-}
-
 export function DealsPanel({
   isOpen,
   panelDockSlot,
@@ -55,10 +61,8 @@ export function DealsPanel({
   onBack,
   pipelines = [],
   leads = [],
-  closedDeals: closedDealsProp,
   onDealUpdate,
   onRequestMoveDeal,
-  onRequestCloseDeal,
   onRequestRemoveDeal,
   onCreateDeal,
   onCreateDealTemplate,
@@ -83,16 +87,13 @@ export function DealsPanel({
   dealsDetailDealId = null,
   dealsDetailPipelineId = null,
   dealsDetailReturnToPipes = false,
-  dealsClosedRecordId = null,
   dealsLeadOverlayId = null,
   leadsDetailLeadId = null,
   onOpenDealDetail,
   onOpenDealFromLead,
-  onOpenClosedDeal,
   onOpenLeadOverlay,
   onCloseDealDetail,
   onCloseLeadOverlay,
-  onCloseClosedDeal,
   createDealPipelines = [],
   createDealSaving = false,
   onCreateDealSubmit,
@@ -111,10 +112,20 @@ export function DealsPanel({
   isDealsDetailStandalone = false,
   editLeadId = null,
   leadContactActionOpen = false,
+  activePipelineId = null,
+  onActivePipelineChange,
+  initialViewMode = null,
 }) {
+  const isNarrow = useIsNarrowViewport()
   const [search, setSearch] = useState('')
   const [selectedTagIds, setSelectedTagIds] = useState([])
   const [tab, setTab] = useState('active')
+  const [stuckOnly, setStuckOnly] = useState(false)
+  const [closedOutcomeFilter, setClosedOutcomeFilter] = useState('all') // all | won | lost
+  const [stageFilter, setStageFilter] = useState([])
+  const [viewMode, setViewMode] = useState('list')
+  // Board is a wide-layout feature; mobile uses status carousel + list only.
+  const effectiveViewMode = isNarrow ? 'list' : viewMode
   const [collapsedPipelines, setCollapsedPipelines] = useState({})
   const [dealsMenuOpen, setDealsMenuOpen] = useState(false)
   const dealsMenuTriggerRef = useRef(null)
@@ -122,8 +133,13 @@ export function DealsPanel({
   const [pendingDealPrefill, setPendingDealPrefill] = useState(null)
   const [createDealOpen, setCreateDealOpen] = useState(false)
   const [createDealPrefill, setCreateDealPrefill] = useState(null)
+  const [createPipeOpen, setCreatePipeOpen] = useState(false)
 
-  const closedDeals = closedDealsProp ?? loadClosedDeals()
+  useEffect(() => {
+    if (initialViewMode === 'board' || initialViewMode === 'list') {
+      setViewMode(initialViewMode)
+    }
+  }, [initialViewMode])
 
   const selectedDeal = useMemo(() => {
     if (!dealsDetailDealId) return null
@@ -149,11 +165,6 @@ export function DealsPanel({
     return null
   }, [selectedDeal, dealsDetailPipelineId, pipelines])
 
-  const selectedClosed = useMemo(
-    () => (dealsClosedRecordId ? closedDeals.find((r) => r.id === dealsClosedRecordId) : null),
-    [dealsClosedRecordId, closedDeals],
-  )
-
   const leadOverlayId = dealsLeadOverlayId
 
   const allPipelineData = useMemo(() => {
@@ -165,49 +176,147 @@ export function DealsPanel({
     }))
   }, [pipelines])
 
-  const totalDeals = useMemo(() => allPipelineData.reduce((s, p) => s + p.deals.length, 0), [allPipelineData])
+  const activePipelineData = useMemo(() => {
+    return allPipelineData.map((p) => ({
+      ...p,
+      deals: (p.deals || []).filter((d) => !isTerminalDealStatus(d.status)),
+    }))
+  }, [allPipelineData])
 
-  const visibleDealsForTags = useMemo(() => {
-    const active = allPipelineData.flatMap((p) => p.deals || [])
-    const closed = closedDeals.map((r) => r.deal).filter(Boolean)
-    return [...active, ...closed]
-  }, [allPipelineData, closedDeals])
+  const closedPipelineData = useMemo(() => {
+    return allPipelineData.map((p) => ({
+      ...p,
+      deals: (p.deals || []).filter((d) => isTerminalDealStatus(d.status)),
+    }))
+  }, [allPipelineData])
+
+  const totalActive = useMemo(
+    () => activePipelineData.reduce((s, p) => s + p.deals.length, 0),
+    [activePipelineData],
+  )
+  const totalClosed = useMemo(
+    () => closedPipelineData.reduce((s, p) => s + p.deals.length, 0),
+    [closedPipelineData],
+  )
+
+  const visibleDealsForTags = useMemo(
+    () => allPipelineData.flatMap((p) => p.deals || []),
+    [allPipelineData],
+  )
 
   const filterTags = useMemo(
     () => buildFilterableTags('deals', tagRegistry, visibleDealsForTags),
     [tagRegistry, visibleDealsForTags],
   )
 
-  const filteredPipelines = useMemo(() => {
+  const filterDealList = useCallback((deals, { stuckFilter = false, outcome = null, stage = null } = {}) => {
     const q = search.toLowerCase().trim()
-    return allPipelineData.map((p) => {
-      let deals = [...p.deals].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
-      deals = filterByTags(deals, selectedTagIds)
-      if (q) {
-        deals = deals.filter((d) =>
-          (d.title || '').toLowerCase().includes(q) ||
-          (d.leadName || '').toLowerCase().includes(q) ||
-          (d.leadAddress || '').toLowerCase().includes(q)
-        )
-      }
-      return { ...p, deals }
-    }).filter((p) => p.deals.length > 0 || (!search.trim() && selectedTagIds.length === 0))
-  }, [allPipelineData, search, selectedTagIds])
+    let next = [...(deals || [])].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+    if (outcome === 'won') next = next.filter((d) => isWonDealStatus(d.status))
+    if (outcome === 'lost') next = next.filter((d) => isLostDealStatus(d.status))
+    const stageIds = Array.isArray(stage) ? stage : (stage ? [stage] : [])
+    if (stageIds.length > 0) {
+      const allowed = new Set(stageIds)
+      next = next.filter((d) => allowed.has(d.status))
+    }
+    if (stuckFilter) next = next.filter((d) => msInCurrentStage(d) >= STUCK_IN_STAGE_MS)
+    next = filterByTags(next, selectedTagIds)
+    if (q) {
+      next = next.filter((d) =>
+        (d.title || '').toLowerCase().includes(q) ||
+        (d.leadName || '').toLowerCase().includes(q) ||
+        (d.leadAddress || '').toLowerCase().includes(q)
+      )
+    }
+    return next
+  }, [search, selectedTagIds])
 
-  const filteredClosed = useMemo(() => {
-    const q = search.toLowerCase().trim()
-    let sorted = [...closedDeals].sort((a, b) => (b.closedAt || 0) - (a.closedAt || 0))
-    sorted = filterByTags(
-      sorted.map((r) => ({ ...r, tagIds: r.deal?.tagIds || [] })),
-      selectedTagIds
-    )
-    if (!q) return sorted
-    return sorted.filter((r) =>
-      (r.deal?.title || '').toLowerCase().includes(q) ||
-      (r.deal?.leadAddress || '').toLowerCase().includes(q) ||
-      (r.closedFrom?.title || '').toLowerCase().includes(q)
-    )
-  }, [closedDeals, search, selectedTagIds])
+  const switcherPipelines = useMemo(
+    () => pipelinesUserCanWorkIn(currentUser || (currentUserId ? { uid: currentUserId } : null), pipelines, teams),
+    [currentUser, currentUserId, pipelines, teams],
+  )
+
+  const boardPipelineId = useMemo(() => {
+    if (activePipelineId && switcherPipelines.some((p) => p.id === activePipelineId)) return activePipelineId
+    return switcherPipelines[0]?.id || pipelines[0]?.id || null
+  }, [activePipelineId, switcherPipelines, pipelines])
+
+  const boardPipeline = useMemo(
+    () => pipelines.find((p) => p.id === boardPipelineId) || null,
+    [pipelines, boardPipelineId],
+  )
+
+  const boardDeals = useMemo(() => {
+    if (!boardPipeline) return []
+    const scoped = (boardPipeline.deals || []).filter((d) => (
+      tab === 'closed' ? isTerminalDealStatus(d.status) : !isTerminalDealStatus(d.status)
+    ))
+    return filterDealList(scoped, {
+      stuckFilter: stuckOnly && tab === 'active',
+      stage: tab === 'active' ? stageFilter : [],
+      outcome: tab === 'closed' && closedOutcomeFilter !== 'all' ? closedOutcomeFilter : null,
+    })
+  }, [boardPipeline, filterDealList, stuckOnly, tab, stageFilter, closedOutcomeFilter])
+
+  /** Board shows only the selected stage column(s); empty sibling columns are hidden. */
+  const boardStatusColumns = useMemo(() => {
+    let cols = tab === 'closed'
+      ? dealStatuses.filter((s) => isTerminalDealStatus(s.id))
+      : dealStatuses.filter((s) => !isTerminalDealStatus(s.id))
+    if (tab === 'active' && stageFilter.length > 0) {
+      const allowed = new Set(stageFilter)
+      cols = cols.filter((s) => allowed.has(s.id))
+    } else if (tab === 'closed' && closedOutcomeFilter === 'won') {
+      cols = cols.filter((s) => isWonDealStatus(s.id))
+    } else if (tab === 'closed' && closedOutcomeFilter === 'lost') {
+      cols = cols.filter((s) => isLostDealStatus(s.id))
+    }
+    return cols
+  }, [dealStatuses, tab, stageFilter, closedOutcomeFilter])
+
+  const boardPipelineColumns = useMemo(() => {
+    const source = boardPipeline?.columns || []
+    let cols = tab === 'closed'
+      ? source.filter((c) => isTerminalDealStatus(c.id))
+      : source.filter((c) => !isTerminalDealStatus(c.id))
+    if (tab === 'active' && stageFilter.length > 0) {
+      const allowed = new Set(stageFilter)
+      cols = cols.filter((c) => allowed.has(c.id))
+    } else if (tab === 'closed' && closedOutcomeFilter === 'won') {
+      cols = cols.filter((c) => isWonDealStatus(c.id))
+    } else if (tab === 'closed' && closedOutcomeFilter === 'lost') {
+      cols = cols.filter((c) => isLostDealStatus(c.id))
+    }
+    return cols
+  }, [boardPipeline, tab, stageFilter, closedOutcomeFilter])
+
+  const stageCounts = useMemo(() => {
+    const counts = { all: 0 }
+    for (const s of dealStatuses) counts[s.id] = 0
+    const source = tab === 'closed' ? closedPipelineData : activePipelineData
+    for (const p of source) {
+      for (const d of p.deals || []) {
+        counts.all += 1
+        if (counts[d.status] !== undefined) counts[d.status] += 1
+      }
+    }
+    return counts
+  }, [dealStatuses, tab, activePipelineData, closedPipelineData])
+
+  const filteredPipelines = useMemo(() => {
+    return activePipelineData.map((p) => {
+      const deals = filterDealList(p.deals, { stuckFilter: stuckOnly, stage: stageFilter })
+      return { ...p, deals }
+    }).filter((p) => p.deals.length > 0 || (!search.trim() && selectedTagIds.length === 0 && !stuckOnly && stageFilter.length === 0))
+  }, [activePipelineData, filterDealList, stuckOnly, stageFilter, search, selectedTagIds])
+
+  const filteredClosedPipelines = useMemo(() => {
+    const outcome = closedOutcomeFilter === 'all' ? null : closedOutcomeFilter
+    return closedPipelineData.map((p) => {
+      const deals = filterDealList(p.deals, { outcome })
+      return { ...p, deals }
+    }).filter((p) => p.deals.length > 0 || (!search.trim() && selectedTagIds.length === 0 && closedOutcomeFilter === 'all'))
+  }, [closedPipelineData, filterDealList, closedOutcomeFilter, search, selectedTagIds])
 
   const toggleCollapse = (pid) => setCollapsedPipelines((prev) => ({ ...prev, [pid]: !prev[pid] }))
 
@@ -215,10 +324,10 @@ export function DealsPanel({
 
   // Flatten pipeline groups into one row stream (header rows + deal rows) so
   // long boards window across group boundaries instead of mounting every row.
-  const activeRowStream = useMemo(() => {
+  const buildRowStream = useCallback((pipelineGroups) => {
     const rows = []
     const showHeader = allPipelineData.length > 1
-    for (const pipeline of filteredPipelines) {
+    for (const pipeline of pipelineGroups) {
       if (pipeline.deals.length === 0) continue
       const collapsed = collapsedPipelines[pipeline.id]
       if (showHeader) rows.push({ type: 'header', pipeline, collapsed, key: `hdr-${pipeline.id}` })
@@ -229,24 +338,24 @@ export function DealsPanel({
       }
     }
     return rows
-  }, [filteredPipelines, collapsedPipelines, allPipelineData.length])
+  }, [allPipelineData.length, collapsedPipelines])
+
+  const activeRowStream = useMemo(
+    () => buildRowStream(filteredPipelines),
+    [buildRowStream, filteredPipelines],
+  )
+  const closedRowStream = useMemo(
+    () => buildRowStream(filteredClosedPipelines),
+    [buildRowStream, filteredClosedPipelines],
+  )
 
   const { visibleItems: visibleActiveRows, sentinel: activeSentinel } = useWindowedList(activeRowStream)
-  const { visibleItems: visibleClosed, sentinel: closedSentinel } = useWindowedList(filteredClosed)
+  const { visibleItems: visibleClosedRows, sentinel: closedSentinel } = useWindowedList(closedRowStream)
 
   const selectedPipeline = pipelines.find((p) => p.id === selectedPipelineId)
   const selectedLead = selectedDeal?.leadId ? leads.find((l) => l.id === selectedDeal.leadId) : null
-  const selectedClosedLead = useMemo(() => {
-    if (!selectedClosed) return null
-    const leadId = selectedClosed.leadId || selectedClosed.deal?.leadId
-    if (leadId) {
-      return leads.find((l) => l.id === leadId) || selectedClosed.lead || null
-    }
-    return selectedClosed.lead || null
-  }, [selectedClosed, leads])
   const leadOverlay = leadOverlayId
     ? (leads.find((l) => l.id === leadOverlayId)
-      || (selectedClosedLead?.id === leadOverlayId ? selectedClosedLead : null)
       || (selectedLead?.id === leadOverlayId ? selectedLead : null))
     : null
 
@@ -262,6 +371,7 @@ export function DealsPanel({
     onLeadsChange?.((prev) => upsertLeadInLocalStore(prev, updated, merge))
     if (opts.localOnly) return
     if (isLeadPhotosOnlyPatch(payload)) return
+    if (isLeadStatusOnlyPatch(payload)) return
     try {
       const saved = await updateLead(getToken, updated.id, payload)
       onLeadsChange?.((prev) => upsertLeadInLocalStore(prev, saved))
@@ -292,10 +402,33 @@ export function DealsPanel({
     onDealUpdate?.(updated, selectedPipelineId)
   }, [onDealUpdate, selectedPipelineId])
 
-  const handleCloseDealFromPanel = useCallback(async (deal, pipeline) => {
-    const ok = await onRequestCloseDeal?.(deal, pipeline)
-    if (ok) onCloseDealDetail?.()
-  }, [onRequestCloseDeal, onCloseDealDetail])
+  const handleBoardMoveDealStatus = useCallback((dealId, newStatus) => {
+    if (!boardPipeline || !dealId || !newStatus) return
+    const deal = (boardPipeline.deals || []).find((d) => d.id === dealId)
+    if (!deal || deal.status === newStatus) return
+    onDealUpdate?.(moveDealStatus(deal, newStatus), boardPipeline.id)
+  }, [boardPipeline, onDealUpdate])
+
+  const handleBoardMoveNext = useCallback((dealId) => {
+    if (!boardPipeline || !dealId) return
+    const deal = (boardPipeline.deals || []).find((d) => d.id === dealId)
+    if (!deal) return
+    const cols = (dealStatuses?.length ? dealStatuses : boardPipeline.columns || [])
+    const idx = cols.findIndex((c) => c.id === deal.status)
+    if (idx < 0 || idx >= cols.length - 1) return
+    const next = cols[idx + 1]
+    if (!next?.id) return
+    onDealUpdate?.(moveDealStatus(deal, next.id), boardPipeline.id)
+  }, [boardPipeline, dealStatuses, onDealUpdate])
+
+  const canCollaborateBoard = useMemo(
+    () => canCollaborateOnPipeline(
+      currentUser || (currentUserId ? { uid: currentUserId } : null),
+      boardPipeline,
+      teams,
+    ),
+    [currentUser, currentUserId, boardPipeline, teams],
+  )
 
   const handleRemoveDealFromPanel = useCallback(async (deal, pipeline) => {
     const ok = await onRequestRemoveDeal?.(deal, pipeline)
@@ -303,13 +436,20 @@ export function DealsPanel({
   }, [onRequestRemoveDeal, onCloseDealDetail])
 
   const startCreateDeal = useCallback((prefill = null) => {
+    if (onCreateDeal) {
+      const base = prefill && typeof prefill === 'object' ? prefill : {}
+      onCreateDeal(effectiveViewMode === 'board' && boardPipelineId
+        ? { pipelineId: boardPipelineId, ...base }
+        : base)
+      return
+    }
     if (pipelinesCount > 0 && createDealPipelines.length === 0) {
       showToast('Create or open a pipeline first', 'warning')
       return
     }
     setPendingDealPrefill(prefill)
     setDealPickerOpen(true)
-  }, [pipelinesCount, createDealPipelines.length])
+  }, [pipelinesCount, createDealPipelines.length, onCreateDeal, effectiveViewMode, boardPipelineId])
 
   const startCreateDealFromLead = useCallback((lead) => {
     if (!lead?.id) return
@@ -335,43 +475,40 @@ export function DealsPanel({
     () => filteredPipelines.reduce((s, p) => s + p.deals.length, 0),
     [filteredPipelines]
   )
+  const closedDealCount = useMemo(
+    () => filteredClosedPipelines.reduce((s, p) => s + p.deals.length, 0),
+    [filteredClosedPipelines],
+  )
 
   const dealAnalytics = useMemo(() => {
     let stuck = 0
-    let earlyStage = 0
     const activeDeals = []
-    for (const p of allPipelineData) {
+    for (const p of activePipelineData) {
       for (const d of p.deals) {
         activeDeals.push(d)
         if (msInCurrentStage(d) >= STUCK_IN_STAGE_MS) stuck++
-        if (isFirstStage(d, p.columns)) earlyStage++
       }
     }
+    const financials = aggregateDealFinancials(activeDeals)
     return {
-      active: totalDeals,
-      earlyStage,
-      closed: closedDeals.length,
+      active: totalActive,
+      closed: totalClosed,
       stuck,
-      activeFinancials: aggregateDealFinancials(activeDeals),
+      activeFinancials: financials,
+      outstanding: financials.outstanding,
     }
-  }, [allPipelineData, totalDeals, closedDeals])
+  }, [activePipelineData, totalActive, totalClosed])
 
-  const showingActiveDeal = !!(dealsDetailDealId && !dealsDetailReturnToPipes && selectedDeal && selectedPipeline && !dealsClosedRecordId)
-  const showingClosedDeal = !!(dealsClosedRecordId && selectedClosed && !dealsDetailDealId)
+  const showingActiveDeal = !!(dealsDetailDealId && !dealsDetailReturnToPipes && selectedDeal && selectedPipeline)
   const showingLeadOverlay = !!leadOverlay
-  const showingPrimaryDetail = showingActiveDeal || showingClosedDeal || showingLeadOverlay
+  const showingPrimaryDetail = showingActiveDeal || showingLeadOverlay
   const { listDialogOpen, listObscuredByDetail } = useListDialogUnderDetail(isOpen, showingPrimaryDetail)
-  const hasNestedOverlay = showingPrimaryDetail || dealPickerOpen || createDealOpen
   const listPanelRef = useRef(null)
   useObscuredPanelRoot(listPanelRef, listObscuredByDetail)
 
   const handlePanelBack = () => {
     if (leadOverlayId) {
       onCloseLeadOverlay?.()
-      return
-    }
-    if (selectedClosed) {
-      onCloseClosedDeal?.()
       return
     }
     if (selectedDeal) {
@@ -398,6 +535,7 @@ export function DealsPanel({
           onInteractOutside={(e) => {
             if (e.target.closest?.('[data-deals-panel-menu]')) e.preventDefault()
             if (e.target.closest?.('[data-panel-filter-menu]')) e.preventDefault()
+            if (e.target.closest?.('[data-pipeline-dropdown]')) e.preventDefault()
           }}
         >
           <DialogHeader className={cn(PANEL_LIST_HEADER_CLASS, 'pb-4')} style={PANEL_LIST_HEADER_STYLE}>
@@ -423,19 +561,33 @@ export function DealsPanel({
             style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
           >
             <div className="mb-3 space-y-2">
-              {(totalDeals > 0 || closedDeals.length > 0) && (
+              {(totalActive > 0 || totalClosed > 0) && (
                 <div className="leads-analytics deals-analytics" aria-label="Deal summary">
-                  <div className="leads-analytics-hero">
+                  <button
+                    type="button"
+                    className={cn(
+                      'leads-analytics-hero text-left w-full rounded-lg transition-colors',
+                      stuckOnly && 'ring-1 ring-white/30 bg-white/[0.06]',
+                    )}
+                    onClick={() => {
+                      setTab('active')
+                      setStuckOnly((v) => !v)
+                    }}
+                    aria-pressed={stuckOnly}
+                    title={stuckOnly ? 'Clear stuck filter' : 'Show deals stuck 7+ days'}
+                  >
                     <div className="leads-analytics-hero-value">{dealAnalytics.stuck}</div>
                     <div className="leads-analytics-hero-copy">
                       <div className="leads-analytics-hero-label">Stuck in stage</div>
                       <div className="leads-analytics-hero-hint">
                         {dealAnalytics.stuck === 0
                           ? 'Every active deal moved within the last 7 days'
-                          : 'Active deals in the same stage for 7+ days'}
+                          : stuckOnly
+                            ? 'Showing stuck deals — tap to clear'
+                            : 'Tap to show deals in the same stage for 7+ days'}
                       </div>
                     </div>
-                  </div>
+                  </button>
                   <div className="deals-analytics-side">
                     <div className="leads-analytics-row" role="list">
                       <div className="leads-analytics-stat" role="listitem">
@@ -443,8 +595,10 @@ export function DealsPanel({
                         <div className="leads-analytics-stat-label">Active</div>
                       </div>
                       <div className="leads-analytics-stat" role="listitem">
-                        <div className="leads-analytics-stat-value">{dealAnalytics.earlyStage}</div>
-                        <div className="leads-analytics-stat-label">Early stage</div>
+                        <div className="leads-analytics-stat-value leads-analytics-stat-value--money">
+                          {canSeeDealAmounts ? formatDealMoney(dealAnalytics.outstanding) : '—'}
+                        </div>
+                        <div className="leads-analytics-stat-label">Outstanding</div>
                       </div>
                       <div className="leads-analytics-stat" role="listitem">
                         <div className="leads-analytics-stat-value">{dealAnalytics.closed}</div>
@@ -490,27 +644,115 @@ export function DealsPanel({
                     tab === 'active' ? 'opacity-100 border-white/70' : 'opacity-50 border-transparent hover:opacity-80'
                   )}
                 >
-                  Active <span className="text-xs opacity-60 ml-1">{totalDeals}</span>
+                  Active <span className="text-xs opacity-60 ml-1">{totalActive}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTab('closed')}
+                  onClick={() => { setTab('closed'); setStuckOnly(false) }}
                   className={cn(
                     'pb-1.5 text-sm font-medium border-b-2 transition-opacity',
                     tab === 'closed' ? 'opacity-100 border-white/70' : 'opacity-50 border-transparent hover:opacity-80'
                   )}
                 >
-                  Closed <span className="text-xs opacity-60 ml-1">{closedDeals.length}</span>
+                  Closed <span className="text-xs opacity-60 ml-1">{totalClosed}</span>
                 </button>
               </div>
 
-              <div className="flex gap-2">
+              {tab === 'closed' && totalClosed > 0 && (
+                <div className="leads-status-chips" role="toolbar" aria-label="Closed outcome filter">
+                  {[
+                    { id: 'all', label: 'All' },
+                    { id: 'won', label: 'Won' },
+                    { id: 'lost', label: 'Lost' },
+                  ].map((chip) => (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setClosedOutcomeFilter(chip.id)}
+                      className={cn(
+                        'panel-filter-option',
+                        closedOutcomeFilter === chip.id && 'panel-filter-option--active',
+                      )}
+                      aria-pressed={closedOutcomeFilter === chip.id}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {tab === 'active' && dealStatuses.some((s) => !isTerminalDealStatus(s.id)) && (
+                <div className="leads-status-chips" role="toolbar" aria-label="Filter by stage">
+                  <button
+                    type="button"
+                    onClick={() => setStageFilter([])}
+                    className={cn(
+                      'panel-filter-option',
+                      stageFilter.length === 0 && 'panel-filter-option--active',
+                    )}
+                    aria-pressed={stageFilter.length === 0}
+                  >
+                    All
+                    <span className="opacity-60 ml-0.5">{stageCounts.all ?? 0}</span>
+                  </button>
+                  {dealStatuses.filter((s) => !isTerminalDealStatus(s.id)).map((s) => (
+                    <StatusFilterChip
+                      key={s.id}
+                      status={s}
+                      selected={stageFilter.includes(s.id)}
+                      count={stageCounts?.[s.id]}
+                      onClick={() => setStageFilter(toggleStatusFilterId(stageFilter, s.id))}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {effectiveViewMode === 'board' && switcherPipelines.length > 0 && (
+                <div className="deals-board-pipe-switcher">
+                  <InlineDropdown
+                    value={boardPipelineId}
+                    onChange={(id) => onActivePipelineChange?.(id)}
+                    options={switcherPipelines.map((p) => ({
+                      id: p.id,
+                      label: p.title || 'Pipes',
+                    }))}
+                    showLabel={false}
+                    placeholder="Select pipe…"
+                  />
+                </div>
+              )}
+
+              <div className="flex gap-2 items-center">
                 <PanelSearchInput
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search deals by title, lead, or pipe…"
                   aria-label="Search deals"
                 />
+                {!isNarrow && (totalActive > 0 || totalClosed > 0) && (
+                  <div className="schedule-view-seg leads-view-seg shrink-0" role="tablist" aria-label="Deals view">
+                    {DEALS_VIEW_MODES.map((v) => (
+                      <button
+                        key={v.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={viewMode === v.id}
+                        title={v.label}
+                        className={cn(
+                          'schedule-view-seg-btn',
+                          viewMode === v.id && 'schedule-view-seg-active',
+                        )}
+                        onClick={() => {
+                          setViewMode(v.id)
+                          if (v.id === 'board') setTab('active')
+                        }}
+                      >
+                        <v.Icon className="h-4 w-4" aria-hidden />
+                        <span className="sr-only">{v.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <PanelFilterMenu
                   tags={filterTags}
                   selectedTagIds={selectedTagIds}
@@ -520,8 +762,42 @@ export function DealsPanel({
             </div>
             {loading ? (
               <PanelListBodyLoading />
+            ) : effectiveViewMode === 'board' ? (
+              !boardPipeline ? (
+                <div className="text-center py-16">
+                  <Briefcase className="h-10 w-10 mx-auto mb-3 opacity-30" />
+                  <p className="text-sm opacity-60">No pipe yet.</p>
+                  <p className="text-xs opacity-40 mt-1 max-w-xs mx-auto">Create a pipe to organize deal stages on the board.</p>
+                  <button
+                    type="button"
+                    className="mt-4 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/5 px-3 py-2 text-sm hover:bg-white/10"
+                    onClick={() => setCreatePipeOpen(true)}
+                  >
+                    <Plus className="h-4 w-4 opacity-70" />
+                    Create pipe
+                  </button>
+                </div>
+              ) : boardDeals.length === 0 && (search.trim() || selectedTagIds.length > 0 || stuckOnly || stageFilter.length > 0) ? (
+                <div className="text-center py-12">
+                  <Search className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                  <p className="text-sm opacity-60">No deals match your filters.</p>
+                </div>
+              ) : (
+                <DealsStatusBoard
+                  deals={boardDeals}
+                  dealStatuses={boardStatusColumns}
+                  pipelineColumns={boardPipelineColumns}
+                  leads={leads}
+                  tagRegistry={tagRegistry}
+                  canSeeDealAmounts={canSeeDealAmounts}
+                  canCollaborate={canCollaborateBoard}
+                  onOpenDeal={(d) => onOpenDealDetail?.(d.id, boardPipeline.id)}
+                  onMoveDealStatus={handleBoardMoveDealStatus}
+                  onMoveNext={handleBoardMoveNext}
+                />
+              )
             ) : tab === 'active' ? (
-              totalDeals === 0 ? (
+              totalActive === 0 ? (
                 <div className="text-center py-16">
                   <Briefcase className="h-10 w-10 mx-auto mb-3 opacity-30" />
                   <p className="text-sm opacity-60">No active deals yet.</p>
@@ -531,7 +807,11 @@ export function DealsPanel({
                 <div className="text-center py-12">
                   <Search className="h-8 w-8 mx-auto mb-2 opacity-30" />
                   <p className="text-sm opacity-60">
-                    {selectedTagIds.length > 0 ? 'No deals match the selected tags.' : 'No deals match your search.'}
+                    {stuckOnly
+                      ? 'No deals stuck in stage for 7+ days.'
+                      : selectedTagIds.length > 0
+                        ? 'No deals match the selected tags.'
+                        : 'No deals match your search.'}
                   </p>
                 </div>
               ) : (
@@ -576,38 +856,59 @@ export function DealsPanel({
                   {activeSentinel}
                 </div>
               )
-            ) : filteredClosed.length === 0 ? (
+            ) : totalClosed === 0 ? (
               <div className="text-center py-16">
-                {closedDeals.length === 0 ? (
-                  <>
-                    <Archive className="h-10 w-10 mx-auto mb-3 opacity-30" />
-                    <p className="text-sm opacity-60">No closed deals yet.</p>
-                    <p className="text-xs opacity-40 mt-1 max-w-xs mx-auto">Closed deals will appear here for reference.</p>
-                  </>
-                ) : (
-                  <>
-                    <Search className="h-8 w-8 mx-auto mb-2 opacity-30" />
-                    <p className="text-sm opacity-60">
-                      {selectedTagIds.length > 0 ? 'No closed deals match the selected tags.' : 'No closed deals match your search.'}
-                    </p>
-                  </>
-                )}
+                <Archive className="h-10 w-10 mx-auto mb-3 opacity-30" />
+                <p className="text-sm opacity-60">No closed deals yet.</p>
+                <p className="text-xs opacity-40 mt-1 max-w-xs mx-auto">Won and lost jobs stay on the pipe and appear here.</p>
+              </div>
+            ) : closedDealCount === 0 ? (
+              <div className="text-center py-12">
+                <Search className="h-8 w-8 mx-auto mb-2 opacity-30" />
+                <p className="text-sm opacity-60">
+                  {selectedTagIds.length > 0 || closedOutcomeFilter !== 'all'
+                    ? 'No closed deals match these filters.'
+                    : 'No closed deals match your search.'}
+                </p>
               </div>
             ) : (
               <div className="crm-list-rows">
                 <div className="crm-column-headers crm-deal-headers" aria-hidden>
                   <span>Deal</span>
                   <span>Tags</span>
-                  <span>Status</span>
+                  <span>Stage</span>
                   <span>Lead</span>
                   <span>Property</span>
                   <span>Phone</span>
                   <span>Email</span>
-                  <span>Closed</span>
+                  <span>In stage</span>
                   <span>Amount</span>
                 </div>
-                {visibleClosed.map((r) => (
-                  <ClosedDealRow key={r.id} record={r} onClick={(r) => onOpenClosedDeal?.(r.id)} canSeeDealAmounts={canSeeDealAmounts} tagRegistry={tagRegistry} />
+                {visibleClosedRows.map((row) => (
+                  row.type === 'header' ? (
+                    <button
+                      key={row.key}
+                      type="button"
+                      onClick={() => toggleCollapse(row.pipeline.id)}
+                      className="w-full flex items-center gap-2 py-2 text-sm font-semibold opacity-70 hover:opacity-100 transition-opacity"
+                    >
+                      {row.collapsed ? <ChevronRight className="h-4 w-4 shrink-0" /> : <ChevronDown className="h-4 w-4 shrink-0" />}
+                      <span className="truncate">{row.pipeline.title}</span>
+                      <span className="text-xs opacity-50 ml-auto shrink-0">{row.pipeline.deals.length}</span>
+                    </button>
+                  ) : (
+                    <DealRow
+                      key={row.key}
+                      deal={row.deal}
+                      columns={row.pipeline.columns}
+                      pipelineTitle={row.showHeader ? row.pipeline.title : null}
+                      lead={row.deal.leadId ? leadsById.get(row.deal.leadId) || null : null}
+                      onClick={(d) => onOpenDealDetail?.(d.id, row.pipeline.id)}
+                      canSeeDealAmounts={canSeeDealAmounts}
+                      tagRegistry={tagRegistry}
+                      dealStatuses={dealStatuses}
+                    />
+                  )
                 ))}
                 {closedSentinel}
               </div>
@@ -623,6 +924,10 @@ export function DealsPanel({
         menuWidth={DEALS_PANEL_MENU_W}
         dataAttr="data-deals-panel-menu"
       >
+        <OptionsMenuItem onClick={() => { setDealsMenuOpen(false); setCreatePipeOpen(true) }}>
+          <Plus className="h-4 w-4 flex-shrink-0" />
+          Create pipe
+        </OptionsMenuItem>
         <OptionsMenuItem onClick={() => { setDealsMenuOpen(false); onCreateDealTemplate?.() }}>
           <Plus className="h-4 w-4 flex-shrink-0" />
           Create deal template
@@ -632,6 +937,23 @@ export function DealsPanel({
           Manage deal templates
         </OptionsMenuItem>
       </OptionsMenuDropdown>
+
+      <CreatePipelineDialog
+        open={createPipeOpen}
+        onOpenChange={(v) => {
+          setCreatePipeOpen(v)
+          if (!v) return
+        }}
+        getToken={getToken}
+        onPipelinesChange={async () => {
+          await onPipelinesChange?.()
+          setViewMode('board')
+        }}
+        onActivePipelineChange={onActivePipelineChange}
+        teams={teams}
+        teamMembership={teamMembership}
+        nestedOverlay
+      />
 
       <DealTemplatePickerDialog
         open={dealPickerOpen}
@@ -652,15 +974,12 @@ export function DealsPanel({
         prefill={createDealPrefill}
         leads={leads}
         pipelines={createDealPipelines}
-        teams={teams}
         saving={createDealSaving}
         onSubmit={handleCreateDealFormSubmit}
         nestedOverlay
-        canSeeDealAmounts={canSeeDealAmounts}
-        dealCustomFields={dealCustomFields}
       />
 
-      {selectedDeal && selectedPipeline && dealsDetailDealId && !dealsClosedRecordId && (
+      {selectedDeal && selectedPipeline && dealsDetailDealId && (
         <DealDetails
           obscuredByChild={!!leadOverlayId && showingLeadOverlay}
           panelDockSlot={panelDockSlot}
@@ -682,7 +1001,6 @@ export function DealsPanel({
           onOpenLead={openLeadFromDeal}
           leadLinkActive={isLeadLinkActive(selectedLead)}
           onRequestMoveDeal={onRequestMoveDeal}
-          onRequestCloseDeal={handleCloseDealFromPanel}
           onRequestRemoveDeal={handleRemoveDealFromPanel}
           getToken={getToken}
           onCreateQuoteForDeal={onCreateQuoteForDeal}
@@ -737,42 +1055,11 @@ export function DealsPanel({
           tagRegistry={tagRegistry}
           onRefreshTags={onRefreshTags}
           leadStatuses={leadStatuses}
+          dealStatuses={dealStatuses}
           leadCustomFields={leadCustomFields}
         />
       )}
 
-      {selectedClosed && dealsClosedRecordId && !dealsDetailDealId && (
-        <DealDetails
-          obscuredByChild={!!leadOverlayId && showingLeadOverlay}
-          panelDockSlot={panelDockSlot}
-          nestedOverlay={false}
-          topLayer
-          primaryDetail={isDealsDetailStandalone}
-          hideOverlay
-          suppressBackdrop
-          deal={selectedClosed.deal}
-          pipeline={{ columns: selectedClosed.closedFrom?.columns, id: selectedClosed.closedFrom?.id, title: selectedClosed.closedFrom?.title }}
-          lead={selectedClosedLead}
-          pipelines={pipelines}
-          leads={leads}
-          closedRecord={selectedClosed}
-          readOnly
-          onClose={() => onCloseClosedDeal?.()}
-          onOpenLead={openLeadFromDeal}
-          leadLinkActive={isLeadLinkActive(selectedClosedLead)}
-          getToken={getToken}
-          onOpenQuote={onOpenQuoteFromDeal}
-          quotesRefreshKey={quotesRefreshKey}
-          canSeeDealAmounts={canSeeDealAmounts}
-          tagRegistry={tagRegistry}
-          onRefreshTags={onRefreshTags}
-          visibleDealsForTags={visibleDealsForTags}
-          currentUser={currentUser || (currentUserId ? { uid: currentUserId } : null)}
-          canAccessPhotos={canAccessPhotos}
-          dealCustomFields={dealCustomFields}
-          dealStatuses={dealStatuses}
-        />
-      )}
     </>
   )
 }

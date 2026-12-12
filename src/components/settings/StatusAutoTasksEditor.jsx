@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ChevronDown, Plus, Trash2 } from 'lucide-react'
 import { Input } from '../ui/input'
 import { Button } from '../ui/button'
@@ -8,6 +8,7 @@ import { createDraftAutoTask, normalizeAutoTaskTemplates } from '@/utils/statusA
 
 /**
  * Inline editor for automatic tasks attached to a single status row.
+ * Collapsed by default — user expands explicitly (or via Add auto task).
  */
 export function StatusAutoTasksEditor({
   autoTasks = [],
@@ -15,13 +16,9 @@ export function StatusAutoTasksEditor({
   teamMembers = [],
   onChange,
 }) {
-  const [expanded, setExpanded] = useState(() => (autoTasks?.length || 0) > 0)
+  const [expanded, setExpanded] = useState(false)
   // Keep blank titles while editing so clearing the field does not delete the row.
   const rows = normalizeAutoTaskTemplates(autoTasks, { allowEmptyTitles: true })
-
-  useEffect(() => {
-    if ((autoTasks?.length || 0) > 0) setExpanded(true)
-  }, [autoTasks?.length])
 
   const updateRows = (next) => {
     onChange?.(normalizeAutoTaskTemplates(next, { allowEmptyTitles: true }))

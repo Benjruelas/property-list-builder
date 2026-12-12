@@ -28,6 +28,7 @@ import {
   deleteQuoteTemplate,
   createQuoteTemplate,
   sendQuoteEmail,
+  getQuoteListDate,
 } from '../../utils/quotes'
 import { DEFAULT_QUOTE_TEMPLATE } from '../../utils/quoteMath'
 import { QuoteStatusBadge } from './QuoteStatusBadge'
@@ -70,6 +71,7 @@ export function QuotesPanel({
   canSeeDealAmounts = true,
   teams = [],
   teamMembership = null,
+  onEnsureDealForQuote = null,
 }) {
   const { getToken } = useAuth()
   const [tab, setTab] = useState('quotes')
@@ -410,9 +412,12 @@ export function QuotesPanel({
                         <QuoteStatusBadge status={q.status} />
                       </div>
                       <p className="text-sm opacity-70 truncate">{leadLabel(q)}</p>
-                      {canSeeDealAmounts && (
-                        <p className="text-sm opacity-50">{formatQuoteMoney(q.total)}</p>
-                      )}
+                      <p className="text-sm opacity-50 flex gap-2 flex-wrap">
+                        {canSeeDealAmounts ? <span>{formatQuoteMoney(q.total)}</span> : null}
+                        {getQuoteListDate(q) ? (
+                          <span>{new Date(getQuoteListDate(q)).toLocaleDateString()}</span>
+                        ) : null}
+                      </p>
                     </div>
                     <button
                       type="button"
@@ -563,6 +568,7 @@ export function QuotesPanel({
         leads={leads}
         teams={teams}
         teamMembership={teamMembership}
+        onEnsureDealForQuote={onEnsureDealForQuote}
         onClose={() => setSendQuote(null)}
         onSent={() => { refresh() }}
       />

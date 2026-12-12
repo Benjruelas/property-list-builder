@@ -4,13 +4,13 @@ import { ListFilter } from 'lucide-react'
 import { Button } from '../ui/button'
 import { cn } from '@/lib/utils'
 import { TagFilterBar } from './TagFilterBar'
+import { StatusFilterChip } from './StatusFilterChip'
 import {
-  computeOptionsMenuPosition,
+  computeFilterMenuPosition,
   getOptionsMenuPortalContainer,
+  getPanelFilterMenuWidth,
   resolveOptionsMenuZIndex,
 } from '@/utils/optionsMenuPortal'
-
-const MENU_WIDTH = 280
 
 const filterOptionClass = (active, extra = '') =>
   cn(
@@ -19,9 +19,23 @@ const filterOptionClass = (active, extra = '') =>
     extra
   )
 
+/** Normalize legacy single-id / null status filters to a selected-ids array. */
+export function normalizeStatusFilterIds(statusFilter) {
+  if (Array.isArray(statusFilter)) return statusFilter.filter(Boolean).map(String)
+  if (statusFilter == null || statusFilter === '') return []
+  return [String(statusFilter)]
+}
+
+export function toggleStatusFilterId(selectedIds, id) {
+  const list = normalizeStatusFilterIds(selectedIds)
+  const key = String(id)
+  return list.includes(key) ? list.filter((x) => x !== key) : [...list, key]
+}
+
 /**
  * Filter icon that opens a portaled menu. Tags are the default section;
  * optional status and sort sections extend the same menu for list panels.
+ * Status selection is multi-select (OR), same interaction model as tags.
  */
 export function PanelFilterMenu({
   tags = [],
@@ -44,16 +58,17 @@ export function PanelFilterMenu({
   const [position, setPosition] = useState(null)
   const [zIndex, setZIndex] = useState({ panel: 10032, scrim: 10031, wrapper: 10030 })
 
+  const selectedStatusIds = normalizeStatusFilterIds(statusFilter)
   const hasStatus = Array.isArray(statusOptions) && statusOptions.length > 0 && onStatusFilterChange
   const hasSort = Array.isArray(sortOptions) && sortOptions.length > 0 && onSortModeChange
   const activeCount =
     selectedTagIds.length
-    + (hasStatus && statusFilter ? 1 : 0)
+    + (hasStatus ? selectedStatusIds.length : 0)
     + (hasSort && sortMode && sortMode !== defaultSortMode ? 1 : 0)
 
   const handleClearAll = () => {
     onTagIdsChange?.([])
-    if (hasStatus) onStatusFilterChange(null)
+    if (hasStatus) onStatusFilterChange([])
     if (hasSort) onSortModeChange(defaultSortMode)
   }
 
@@ -63,13 +78,20 @@ export function PanelFilterMenu({
       return undefined
     }
     const place = () => {
+      const width = getPanelFilterMenuWidth()
       setZIndex(resolveOptionsMenuZIndex(triggerRef.current))
-      setPosition(computeOptionsMenuPosition(triggerRef.current, menuRef.current, MENU_WIDTH))
+      setPosition(computeFilterMenuPosition(triggerRef.current, menuRef.current, width))
     }
     place()
     const id = requestAnimationFrame(place)
-    return () => cancelAnimationFrame(id)
-  }, [open, activeCount, tags.length])
+    window.addEventListener('resize', place)
+    window.addEventListener('orientationchange', place)
+    return () => {
+      cancelAnimationFrame(id)
+      window.removeEventListener('resize', place)
+      window.removeEventListener('orientationchange', place)
+    }
+  }, [open, activeCount, tags.length, hasStatus, hasSort])
 
   useEffect(() => {
     if (!open) return undefined
@@ -95,7 +117,7 @@ export function PanelFilterMenu({
         data-tour="panel-tag-filter"
         className={cn(
           'h-9 w-9 shrink-0 relative',
-          activeCount > 0 && 'text-white',
+          activeCount > 0 && 'panel-filter-trigger--active',
           className
         )}
         title={
@@ -129,16 +151,16 @@ export function PanelFilterMenu({
             ref={menuRef}
             role="dialog"
             aria-label="Filter options"
-            className="map-panel list-panel fixed rounded-xl border border-white/15 bg-[#1a1f2e] shadow-xl overflow-hidden"
+            className="panel-filter-menu-panel map-panel list-panel fixed rounded-xl border border-white/15 bg-[#1a1f2e] shadow-xl overflow-hidden"
             style={{
               top: position.top,
               left: position.left,
               zIndex: zIndex.panel,
-              width: MENU_WIDTH,
+              width: position.width,
             }}
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-3 py-2.5 border-b border-white/10">
+            <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0">
               <span className="text-sm font-medium">Filters</span>
               {activeCount > 0 && (
                 <button
@@ -150,45 +172,38 @@ export function PanelFilterMenu({
                 </button>
               )}
             </div>
-            <div className="px-3 py-3 space-y-4 max-h-[min(420px,55vh)] overflow-y-auto scrollbar-hide">
+            <div className="panel-filter-menu-body px-4 py-3.5 space-y-5 overflow-y-auto scrollbar-hide max-h-[min(60dvh,28rem)]">
               {hasStatus && (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-white/45">Status</p>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => onStatusFilterChange(null)}
-                      className={filterOptionClass(statusFilter === null)}
-                      aria-pressed={statusFilter === null}
+                      onClick={() => onStatusFilterChange([])}
+                      className={filterOptionClass(selectedStatusIds.length === 0)}
+                      aria-pressed={selectedStatusIds.length === 0}
                     >
                       All
                     </button>
-                    {statusOptions.map((s) => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => onStatusFilterChange(statusFilter === s.id ? null : s.id)}
-                        className={cn(
-                          'panel-filter-option',
-                          statusFilter === s.id
-                            ? cn(s.color, 'panel-filter-option--status-active')
-                            : ''
-                        )}
-                        aria-pressed={statusFilter === s.id}
-                      >
-                        {s.label}
-                        {statusCounts?.[s.id] > 0 && (
-                          <span className="opacity-60 ml-0.5">{statusCounts[s.id]}</span>
-                        )}
-                      </button>
-                    ))}
+                    {statusOptions.map((s) => {
+                      const selected = selectedStatusIds.includes(s.id)
+                      return (
+                        <StatusFilterChip
+                          key={s.id}
+                          status={s}
+                          selected={selected}
+                          count={statusCounts?.[s.id]}
+                          onClick={() => onStatusFilterChange(toggleStatusFilterId(selectedStatusIds, s.id))}
+                        />
+                      )
+                    })}
                   </div>
                 </div>
               )}
               {hasSort && (
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <p className="text-[11px] font-semibold uppercase tracking-wide text-white/45">Sort</p>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {sortOptions.map((opt) => (
                       <button
                         key={opt.id}
@@ -203,7 +218,7 @@ export function PanelFilterMenu({
                   </div>
                 </div>
               )}
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 <p className="text-[11px] font-semibold uppercase tracking-wide text-white/45">Tags</p>
                 {tags.length === 0 ? (
                   <p className="text-xs text-white/45 leading-relaxed">

@@ -12,7 +12,9 @@ import {
   getFilePreviewPortalContainer,
 } from '@/utils/filePreview'
 import { showToast } from '@/components/ui/toast'
+import { beginPhotoLibraryPermissionRequest } from '@/utils/nativePhotoLibraryPermission'
 import { ZoomableImage } from '@/components/ui/ZoomableImage'
+import { PhotoViewerOverlay } from '@/photos/PhotoViewerOverlay'
 import { shouldAllowGallerySwipe } from '@/utils/zoomableImage'
 
 const SWIPE_THRESHOLD_PX = 48
@@ -45,7 +47,33 @@ function previewSourceFromEntry(entry) {
   return { url: null, revoke: () => {} }
 }
 
-export function FilePreviewOverlay({
+function itemsAreAllImages(items) {
+  return items.length > 0 && items.every((item) => (
+    resolvePreviewKind({ contentType: item.contentType, fileName: item.name }) === 'image'
+  ))
+}
+
+export function FilePreviewOverlay(props) {
+  const items = Array.isArray(props.items) ? props.items : []
+  if (props.open && itemsAreAllImages(items)) {
+    return (
+      <PhotoViewerOverlay
+        open={props.open}
+        onClose={props.onClose}
+        items={items}
+        initialIndex={props.initialIndex ?? 0}
+        readOnly={props.readOnly}
+        authorFallback={props.authorFallback}
+        onAnnotate={props.onAnnotate}
+        onDelete={props.onDelete}
+        onCaptionSave={props.onCaptionSave}
+      />
+    )
+  }
+  return <FilePreviewOverlayInner {...props} />
+}
+
+function FilePreviewOverlayInner({
   open,
   onClose,
   items = [],
@@ -220,8 +248,18 @@ export function FilePreviewOverlay({
 
   const handleDownload = async () => {
     if (downloading) return
+    const pendingPhotos = isNativeApp() && kind === 'image'
+      ? beginPhotoLibraryPermissionRequest()
+      : null
     setDownloading(true)
     try {
+      if (pendingPhotos) {
+        const status = await pendingPhotos
+        if (status === 'denied') {
+          showToast('Enable Photos access in Settings to save images', 'error')
+          return
+        }
+      }
       if (blob) {
         await saveBlobToDevice(blob, item?.name, {
           contentType: item?.contentType || blob.type,
@@ -238,9 +276,8 @@ export function FilePreviewOverlay({
         })
       }
     } catch (e) {
-      if (e?.name !== 'AbortError') {
-        setError(e.message || 'Could not save file')
-      }
+      if (e?.name === 'AbortError' || e?.code === 'permission_denied') return
+      setError(e.message || 'Could not save file')
     } finally {
       setDownloading(false)
     }

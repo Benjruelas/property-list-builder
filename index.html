@@ -72,7 +72,8 @@
     <link rel="preconnect" href="https://tile.googleapis.com" crossorigin />
     <link rel="dns-prefetch" href="https://tile.googleapis.com" />
     <link rel="preconnect" href="https://firebase.googleapis.com" crossorigin />
-    <link rel="preload" href="/brand/knockscout-LogoMark-on-black.webp" as="image" type="image/webp" />
+    <link rel="preload" href="/brand/knockscout-LogoMark-on-black.mp4" as="video" type="video/mp4" />
+    <link rel="preload" href="/brand/knockscout-LogoMark-on-black-poster.png" as="image" type="image/png" />
     <script>
       (function () {
         var h = window.innerHeight || 0;
@@ -112,7 +113,7 @@
         min-height: var(--vw-height, 100vh);
         background: #000000;
       }
-      /* Critical boot loader — animated WebP (no <video>; iOS 26 PWA freezes video). */
+      /* Critical boot loader — muted inline MP4 (hardware decode on iOS). */
       #initial-loader {
         position: fixed;
         inset: 0;
@@ -132,27 +133,67 @@
         opacity: 1;
       }
       #initial-loader.is-exiting {
-        animation: boot-loader-fade-out 0.32s ease forwards;
+        animation: boot-loader-fade-out 0.7s cubic-bezier(0.33, 0, 0.2, 1) forwards;
         pointer-events: none;
       }
       @keyframes boot-loader-fade-out {
         from { opacity: 1; }
         to { opacity: 0; }
       }
+      /*
+       * Locked 16:9 slot at 2× viewport width. Poster / video / soft-fallback img
+       * all fill this box so size never jumps between boot steps.
+       */
+      #initial-loader .boot-logo-slot {
+        position: relative;
+        width: min(200vw, 400vh);
+        max-width: none;
+        aspect-ratio: 16 / 9;
+        overflow: hidden;
+        flex-shrink: 0;
+      }
       #initial-loader #boot-logo-anim,
       #initial-loader .boot-logo-anim {
-        position: relative;
-        width: min(72vw, 300px);
-        height: auto;
-        aspect-ratio: 1 / 1;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        max-width: none;
         object-fit: contain;
         display: block;
         pointer-events: none;
-        background: transparent;
+        background: #000000;
+        transform: none;
+      }
+      #initial-loader #boot-logo-anim::-webkit-media-controls,
+      #initial-loader .boot-logo-anim::-webkit-media-controls,
+      #initial-loader #boot-logo-anim::-webkit-media-controls-enclosure,
+      #initial-loader .boot-logo-anim::-webkit-media-controls-enclosure,
+      #initial-loader #boot-logo-anim::-webkit-media-controls-start-playback-button,
+      #initial-loader .boot-logo-anim::-webkit-media-controls-start-playback-button {
+        display: none !important;
+        -webkit-appearance: none;
+        opacity: 0;
+        width: 0;
+        height: 0;
+        pointer-events: none;
+      }
+      @media (min-width: 768px) {
+        #initial-loader .boot-logo-slot {
+          width: min(184vw, 2200px);
+        }
+      }
+      @keyframes boot-logo-pulse {
+        0%, 100% { opacity: 0.92; }
+        50% { opacity: 1; }
+      }
+      #initial-loader .boot-logo-anim--pulse {
+        animation: boot-logo-pulse 1.6s ease-in-out infinite;
       }
       @media (prefers-reduced-motion: reduce) {
         #initial-loader #boot-logo-anim,
         #initial-loader .boot-logo-anim { display: none !important; }
+        #initial-loader .boot-logo-anim--pulse { animation: none; }
       }
       /* Firebase OAuth relay iframes — keep off-screen if layout glitches */
       iframe[src*="/__/auth/"],
@@ -191,19 +232,46 @@
         window.addEventListener('load', setViewportHeight);
       })();
     </script>
-    <!-- Keep boot splash outside #root so React mount cannot tear it down. -->
+    <!-- Keep boot splash outside #root so React mount cannot tear it down.
+         Locked .boot-logo-slot keeps poster + video the same size (no 2-step jump). -->
     <div id="initial-loader" aria-label="Loading KnockScout" role="status">
-      <img
-        id="boot-logo-anim"
-        class="boot-logo-anim"
-        src="/brand/knockscout-LogoMark-on-black.webp"
-        alt=""
-        width="420"
-        height="420"
-        decoding="async"
-        aria-hidden="true"
-      />
+      <div class="boot-logo-slot">
+        <video
+          id="boot-logo-anim"
+          class="boot-logo-anim"
+          src="/brand/knockscout-LogoMark-on-black.mp4"
+          poster="/brand/knockscout-LogoMark-on-black-poster.png"
+          muted
+          playsinline
+          webkit-playsinline
+          preload="auto"
+          autoplay
+          aria-hidden="true"
+        ></video>
+      </div>
     </div>
+    <script>
+      /* Public client pages (/r/, /q/, …) must not keep the black CRM splash. */
+      (function () {
+        try {
+          var path = location.pathname || '';
+          var search = location.search || '';
+          var isPublic = /^\/(r|q|s)\//i.test(path)
+            || /^\/(terms|privacy|reset-password)\/?$/i.test(path)
+            || /^\/auth\//i.test(path)
+            || /[?&](report|quote|form)=/.test(search);
+          if (!isPublic) return;
+          window.__bootSplashOwnedByReact = false;
+          var loader = document.getElementById('initial-loader');
+          if (loader) loader.remove();
+          document.documentElement.style.background = '#f3f4f6';
+          document.documentElement.style.colorScheme = 'light';
+          document.documentElement.dataset.uiTheme = 'light';
+          var theme = document.querySelector('meta[name="theme-color"]');
+          if (theme) theme.setAttribute('content', '#f3f4f6');
+        } catch (e) { /* ignore */ }
+      })();
+    </script>
     <div id="root"></div>
     <script>
       window.__removeInitialLoader = function() {
@@ -211,13 +279,48 @@
         if (el) el.remove();
       };
       (function() {
-        var LOGO_MS = 4150;
-        var FADE_MS = 320;
-        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-          var img = document.getElementById('boot-logo-anim');
-          if (img) img.src = '/brand/knockscout-LogoMark-on-black-poster.png';
+        var LOGO_MS = 4200;
+        var FADE_MS = 700;
+        var POSTER = '/brand/knockscout-LogoMark-on-black-poster.png';
+        var video = document.getElementById('boot-logo-anim');
+        function swapToPoster(el, freeze) {
+          if (!el || !el.parentNode || el.tagName !== 'VIDEO') return;
+          var img = document.createElement('img');
+          img.id = 'boot-logo-anim';
+          img.className = 'boot-logo-anim boot-logo-anim--pulse';
+          img.src = el.getAttribute('poster') || POSTER;
+          img.alt = '';
+          img.setAttribute('aria-hidden', 'true');
+          if (freeze) img.dataset.posterFrozen = '1';
+          el.parentNode.replaceChild(img, el);
         }
-        // Failsafe: if React never claims the splash, fade it out after the WebP plays.
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          swapToPoster(video, true);
+          window.__logoSplashPlayed = true;
+          return;
+        }
+        if (video) {
+          video.loop = false;
+          video.removeAttribute('loop');
+          video.controls = false;
+          video.removeAttribute('controls');
+          video.muted = true;
+          video.defaultMuted = true;
+          video.playsInline = true;
+          video.setAttribute('playsinline', '');
+          video.setAttribute('webkit-playsinline', '');
+          video.setAttribute('muted', '');
+          try { video.disableRemotePlayback = true; } catch (e) { /* ignore */ }
+          video.addEventListener('ended', function() {
+            window.__logoSplashPlayed = true;
+          }, { once: true });
+          var playPromise = video.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            // Soft poster only — do not mark played; React retries / holds until ready.
+            playPromise.catch(function() { swapToPoster(video, false); });
+          }
+        }
+        // Failsafe: if React never claims the splash, fade it out after one play.
         window.setTimeout(function() {
           if (window.__bootSplashOwnedByReact) return;
           var el = document.getElementById('initial-loader');

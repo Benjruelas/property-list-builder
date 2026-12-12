@@ -102,7 +102,6 @@ describe('googleHandoff client utils', () => {
       storeHandoff,
       readStoredHandoff,
       clearStoredHandoff,
-      buildHandoffSafariUrl,
     } = await import('../../utils/googleHandoff.js')
 
     const authUrl = 'https://accounts.google.com/o/oauth2/v2/auth?state=hid'
@@ -119,11 +118,9 @@ describe('googleHandoff client utils', () => {
       safariUrl: authUrl,
     })
     expect(localStore.get('knockscout.googleHandoff.v1')).toContain('accounts.google.com')
-    expect(buildHandoffSafariUrl('hid', 'https://knockscout.app')).toBe(
-      'https://knockscout.app/auth/google-handoff?id=hid',
-    )
     clearStoredHandoff()
     expect(readStoredHandoff()).toBeNull()
-    expect(localStore.has('knockscout.googleHandoff.v1')).toBe(false)
+    expect(sessionStore.size).toBe(0)
+    expect(localStore.size).toBe(0)
   })
 })

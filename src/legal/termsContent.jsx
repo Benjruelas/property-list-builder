@@ -176,26 +176,8 @@ export const TERMS_SECTIONS = [
     ),
   },
   {
-    id: 'skip-trace',
-    title: '9. Skip Tracing and Public-Records Data',
-    body: (
-      <>
-        <p>
-          The Service may help you look up parcel and property-owner information from public records
-          and third-party data providers (skip tracing). You agree to use that information only for
-          lawful purposes consistent with your relationship to the property or lead, and not for
-          illegal discrimination, stalking, identity theft, or unauthorized resale of consumer data.
-        </p>
-        <p>
-          Third-party data may be incomplete or inaccurate. KnockScout does not warrant the
-          correctness of parcel, owner, phone, or email data from any provider.
-        </p>
-      </>
-    ),
-  },
-  {
     id: 'payments',
-    title: '10. Payments',
+    title: '9. Payments',
     body: (
       <>
         <p>
@@ -210,7 +192,7 @@ export const TERMS_SECTIONS = [
   },
   {
     id: 'ip',
-    title: '11. Intellectual Property',
+    title: '10. Intellectual Property',
     body: (
       <>
         <p>
@@ -223,7 +205,7 @@ export const TERMS_SECTIONS = [
   },
   {
     id: 'disclaimers',
-    title: '12. Disclaimers',
+    title: '11. Disclaimers',
     body: (
       <>
         <p>
@@ -238,7 +220,7 @@ export const TERMS_SECTIONS = [
   },
   {
     id: 'liability',
-    title: '13. Limitation of Liability',
+    title: '12. Limitation of Liability',
     body: (
       <>
         <p>
@@ -257,20 +239,20 @@ export const TERMS_SECTIONS = [
   },
   {
     id: 'indemnity',
-    title: '14. Indemnity',
+    title: '13. Indemnity',
     body: (
       <>
         <p>
           You will defend and indemnify KnockScout against claims, damages, and expenses (including
           reasonable attorneys’ fees) arising from your Customer Content, your use of the Service,
-          your outreach or skip-trace activities, or your violation of these Terms or applicable law.
+          your outreach activities, or your violation of these Terms or applicable law.
         </p>
       </>
     ),
   },
   {
     id: 'termination',
-    title: '15. Termination',
+    title: '14. Termination',
     body: (
       <>
         <p>
@@ -284,7 +266,7 @@ export const TERMS_SECTIONS = [
   },
   {
     id: 'governing-law',
-    title: '16. Governing Law',
+    title: '15. Governing Law',
     body: (
       <>
         <p>
@@ -298,7 +280,7 @@ export const TERMS_SECTIONS = [
   },
   {
     id: 'changes',
-    title: '17. Changes to These Terms',
+    title: '16. Changes to These Terms',
     body: (
       <>
         <p>
@@ -312,7 +294,7 @@ export const TERMS_SECTIONS = [
   },
   {
     id: 'contact',
-    title: '18. Contact',
+    title: '17. Contact',
     body: (
       <>
         <p>

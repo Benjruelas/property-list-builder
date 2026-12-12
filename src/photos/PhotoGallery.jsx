@@ -1,16 +1,16 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { Camera, Loader2, PenLine, Trash2 } from 'lucide-react'
+import { Camera, Loader2, PenLine } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { StorageUsageBar } from '../components/ui/StorageUsageBar'
-import { FilePreviewOverlay } from '../components/ui/FilePreviewOverlay'
 import { PhotoCaptureModal } from './PhotoCaptureModal'
+import { PhotoViewerOverlay } from './PhotoViewerOverlay'
 import { PhotoTile } from './PhotoTile'
 import { usePhotoUpload } from './PhotoUploadProvider'
 import {
   deletePhoto,
-  fetchPhotoBlob,
   fetchPhotoPreviewBlob,
   invalidatePhotoBlobCache,
+  savePhotoCaption,
   sumPhotoBytes,
   LEAD_STORAGE_LIMIT_BYTES,
   DEAL_STORAGE_LIMIT_BYTES,
@@ -44,16 +44,6 @@ function SectionTitle({ children, action }) {
   )
 }
 
-function photoPreviewCaption(photo, photoNumber) {
-  if (photo.capturedAt) {
-    try {
-      return new Date(photo.capturedAt).toLocaleString()
-    } catch { /* ignore */ }
-  }
-  if (photoNumber) return `Photo ${photoNumber}`
-  return ''
-}
-
 export function PhotoGallery({
   entityType = 'lead',
   entity,
@@ -65,7 +55,7 @@ export function PhotoGallery({
   onEntityUpdate,
   onNestedOverlayChange,
 }) {
-  const { getJobsForEntity, retry, kickQueue } = usePhotoUpload()
+  const { getJobsForEntity, retry, kickQueue, getCachedBlobs } = usePhotoUpload()
   const [captureOpen, setCaptureOpen] = useState(false)
   const [annotating, setAnnotating] = useState(null)
   const [previewIndex, setPreviewIndex] = useState(null)
@@ -278,17 +268,51 @@ export function PhotoGallery({
     return displayLeadName(entity)
   }, [entityType, entity, lead])
 
+  const handleCaptionSave = useCallback(async (photo, caption) => {
+    if (!photo?.id) return
+    const nextCaption = String(caption || '')
+    const prevEntity = entity
+    const current = (entity.photos || []).find((p) => p.id === photo.id) || photo
+    onEntityUpdate?.({
+      ...entity,
+      photos: updatePhotoInList(entity.photos || [], photo.id, {
+        ...current,
+        caption: nextCaption,
+      }),
+    })
+    try {
+      const result = await savePhotoCaption(getToken, entityRef, photo.id, nextCaption)
+      const updated = entityType === 'deal' ? result.deal : result.lead
+      if (updated) {
+        onEntityUpdate?.(updated)
+        return
+      }
+      if (result.photo) {
+        onEntityUpdate?.({
+          ...entity,
+          photos: updatePhotoInList(entity.photos || [], photo.id, result.photo),
+        })
+      }
+    } catch {
+      onEntityUpdate?.(prevEntity)
+      showToast('Could not save description', 'error')
+    }
+  }, [entity, entityRef, entityType, getToken, onEntityUpdate])
+
   const previewItems = useMemo(
     () => displayItems.map((item) => ({
       id: item.id,
       name: galleryPreviewTitle,
-      caption: photoPreviewCaption(item.photo, item.number),
       contentType: 'image/jpeg',
       photo: item.photo,
       loadBlob: async () => {
         if (item.kind === 'job') {
+          const cached = getCachedBlobs?.(item.job.jobId)
+          if (cached?.full) return cached.full
+          if (cached?.thumb) return cached.thumb
           const blobs = await getBlobs(item.job.jobId)
           if (blobs?.full) return blobs.full
+          if (blobs?.thumb) return blobs.thumb
         }
         if (item.photo._annotationSaving && item.photo._annotatedPreviewUrl?.startsWith('blob:')) {
           try {
@@ -305,7 +329,7 @@ export function PhotoGallery({
         )
       },
     })),
-    [displayItems, galleryPreviewTitle, getToken],
+    [displayItems, galleryPreviewTitle, getToken, getCachedBlobs],
   )
 
   const openAnnotate = (photo, { fromPreview = false } = {}) => {
@@ -315,8 +339,6 @@ export function PhotoGallery({
     const latest = (entity?.photos || []).find((p) => p.id === photo.id) || photo
     setAnnotating(latest)
   }
-
-  const Annotator = entityType === 'deal' ? DealPhotoAnnotator : PhotoAnnotator
 
   const canAddPhotos = !readOnly && !!entity?.id && (entityType !== 'lead' || !photosMetadataLoading)
 
@@ -432,35 +454,16 @@ export function PhotoGallery({
         )}
       </section>
 
-      <FilePreviewOverlay
+      <PhotoViewerOverlay
         open={previewIndex != null}
         onClose={() => setPreviewIndex(null)}
         items={previewItems}
         initialIndex={previewIndex ?? 0}
-        renderActions={!readOnly ? ({ item }) => (
-          item.photo?.key ? (
-            <>
-              <button
-                type="button"
-                className="file-preview-icon-btn"
-                onClick={() => openAnnotate(item.photo, { fromPreview: true })}
-                aria-label="Annotate photo"
-                title="Annotate"
-              >
-                <PenLine className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                className="file-preview-icon-btn"
-                onClick={() => handleDelete({ kind: 'photo', photo: item.photo, id: item.id })}
-                aria-label="Delete photo"
-                title="Delete"
-              >
-                <Trash2 className="h-5 w-5" />
-              </button>
-            </>
-          ) : null
-        ) : undefined}
+        readOnly={readOnly}
+        authorFallback={currentUser?.displayName || currentUser?.email?.split('@')[0] || ''}
+        onAnnotate={(photo) => openAnnotate(photo, { fromPreview: true })}
+        onDelete={(photo) => handleDelete({ kind: 'photo', photo, id: photo.id })}
+        onCaptionSave={handleCaptionSave}
       />
 
       {captureOpen && entity?.id && (

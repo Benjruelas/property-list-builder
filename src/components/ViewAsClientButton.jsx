@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import { Eye } from 'lucide-react'
-import { fetchClientPreviewUrl, prepareClientPreviewTab, closeClientPreviewTab, openClientPreviewUrl } from '@/utils/clientPreview'
+import { prepareClientPreviewTab, closeClientPreviewTab, openClientPreviewUrl } from '@/utils/clientPreview'
+import { ensureReportShareLink, nativeReportViewToken } from '@/utils/photoReports'
+import { ensureQuoteShareLink, nativeQuoteViewToken } from '@/utils/quotes'
+import { NativePublicReportOverlay } from './reports/NativePublicReportOverlay'
+import { NativePublicQuoteOverlay } from './quotes/NativePublicQuoteOverlay'
 import { showToast } from './ui/toast'
 import { PanelActionButton } from './ui/panel-action-button'
 
@@ -15,6 +19,7 @@ export function ViewAsClientButton({
   disabled = false,
 }) {
   const [loading, setLoading] = useState(false)
+  const [nativeViewToken, setNativeViewToken] = useState(null)
 
   const handleClick = async () => {
     if (disabled || loading || !entityId) return
@@ -25,8 +30,18 @@ export function ViewAsClientButton({
     }
     setLoading(true)
     try {
-      const url = await fetchClientPreviewUrl(getToken, { type, id: entityId })
-      if (!openClientPreviewUrl(url, previewWindow)) {
+      const url = type === 'report'
+        ? await ensureReportShareLink(getToken, entityId)
+        : await ensureQuoteShareLink(getToken, entityId)
+      const overlayToken = type === 'report'
+        ? nativeReportViewToken(url)
+        : nativeQuoteViewToken(url)
+      if (overlayToken) {
+        closeClientPreviewTab(previewWindow)
+        setNativeViewToken(overlayToken)
+        return
+      }
+      if (!await openClientPreviewUrl(url, previewWindow)) {
         closeClientPreviewTab(previewWindow)
         showToast('Could not open client preview tab', 'error')
       }
@@ -39,9 +54,22 @@ export function ViewAsClientButton({
   }
 
   return (
-    <PanelActionButton disabled={disabled || loading || !entityId} onClick={handleClick}>
-      <Eye className="h-4 w-4 shrink-0" />
-      View as client
-    </PanelActionButton>
+    <>
+      <PanelActionButton disabled={disabled || loading || !entityId} onClick={handleClick}>
+        <Eye className="h-4 w-4 shrink-0" />
+        View as client
+      </PanelActionButton>
+      {type === 'report' ? (
+        <NativePublicReportOverlay
+          token={nativeViewToken}
+          onClose={() => setNativeViewToken(null)}
+        />
+      ) : (
+        <NativePublicQuoteOverlay
+          token={nativeViewToken}
+          onClose={() => setNativeViewToken(null)}
+        />
+      )}
+    </>
   )
 }

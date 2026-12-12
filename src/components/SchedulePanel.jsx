@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { X, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react'
-import { Button } from './ui/button'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { PanelHeader, PANEL_LIST_HEADER_CLASS, PANEL_LIST_HEADER_STYLE } from './ui/panel-header'
 import { Dialog, DialogContent, DialogHeader, DialogDescription } from './ui/dialog'
 import { ignoreRadixMapPanelDismiss, mapListDialogOpen, listPanelObscuredByDetail } from './ui/panelDialogUtils'
@@ -17,13 +16,15 @@ import { showToast } from './ui/toast'
 import { TaskListLoading } from './ui/PanelListLoadingShell'
 import { EditLeadTaskDialog } from './EditLeadTaskDialog'
 import { getScheduleTaskDisplay } from '@/utils/taskRowDisplay'
+import { formatHourLabel, formatSchedulePeriodLabel, timeOfDayFraction } from '@/utils/schedulePanelUtils'
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const DAY_INITIALS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
-const HOURS = Array.from({ length: 24 }, (_, i) => i) // 0-23 (12 AM - 11 PM)
-const SCHEDULE_WEEK_HOUR_HEIGHT = 36
-const SCHEDULE_DAY_HOUR_HEIGHT = 56
-const SCHEDULE_DAY_MIN_TASK_HEIGHT = 36
+const HOURS = Array.from({ length: 24 }, (_, i) => i)
+const SCHEDULE_GUTTER = 56
+const SCHEDULE_WEEK_HOUR_MIN = 48
+const SCHEDULE_DAY_HOUR_MIN = 64
+const SCHEDULE_DAY_MIN_TASK_HEIGHT = 40
+const SCHEDULE_WEEK_MIN_TASK_HEIGHT = 28
 
 function getDaysInMonth(year, month) {
   const first = new Date(year, month, 1)
@@ -71,14 +72,14 @@ function ScheduleTaskItem({ task, displayLeads, allDeals, variant = 'pill', clas
   )
 }
 
-function NowIndicator({ viewMode, weekStart, dayViewDate, hourHeight = SCHEDULE_WEEK_HOUR_HEIGHT }) {
+function NowIndicator({ viewMode, weekStart, dayViewDate, gutter = SCHEDULE_GUTTER }) {
   const [now, setNow] = useState(new Date())
   useEffect(() => {
     const id = setInterval(() => setNow(new Date()), 60_000)
     return () => clearInterval(id)
   }, [])
 
-  const top = (now.getHours() + now.getMinutes() / 60) * hourHeight
+  const top = `${timeOfDayFraction(now) * 100}%`
 
   if (viewMode === 'week' && weekStart) {
     const sunday = new Date(weekStart)
@@ -86,16 +87,21 @@ function NowIndicator({ viewMode, weekStart, dayViewDate, hourHeight = SCHEDULE_
     const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
     const diff = Math.round((todayStart - sunday) / (24 * 60 * 60 * 1000))
     if (diff < 0 || diff >= 7) return null
-    return <div className="schedule-now-line" style={{ top, left: `calc(48px + ${diff} * (100% - 48px) / 7)` }} />
+    return (
+      <div
+        className="schedule-now-line"
+        style={{ top, left: `calc(${gutter}px + ${diff} * (100% - ${gutter}px) / 7)` }}
+      />
+    )
   }
   if (viewMode === 'day' && dayViewDate) {
     if (dayViewDate.toDateString() !== now.toDateString()) return null
-    return <div className="schedule-now-line" style={{ top }} />
+    return <div className="schedule-now-line" style={{ top, left: gutter }} />
   }
   return null
 }
 
-export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasScheduleOpener = false, stacked = false, obscuredByLeadDetail = false, onOpenScheduleLead, onOpenParcelDetails, onEmailClick, onPhoneClick, onTextClick, onSkipTraceParcel, skipTracingInProgress, leads = [], pipelines = [], activePipelineId = null, onLeadsChange, initialDate = null, onInitialDateConsumed, onRequestMoveLead, onRequestRemoveLead, onGoToParcelOnMap, onOpenAddTask, getToken = null, currentUser = null, onPipelinesChange, teams = [], teamMembership = null, onEditLead, onCreateLead }) {
+export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasScheduleOpener = false, stacked = false, obscuredByLeadDetail = false, onOpenScheduleLead, onOpenDeal, onOpenParcelDetails, onEmailClick, onPhoneClick, onTextClick, onSkipTraceParcel, skipTracingInProgress, leads = [], pipelines = [], activePipelineId = null, onLeadsChange, initialDate = null, onInitialDateConsumed, onRequestMoveLead, onRequestRemoveLead, onGoToParcelOnMap, onOpenAddTask, getToken = null, currentUser = null, onPipelinesChange, teams = [], teamMembership = null, onEditLead, onCreateLead }) {
   const displayLeads = useMemo(() => leads, [leads])
   const [allTasks, setAllTasks] = useState([])
   const [tasksLoading, setTasksLoading] = useState(false)
@@ -172,6 +178,62 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
   const allDeals = useMemo(() => flattenDealsFromPipelines(pipelines), [pipelines])
   const newTaskMemberList = useMemo(() => getAllTeamMembers(teams), [teams])
 
+  const resolveLeadFromTask = useCallback((task) => {
+    if (task?.leadId) {
+      const byId = displayLeads.find((l) => String(l.id) === String(task.leadId))
+      if (byId) return byId
+    }
+    if (task?.parcelId) {
+      const key = String(task.parcelId)
+      return displayLeads.find((l) => String(l.parcelId) === key || String(l.id) === key)
+    }
+    if (task?.dealId) {
+      const deal = allDeals.find((d) => String(d.id) === String(task.dealId))
+      if (deal?.leadId) {
+        const byDealLead = displayLeads.find((l) => String(l.id) === String(deal.leadId))
+        if (byDealLead) return byDealLead
+      }
+    }
+    return null
+  }, [displayLeads, allDeals])
+
+  /** Mirror TasksPanel handleRowActivate: deal → lead → edit (never create). */
+  const handleScheduleTaskActivate = useCallback((task, e) => {
+    e?.preventDefault?.()
+    e?.stopPropagation?.()
+    if (!task) return
+
+    if (task.dealId) {
+      const found = findDealInPipelines(pipelines, task.dealId)
+      const deal = found.deal
+        || allDeals.find((d) => String(d.id) === String(task.dealId))
+        || null
+      const pipelineId = found.pipeline?.id
+        ?? deal?.__pipelineId
+        ?? deal?.pipelineId
+        ?? task.pipelineId
+        ?? null
+      if (!deal || !pipelineId || !onOpenDeal) {
+        showToast('Deal not found', 'error')
+        return
+      }
+      onOpenDeal(task.dealId, pipelineId)
+      return
+    }
+
+    if (task.leadId || task.parcelId) {
+      const lead = resolveLeadFromTask(task)
+      if (!lead?.id) {
+        showToast('Lead not found', 'error')
+        return
+      }
+      onOpenScheduleLead?.(lead.id)
+      return
+    }
+
+    setEditTaskContext({ task })
+  }, [pipelines, allDeals, onOpenDeal, resolveLeadFromTask, onOpenScheduleLead])
+
   const openAddTaskWithSchedule = (d, finalAt, endAt) => {
     setAddTaskPrefill({
       scheduledAt: finalAt,
@@ -208,12 +270,6 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
     const finalAt = new Date(dayDate.getFullYear(), dayDate.getMonth(), dayDate.getDate(), hour, 0).getTime()
     const endAt = finalAt + 60 * 60 * 1000
     openAddTaskWithSchedule(dayDate, finalAt, endAt)
-  }
-
-  const formatHour = (h) => {
-    if (h === 0) return '12 AM'
-    if (h === 12) return '12 PM'
-    return h < 12 ? `${h} AM` : `${h - 12} PM`
   }
 
   const finalizeTaskCreate = useCallback(
@@ -340,20 +396,17 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
   }, [viewMode, weekStart, viewYear, viewMonth])
 
   const weekDays = viewMode === 'week' && effectiveWeekStart ? getWeekDays(effectiveWeekStart) : []
-  const weekLabel = viewMode === 'week' && weekDays.length
-    ? `${weekDays[0].toLocaleDateString('en-US', { month: 'short' })} ${weekDays[0].getDate()} – ${weekDays[6].toLocaleDateString('en-US', { month: 'short' })} ${weekDays[6].getDate()}, ${weekDays[0].getFullYear()}`
-    : ''
+  const periodLabel = formatSchedulePeriodLabel(viewMode, {
+    weekDays,
+    dayViewDate,
+    viewYear,
+    viewMonth,
+  })
 
-  const dayLabel = viewMode === 'day' && dayViewDate
-    ? dayViewDate.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
-    : ''
-
-  // Week view: spanning tasks for overlay (dayIndex, topPx, heightPx)
   const spanningTasks = useMemo(() => {
     if (viewMode !== 'week' || !effectiveWeekStart || weekDays.length === 0) return []
     const sunday = new Date(effectiveWeekStart)
     sunday.setHours(0, 0, 0, 0)
-    const ROW_HEIGHT = SCHEDULE_WEEK_HOUR_HEIGHT
     const result = []
     for (const t of allTasks) {
       if (!t.scheduledAt || t.completed) continue
@@ -363,18 +416,21 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
       const taskDate = new Date(start.getFullYear(), start.getMonth(), start.getDate())
       const diff = Math.round((taskDate - sunday) / (24 * 60 * 60 * 1000))
       if (diff < 0 || diff >= 7) continue
-      const startTop = (start.getHours() + start.getMinutes() / 60) * ROW_HEIGHT
-      const endBottom = (end.getHours() + end.getMinutes() / 60) * ROW_HEIGHT
-      let height = endBottom - startTop
-      if (height < ROW_HEIGHT) height = ROW_HEIGHT
-      result.push({ task: t, dayIndex: diff, top: startTop, height })
+      const startFrac = timeOfDayFraction(start)
+      let endFrac = timeOfDayFraction(end)
+      if (endFrac <= startFrac) endFrac = Math.min(1, startFrac + 1 / 24)
+      result.push({
+        task: t,
+        dayIndex: diff,
+        top: `${startFrac * 100}%`,
+        height: `${Math.max(1 / 24, endFrac - startFrac) * 100}%`,
+      })
     }
     return result
   }, [allTasks, viewMode, effectiveWeekStart, weekDays.length])
 
   const daySpanningTasks = useMemo(() => {
     if (viewMode !== 'day' || !dayViewDate) return []
-    const ROW_HEIGHT = SCHEDULE_DAY_HOUR_HEIGHT
     const dayStart = new Date(dayViewDate)
     dayStart.setHours(0, 0, 0, 0)
     const result = []
@@ -385,11 +441,14 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
       if (taskDate.getTime() !== dayStart.getTime()) continue
       const endTs = t.scheduledEndAt && t.scheduledEndAt > t.scheduledAt ? t.scheduledEndAt : t.scheduledAt + 60 * 60 * 1000
       const end = new Date(endTs)
-      const startTop = (start.getHours() + start.getMinutes() / 60) * ROW_HEIGHT
-      const endBottom = (end.getHours() + end.getMinutes() / 60) * ROW_HEIGHT
-      let height = endBottom - startTop
-      if (height < ROW_HEIGHT) height = ROW_HEIGHT
-      result.push({ task: t, top: startTop, height })
+      const startFrac = timeOfDayFraction(start)
+      let endFrac = timeOfDayFraction(end)
+      if (endFrac <= startFrac) endFrac = Math.min(1, startFrac + 1 / 24)
+      result.push({
+        task: t,
+        top: `${startFrac * 100}%`,
+        height: `${Math.max(1 / 24, endFrac - startFrac) * 100}%`,
+      })
     }
     return result
   }, [allTasks, viewMode, dayViewDate])
@@ -479,13 +538,13 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
         suppressBackdrop
         topLayer={stacked}
       >
-        <DialogHeader className={cn(PANEL_LIST_HEADER_CLASS, 'flex-shrink-0 pb-4')} style={PANEL_LIST_HEADER_STYLE}>
+        <DialogHeader className={cn(PANEL_LIST_HEADER_CLASS, 'flex-shrink-0')} style={PANEL_LIST_HEADER_STYLE}>
           <DialogDescription className="sr-only">View and manage scheduled tasks</DialogDescription>
           <PanelHeader onBack={handlePanelBack} title="Schedule">
             {isTeamAdmin && (
               <button
                 type="button"
-                className={`text-[11px] px-2 py-1 rounded-md border ${adminTeamView ? 'border-blue-400/50 bg-blue-500/15 text-blue-200' : 'border-white/15 text-white/60'}`}
+                className={`text-[11px] px-2 py-1 rounded-md border schedule-team-toggle ${adminTeamView ? 'schedule-team-toggle--active' : ''}`}
                 onClick={() => setAdminTeamView((v) => !v)}
               >
                 {adminTeamView ? 'All team' : 'My schedule'}
@@ -495,12 +554,11 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
         </DialogHeader>
         <div
           className={cn(
-            'flex-1 min-h-0 flex flex-col deal-pipeline-content schedule-panel-content overflow-hidden pt-2 px-4 max-md:px-0 max-md:pb-0 pb-4',
-            viewMode === 'month' && 'schedule-panel-content--month-edge',
+            'flex-1 min-h-0 flex flex-col deal-pipeline-content schedule-panel-content schedule-panel-content--flush overflow-hidden px-4 max-md:px-0',
             calendarReady && 'panel-data-fade-in schedule-panel-content--settled',
           )}
         >
-          <div className="flex justify-center mb-3 flex-shrink-0 max-md:px-4">
+          <div className="schedule-toolbar">
             <div className="schedule-view-seg" role="tablist">
               {[
                 { id: 'month', label: 'Month' },
@@ -512,29 +570,24 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
                   type="button"
                   role="tab"
                   aria-selected={viewMode === v.id}
-                  className={viewMode === v.id ? 'schedule-view-seg-active' : ''}
+                  className={cn(
+                    'schedule-view-seg-btn',
+                    viewMode === v.id && 'schedule-view-seg-active',
+                  )}
                   onClick={() => switchViewMode(v.id)}
                 >
                   {v.label}
                 </button>
               ))}
             </div>
-          </div>
-          {/* Navigation — keep side inset on mobile when month grid is full-bleed */}
-          <div
-            className="flex items-center justify-between mb-3 flex-shrink-0 gap-2 max-md:px-4"
-          >
-            <button type="button" className="schedule-nav-btn" onClick={prevPeriod} title="Previous">
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-base font-bold text-white/95 text-center truncate">
-                {viewMode === 'week'
-                  ? weekLabel
-                  : viewMode === 'day'
-                    ? dayLabel
-                    : `${new Date(viewYear, viewMonth).toLocaleString('default', { month: 'long' })} ${viewYear}`}
-              </span>
+            <div className="schedule-toolbar-nav">
+              <button type="button" className="schedule-nav-btn" onClick={prevPeriod} title="Previous">
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <span className="schedule-toolbar-label">{periodLabel}</span>
+              <button type="button" className="schedule-nav-btn" onClick={nextPeriod} title="Next">
+                <ChevronRight className="h-5 w-5" />
+              </button>
               <button
                 type="button"
                 className="schedule-today-btn"
@@ -549,17 +602,10 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
                 Today
               </button>
             </div>
-            <button type="button" className="schedule-nav-btn" onClick={nextPeriod} title="Next">
-              <ChevronRight className="h-4 w-4" />
-            </button>
           </div>
-          {/* Calendar - fills remaining space; month view full width on mobile */}
-          <div
-            className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/12 bg-white/[0.03] max-md:rounded-none max-md:border-x-0 max-md:border-b-0"
-            style={{ boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.06)' }}
-          >
+          <div className="schedule-calendar-shell">
             {!getToken ? (
-              <p className="text-sm text-white/60 py-12 text-center px-4 flex-1 flex items-center justify-center">
+              <p className="schedule-empty-state text-sm py-12 text-center px-4 flex-1 flex items-center justify-center">
                 Sign in to view and manage scheduled tasks.
               </p>
             ) : tasksLoading && allTasks.length === 0 ? (
@@ -567,7 +613,7 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
             ) : viewMode === 'month' ? (
               <div className="schedule-calendar-month-grid grid grid-cols-7 grid-rows-[auto_repeat(6,minmax(0,1fr))] flex-1 min-h-0 min-w-0">
                 {DAYS.map((d) => (
-                  <div key={d} className="schedule-calendar-weekday-header text-center text-[11px] font-semibold text-white/50 py-2 uppercase tracking-wider">
+                  <div key={d} className="schedule-calendar-weekday-header text-center text-xs font-semibold py-2.5">
                     {d}
                   </div>
                 ))}
@@ -586,11 +632,18 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
                   const edgeTop = i >= 7 && above === null
                   const noBottomBorder = rowIndex === 5 && lastRowHasValidDays
                   return (
-                    <button
+                    <div
                       key={key}
-                      type="button"
+                      role="button"
+                      tabIndex={0}
                       onClick={() => handleDayClick(d)}
-                      className={`schedule-calendar-day-cell min-h-0 w-full h-full p-1.5 text-left flex flex-col overflow-hidden ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          handleDayClick(d)
+                        }
+                      }}
+                      className={`schedule-calendar-day-cell min-h-0 w-full h-full p-1.5 text-left flex flex-col overflow-hidden cursor-pointer ${
                         edgeLeft ? 'schedule-calendar-day-cell--edge-left' : ''
                       } ${edgeTop ? 'schedule-calendar-day-cell--edge-top' : ''} ${
                         noBottomBorder ? 'schedule-calendar-day-cell--no-bottom' : ''
@@ -599,80 +652,62 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
                       {isToday ? (
                         <span className="schedule-today-circle shrink-0">{d.getDate()}</span>
                       ) : (
-                        <span className="text-sm font-semibold shrink-0 text-white/95 w-6 h-6 flex items-center justify-center">{d.getDate()}</span>
+                        <span className="schedule-month-day-num shrink-0">{d.getDate()}</span>
                       )}
                       <div className="mt-0.5 min-h-0 shrink overflow-hidden space-y-0.5">
-                        {dayTasks.slice(0, 5).map((task) => {
-                          const lead = task.leadId
-                            ? displayLeads.find((l) => l.id === task.leadId)
-                            : task.parcelId
-                              ? displayLeads.find((l) => l.parcelId === task.parcelId)
-                              : null
-                          return (
-                            <ScheduleTaskItem
-                              key={task.id}
-                              task={task}
-                              displayLeads={displayLeads}
-                              allDeals={allDeals}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                if (lead) onOpenScheduleLead?.(lead.id)
-                              }}
-                            />
-                          )
-                        })}
+                        {dayTasks.slice(0, 5).map((task) => (
+                          <ScheduleTaskItem
+                            key={task.id}
+                            task={task}
+                            displayLeads={displayLeads}
+                            allDeals={allDeals}
+                            onClick={(e) => handleScheduleTaskActivate(task, e)}
+                          />
+                        ))}
                         {dayTasks.length > 5 && (
-                          <div className="text-[10px] text-white/40 px-1">+{dayTasks.length - 5} more</div>
+                          <div className="schedule-month-more">+{dayTasks.length - 5} more</div>
                         )}
                       </div>
-                    </button>
+                    </div>
                   )
                 })}
               </div>
             ) : viewMode === 'week' ? (
-              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+              <div className="schedule-time-view">
                 <div
-                  className="grid border-b border-white/12 flex-shrink-0"
-                  style={{ gridTemplateColumns: '48px repeat(7, minmax(0, 1fr))' }}
+                  className="schedule-time-col-headers"
+                  style={{ gridTemplateColumns: `${SCHEDULE_GUTTER}px repeat(7, minmax(0, 1fr))` }}
                 >
-                  <div className="w-12 shrink-0" aria-hidden />
+                  <div aria-hidden />
                   {weekDays.map((d, dayIdx) => {
                     const isToday = d.toDateString() === new Date().toDateString()
                     return (
                       <div
                         key={dayIdx}
-                        className={`flex flex-col items-center justify-center py-1.5 ${
-                          isToday ? 'schedule-col-header-today' : ''
-                        }`}
-                        style={{ borderBottom: isToday ? '2px solid rgba(59,130,246,0.5)' : undefined }}
+                        className={cn('schedule-time-col-header', isToday && 'schedule-col-header-today')}
                       >
-                        <span className="text-[10px] font-semibold text-white/45 uppercase tracking-wider">{DAY_INITIALS[dayIdx]}</span>
+                        <span className="schedule-time-col-dow">{DAYS[dayIdx]}</span>
                         {isToday ? (
-                          <span className="schedule-today-circle text-xs" style={{ width: 22, height: 22, fontSize: 11 }}>{d.getDate()}</span>
+                          <span className="schedule-today-circle">{d.getDate()}</span>
                         ) : (
-                          <span className="text-sm font-semibold text-white/80">{d.getDate()}</span>
+                          <span className="schedule-time-col-date">{d.getDate()}</span>
                         )}
                       </div>
                     )
                   })}
                 </div>
-                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scrollbar-hide">
-                  <div className="relative" style={{ minHeight: 24 * 36 }}>
+                <div className="schedule-time-scroll scrollbar-hide">
+                  <div
+                    className="schedule-time-canvas"
+                    style={{ '--schedule-hour-min': `${SCHEDULE_WEEK_HOUR_MIN}px` }}
+                  >
                     <div
-                      className="schedule-week-grid-inner grid"
-                      style={{
-                        gridTemplateColumns: '48px repeat(7, minmax(0, 1fr))',
-                        gridAutoRows: 'minmax(36px, auto)',
-                        minHeight: 24 * 36
-                      }}
+                      className="schedule-week-grid-inner schedule-time-canvas-grid"
+                      style={{ gridTemplateColumns: `${SCHEDULE_GUTTER}px repeat(7, minmax(0, 1fr))` }}
                     >
                       {HOURS.flatMap((hour) => [
-                        <div
-                          key={`${hour}-label`}
-                          className="schedule-week-time-label py-0.5 pr-2 text-right flex items-start justify-end"
-                          style={{ paddingTop: 2 }}
-                        >
-                          {formatHour(hour)}
+                        <div key={`${hour}-label`} className="schedule-week-time-label">
+                          {formatHourLabel(hour)}
                         </div>,
                         ...weekDays.map((d, dayIdx) => {
                           const isToday = d.toDateString() === new Date().toDateString()
@@ -681,23 +716,15 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
                               key={`${hour}-${dayIdx}`}
                               type="button"
                               onClick={() => handleHourCellClick(d, hour)}
-                              className={`schedule-week-grid-cell min-h-[36px] p-0.5 text-left ${
-                                isToday ? 'bg-white/[0.03]' : ''
-                              }`}
+                              className={cn('schedule-week-grid-cell', isToday && 'schedule-week-grid-cell--today')}
                             />
                           )
-                        })
+                        }),
                       ])}
                     </div>
                     <NowIndicator viewMode="week" weekStart={effectiveWeekStart} dayViewDate={null} />
-                    <div className="absolute top-0 left-0 right-0 pointer-events-none" style={{ height: 24 * 36 }}>
-                      {spanningTasks.map(({ task, dayIndex, top, height }) => {
-                        const lead = task.leadId
-                          ? displayLeads.find((l) => l.id === task.leadId)
-                          : task.parcelId
-                            ? displayLeads.find((l) => l.parcelId === task.parcelId)
-                            : null
-                        return (
+                    <div className="schedule-time-overlay">
+                      {spanningTasks.map(({ task, dayIndex, top, height }) => (
                           <ScheduleTaskItem
                             key={task.id}
                             task={task}
@@ -706,95 +733,71 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
                             variant="block"
                             className="absolute pointer-events-auto"
                             style={{
-                              left: `calc(48px + ${dayIndex} * (100% - 48px) / 7 + 2px)`,
-                              width: `calc((100% - 48px) / 7 - 6px)`,
-                              top: top + 1,
-                              height: Math.max(24, height - 3),
-                              minHeight: 24,
+                              left: `calc(${SCHEDULE_GUTTER}px + ${dayIndex} * (100% - ${SCHEDULE_GUTTER}px) / 7 + 2px)`,
+                              width: `calc((100% - ${SCHEDULE_GUTTER}px) / 7 - 4px)`,
+                              top,
+                              height,
+                              minHeight: SCHEDULE_WEEK_MIN_TASK_HEIGHT,
                             }}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              if (lead) onOpenScheduleLead?.(lead.id)
-                            }}
+                            onClick={(e) => handleScheduleTaskActivate(task, e)}
                           />
-                        )
-                      })}
+                      ))}
                     </div>
                   </div>
                 </div>
               </div>
             ) : (
-              <div className="schedule-day-view flex-1 min-h-0 flex flex-col overflow-hidden">
-                <div
-                  className="grid border-b border-white/12 flex-shrink-0"
-                  style={{ gridTemplateColumns: '48px minmax(0, 1fr)' }}
-                >
-                  <div className="w-12 shrink-0" aria-hidden />
-                  {dayViewDate && (() => {
-                    const isDayToday = dayViewDate.toDateString() === new Date().toDateString()
-                    return (
-                      <div
-                        className={`flex flex-col items-center justify-center py-1.5 ${isDayToday ? 'schedule-col-header-today' : ''}`}
-                        style={{ borderBottom: isDayToday ? '2px solid rgba(59,130,246,0.5)' : undefined }}
-                      >
-                        <span className="text-[10px] font-semibold text-white/45 uppercase tracking-wider">
-                          {dayViewDate.toLocaleDateString(undefined, { weekday: 'short' })}
-                        </span>
-                        {isDayToday ? (
-                          <span className="schedule-today-circle text-xs" style={{ width: 22, height: 22, fontSize: 11 }}>{dayViewDate.getDate()}</span>
-                        ) : (
-                          <span className="text-sm font-semibold text-white/80">{dayViewDate.getDate()}</span>
-                        )}
-                      </div>
-                    )
-                  })()}
-                </div>
-                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden scrollbar-hide">
-                  <div className="relative" style={{ minHeight: 24 * SCHEDULE_DAY_HOUR_HEIGHT }}>
+              <div className="schedule-time-view schedule-day-view">
+                {dayViewDate && (
+                  <div
+                    className="schedule-time-col-headers"
+                    style={{ gridTemplateColumns: `${SCHEDULE_GUTTER}px minmax(0, 1fr)` }}
+                  >
+                    <div aria-hidden />
                     <div
-                      className="schedule-day-grid-inner grid"
-                      style={{
-                        gridTemplateColumns: '48px minmax(0, 1fr)',
-                        gridAutoRows: `minmax(${SCHEDULE_DAY_HOUR_HEIGHT}px, auto)`,
-                        minHeight: 24 * SCHEDULE_DAY_HOUR_HEIGHT,
-                      }}
+                      className={cn(
+                        'schedule-time-col-header',
+                        dayViewDate.toDateString() === new Date().toDateString() && 'schedule-col-header-today',
+                      )}
+                    >
+                      <span className="schedule-time-col-dow">
+                        {dayViewDate.toLocaleDateString('en-US', { weekday: 'short' })}
+                      </span>
+                      {dayViewDate.toDateString() === new Date().toDateString() ? (
+                        <span className="schedule-today-circle">{dayViewDate.getDate()}</span>
+                      ) : (
+                        <span className="schedule-time-col-date">{dayViewDate.getDate()}</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="schedule-time-scroll scrollbar-hide">
+                  <div
+                    className="schedule-time-canvas"
+                    style={{ '--schedule-hour-min': `${SCHEDULE_DAY_HOUR_MIN}px` }}
+                  >
+                    <div
+                      className="schedule-day-grid-inner schedule-time-canvas-grid"
+                      style={{ gridTemplateColumns: `${SCHEDULE_GUTTER}px minmax(0, 1fr)` }}
                     >
                       {HOURS.flatMap((hour) => [
-                        <div
-                          key={`day-${hour}-label`}
-                          className="schedule-week-time-label py-0.5 pr-2 text-right flex items-start justify-end"
-                          style={{ paddingTop: 4 }}
-                        >
-                          {formatHour(hour)}
+                        <div key={`day-${hour}-label`} className="schedule-week-time-label">
+                          {formatHourLabel(hour)}
                         </div>,
                         <button
                           key={`day-${hour}-cell`}
                           type="button"
                           onClick={() => dayViewDate && handleHourCellClick(dayViewDate, hour)}
-                          className={`schedule-week-grid-cell p-0.5 text-left ${
-                            dayViewDate?.toDateString() === new Date().toDateString() ? 'bg-white/[0.03]' : ''
-                          }`}
-                          style={{ minHeight: SCHEDULE_DAY_HOUR_HEIGHT }}
-                        />
+                          className={cn(
+                            'schedule-week-grid-cell',
+                            dayViewDate?.toDateString() === new Date().toDateString() && 'schedule-week-grid-cell--today',
+                          )}
+                        />,
                       ])}
                     </div>
-                    <NowIndicator
-                      viewMode="day"
-                      weekStart={null}
-                      dayViewDate={dayViewDate}
-                      hourHeight={SCHEDULE_DAY_HOUR_HEIGHT}
-                    />
-                    <div
-                      className="absolute top-0 left-0 right-0 pointer-events-none"
-                      style={{ height: 24 * SCHEDULE_DAY_HOUR_HEIGHT }}
-                    >
-                      {daySpanningTasks.map(({ task, top, height }) => {
-                        const lead = task.leadId
-                          ? displayLeads.find((l) => l.id === task.leadId)
-                          : task.parcelId
-                            ? displayLeads.find((l) => l.parcelId === task.parcelId)
-                            : null
-                        return (
+                    <NowIndicator viewMode="day" weekStart={null} dayViewDate={dayViewDate} />
+                    <div className="schedule-time-overlay">
+                      {daySpanningTasks.map(({ task, top, height }) => (
                           <ScheduleTaskItem
                             key={task.id}
                             task={task}
@@ -803,19 +806,15 @@ export function SchedulePanel({ isOpen, panelDockSlot, onClose, onBack, hasSched
                             variant="block"
                             className="absolute pointer-events-auto"
                             style={{
-                              left: 'calc(48px + 4px)',
-                              width: 'calc(100% - 48px - 12px)',
-                              top: top + 2,
-                              height: Math.max(SCHEDULE_DAY_MIN_TASK_HEIGHT, height - 4),
+                              left: `calc(${SCHEDULE_GUTTER}px + 4px)`,
+                              width: `calc(100% - ${SCHEDULE_GUTTER}px - 10px)`,
+                              top,
+                              height,
                               minHeight: SCHEDULE_DAY_MIN_TASK_HEIGHT,
                             }}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              if (lead) onOpenScheduleLead?.(lead.id)
-                            }}
+                            onClick={(e) => handleScheduleTaskActivate(task, e)}
                           />
-                        )
-                      })}
+                      ))}
                     </div>
                   </div>
                 </div>

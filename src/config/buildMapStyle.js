@@ -1,4 +1,4 @@
-import { CARTO_LABEL_ATTRIBUTION, CARTO_LABEL_TILES, GLYPHS_URL } from './mapProviders'
+import { CARTO_LABEL_ATTRIBUTION, CARTO_LABELS_LAYER_ID, getCartoLabelTileUrl, GLYPHS_URL } from './mapProviders'
 
 /** Minimal style shown while basemap session loads (covered by AppLoadingScreen). */
 export function buildEmptyMapStyle() {
@@ -38,7 +38,7 @@ export function buildMapStyle(basemapSource, mapStyleSetting) {
   ]
 
   // Satellite and hybrid imagery has no baked-in labels — overlay CARTO label tiles.
-  const labelTiles = mapStyleSetting !== 'street' ? CARTO_LABEL_TILES[mapStyleSetting] : null
+  const labelTiles = getCartoLabelTileUrl(mapStyleSetting)
   if (labelTiles) {
     sources['carto-labels'] = {
       type: 'raster',
@@ -48,7 +48,7 @@ export function buildMapStyle(basemapSource, mapStyleSetting) {
       attribution: CARTO_LABEL_ATTRIBUTION,
     }
     layers.push({
-      id: 'carto-labels-layer',
+      id: CARTO_LABELS_LAYER_ID,
       type: 'raster',
       source: 'carto-labels',
     })

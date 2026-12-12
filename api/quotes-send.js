@@ -2,15 +2,16 @@ import { Resend } from 'resend'
 import { requireAuth } from './_lib/apiAuth.js'
 import {
   generateToken,
-  INVITE_EXPIRY_DAYS,
   isValidEmail,
   escapeHtml,
   getAllQuoteInvites,
   saveAllQuoteInvites,
   supersedePendingQuoteInvites,
   hasPriorQuoteInvite,
+  findActiveQuoteInviteByToken,
+  findActiveLinkOnlyQuoteInvite,
 } from './_lib/quoteInvites.js'
-import { buildQuotePublicUrl } from './_lib/publicLinks.js'
+import { buildQuotePublicUrl, resolvePublicAppOrigin } from './_lib/publicLinks.js'
 import { getQuoteById, updateQuoteAtIndex } from './_lib/quoteStore.js'
 import { logTeamActivity, actorLabel } from './_lib/activityLog.js'
 import {
@@ -25,11 +26,28 @@ const resend = new Resend(process.env.RESEND_API_KEY)
 const DEFAULT_FROM = 'KnockScout <onboarding@resend.dev>'
 const FROM_ADDRESS = process.env.FORMS_FROM_EMAIL || process.env.RESEND_FROM_EMAIL || DEFAULT_FROM
 
-function resolveOrigin(req) {
-  const proto = req.headers['x-forwarded-proto'] || 'https'
-  const host = req.headers['x-forwarded-host'] || req.headers.host || ''
-  if (host) return `${proto}://${host}`
-  return req.headers.origin || 'https://localhost'
+function findReusableQuoteInvite(allInvites, { quote, ownerId, preferToken }) {
+  const normalizedPrefer = String(preferToken || '').trim()
+  if (normalizedPrefer) {
+    const byToken = findActiveQuoteInviteByToken(allInvites, {
+      token: normalizedPrefer,
+      quoteId: quote.id,
+      ownerId,
+    })
+    if (byToken) return byToken
+  }
+
+  const quoteToken = String(quote.publicToken || '').trim()
+  if (quoteToken) {
+    const byQuoteToken = findActiveQuoteInviteByToken(allInvites, {
+      token: quoteToken,
+      quoteId: quote.id,
+      ownerId,
+    })
+    if (byQuoteToken) return byQuoteToken
+  }
+
+  return findActiveLinkOnlyQuoteInvite(allInvites, { quoteId: quote.id, ownerId })
 }
 
 export default async function handler(req, res) {
@@ -50,15 +68,8 @@ export default async function handler(req, res) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
-    const { quoteId, recipientEmail, subject, message, recipientPhone, generateOnly, senderUid } = body
+    const { quoteId, recipientEmail, subject, message, recipientPhone, generateOnly, senderUid, token: preferToken } = body
     if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
-    if (!isValidEmail(recipientEmail)) {
-      return res.status(400).json({ error: 'Valid recipientEmail is required' })
-    }
-
-    if (!generateOnly && !process.env.RESEND_API_KEY) {
-      return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
-    }
 
     const { quote, index, all } = await getQuoteById(quoteId)
     if (!quote || quote.ownerId !== user.uid) {
@@ -76,76 +87,135 @@ export default async function handler(req, res) {
       sentByEmail: sendAs.email || branding.senderEmail || '',
     }
 
-    const token = generateToken()
-    const now = new Date()
-    const expiresAt = new Date(now.getTime() + INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString()
-    const trimmedRecipient = recipientEmail.trim().toLowerCase()
-    const safeMessage = String(message || '').slice(0, 4000)
-    const quoteTitle = String(quote.title || 'Quote').slice(0, 200)
-
-    const allInvites = await getAllQuoteInvites()
-    const isResend = hasPriorQuoteInvite(allInvites, { quoteId, recipientEmail: trimmedRecipient })
-    const safeSubject = sanitizeHeader(
-      subject || `Quote: ${quoteTitle}${isResend ? ' (new link)' : ''}`,
-      200,
-    )
-
-    const invite = {
-      id: `qinv_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
-      token,
-      quoteId: quote.id,
-      ownerId: quote.ownerId,
-      ownerEmail: (quote.ownerEmail || user.email || '').toLowerCase(),
-      recipientEmail: trimmedRecipient,
-      recipientPhone: recipientPhone ? String(recipientPhone).slice(0, 40) : null,
-      message: safeMessage,
-      status: 'pending',
-      createdAt: now.toISOString(),
-      expiresAt,
-      ...senderSnapshot,
+    const trimmedRecipient = String(recipientEmail || '').trim().toLowerCase()
+    // Link/preview minting (View as client, copy link) sends generateOnly without an email.
+    const linkOnlyMode = generateOnly === true || generateOnly === 'true' || generateOnly === 1
+    if (!linkOnlyMode && !isValidEmail(trimmedRecipient)) {
+      return res.status(400).json({ error: 'Valid recipientEmail is required' })
     }
 
-    const { invites: nextInvites } = supersedePendingQuoteInvites(allInvites, {
+    const now = new Date()
+    const appOrigin = resolvePublicAppOrigin(req)
+    const allInvites = await getAllQuoteInvites()
+    const linkOnly = linkOnlyMode && !trimmedRecipient
+    const inviteOwnerId = quote.ownerId || user.uid
+    const reusable = findReusableQuoteInvite(allInvites, {
+      quote,
+      ownerId: inviteOwnerId,
+      preferToken,
+    })
+
+    if (linkOnly && reusable) {
+      const token = reusable.token
+      const quoteLink = buildQuotePublicUrl(appOrigin, token)
+      const updatedQuote = {
+        ...quote,
+        publicToken: token,
+        updatedAt: now.toISOString(),
+      }
+      if (quote.publicToken !== token) {
+        await updateQuoteAtIndex(all, index, updatedQuote)
+      }
+      return res.status(200).json({
+        inviteId: reusable.id,
+        expiresAt: null,
+        recipientEmail: reusable.recipientEmail || '',
+        quoteLink,
+        publicUrl: quoteLink,
+        token,
+        reused: true,
+        quote: updatedQuote,
+      })
+    }
+
+    if (!linkOnlyMode && !process.env.RESEND_API_KEY) {
+      return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
+    }
+
+    const token = reusable?.token || generateToken()
+    const quoteLink = buildQuotePublicUrl(appOrigin, token)
+    const safeMessage = String(message || '').slice(0, 4000)
+    const quoteTitle = String(quote.title || 'Quote').slice(0, 200)
+    const isResend = trimmedRecipient
+      ? hasPriorQuoteInvite(allInvites, { quoteId, recipientEmail: trimmedRecipient })
+      : false
+
+    const invite = reusable
+      ? {
+          ...reusable,
+          recipientEmail: trimmedRecipient,
+          recipientPhone: recipientPhone ? String(recipientPhone).slice(0, 40) : (reusable.recipientPhone || null),
+          message: safeMessage,
+          updatedAt: now.toISOString(),
+          expiresAt: null,
+          ...senderSnapshot,
+        }
+      : {
+          id: `qinv_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+          token,
+          quoteId: quote.id,
+          ownerId: inviteOwnerId,
+          ownerEmail: (quote.ownerEmail || user.email || '').toLowerCase(),
+          recipientEmail: trimmedRecipient,
+          recipientPhone: recipientPhone ? String(recipientPhone).slice(0, 40) : null,
+          message: safeMessage,
+          status: 'pending',
+          createdAt: now.toISOString(),
+          expiresAt: null,
+          ...senderSnapshot,
+        }
+
+    const { invites: supersededInvites } = supersedePendingQuoteInvites(allInvites, {
       quoteId: quote.id,
       recipientEmail: trimmedRecipient,
       keepToken: token,
     })
-    nextInvites.push(invite)
+
+    let nextInvites
+    if (reusable) {
+      nextInvites = supersededInvites.map((inv) => (inv.token === token ? invite : inv))
+    } else {
+      nextInvites = [...supersededInvites, invite]
+    }
     await saveAllQuoteInvites(nextInvites)
 
-    const appOrigin = resolveOrigin(req)
-    const quoteLink = buildQuotePublicUrl(appOrigin, token)
+    const updatedQuote = {
+      ...quote,
+      publicToken: token,
+      clientEmail: trimmedRecipient || quote.clientEmail,
+      clientPhone: invite.recipientPhone || quote.clientPhone,
+      status: linkOnly ? quote.status : (quote.status === 'draft' ? 'sent' : quote.status),
+      sentAt: linkOnly ? quote.sentAt : now.toISOString(),
+      updatedAt: now.toISOString(),
+      lastSentByUid: senderSnapshot.sentByUid,
+      lastSentByName: senderSnapshot.sentByName,
+      lastSentByEmail: senderSnapshot.sentByEmail,
+    }
+    await updateQuoteAtIndex(all, index, updatedQuote)
 
-    if (generateOnly) {
-      const updatedQuote = {
-        ...quote,
-        clientEmail: trimmedRecipient,
-        clientPhone: invite.recipientPhone || quote.clientPhone,
-        status: quote.status === 'draft' ? 'sent' : quote.status,
-        sentAt: now.toISOString(),
-        updatedAt: now.toISOString(),
-        lastSentByUid: senderSnapshot.sentByUid,
-        lastSentByName: senderSnapshot.sentByName,
-        lastSentByEmail: senderSnapshot.sentByEmail,
-      }
-      await updateQuoteAtIndex(all, index, updatedQuote)
+    if (linkOnlyMode) {
       return res.status(200).json({
         inviteId: invite.id,
-        expiresAt: invite.expiresAt,
+        expiresAt: null,
         recipientEmail: trimmedRecipient,
         quoteLink,
+        publicUrl: quoteLink,
+        token,
         quote: updatedQuote,
       })
     }
 
     const senderLabel = branding.senderName
     const totalStr = quote.total != null ? `$${Number(quote.total).toFixed(2)}` : ''
+    const safeSubject = sanitizeHeader(
+      subject || `Quote: ${quoteTitle}`,
+      200,
+    )
     const innerHtml = `
       <p>${escapeHtml(senderLabel)} has sent you a quote${quoteTitle ? `: <strong>${escapeHtml(quoteTitle)}</strong>` : ''}${totalStr ? ` (${escapeHtml(totalStr)})` : ''}.</p>
-      ${isResend ? '<p><strong>This is a new link.</strong> Any previous link for this quote is no longer valid.</p>' : ''}
       ${safeMessage ? `<p>${escapeHtml(safeMessage).replace(/\n/g, '<br/>')}</p>` : ''}
       <p><a href="${escapeHtml(quoteLink)}" style="display:inline-block;padding:10px 18px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;">View quote</a></p>
-      <p style="color:#666;font-size:13px;">This link is for ${escapeHtml(trimmedRecipient)} and expires in ${INVITE_EXPIRY_DAYS} days.</p>
+      <p style="color:#666;font-size:13px;">This link is for ${escapeHtml(trimmedRecipient)} and stays valid until the quote is deleted.</p>
     `
     const htmlBody = buildBrandedEmailHtml({ branding, bodyHtml: innerHtml })
 
@@ -168,19 +238,6 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Failed to send quote email', message: error.message })
     }
 
-    const updatedQuote = {
-      ...quote,
-      clientEmail: trimmedRecipient,
-      clientPhone: invite.recipientPhone || quote.clientPhone,
-      status: quote.status === 'draft' ? 'sent' : quote.status,
-      sentAt: now.toISOString(),
-      updatedAt: now.toISOString(),
-      lastSentByUid: senderSnapshot.sentByUid,
-      lastSentByName: senderSnapshot.sentByName,
-      lastSentByEmail: senderSnapshot.sentByEmail,
-    }
-    await updateQuoteAtIndex(all, index, updatedQuote)
-
     try {
       await logTeamActivity({
         teamIds: [],
@@ -196,9 +253,11 @@ export default async function handler(req, res) {
 
     return res.status(200).json({
       inviteId: invite.id,
-      expiresAt: invite.expiresAt,
+      expiresAt: null,
       recipientEmail: trimmedRecipient,
       quoteLink,
+      publicUrl: quoteLink,
+      token,
       isResend,
       quote: updatedQuote,
     })

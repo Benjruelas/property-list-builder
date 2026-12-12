@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useState, lazy, Suspense } from 'react'
 import { Loader2, CheckCircle2, AlertCircle } from 'lucide-react'
 import { fetchPublicForm } from '../../utils/forms'
+import { useAuth } from '@/contexts/AuthContext'
 import { cn } from '@/lib/utils'
 import { PublicFormBrandBar } from './PublicFormBrand'
 import { PublicFormSubmittingOverlay } from './PublicFormSubmittingOverlay'
 import { LegalFooterLinks } from '../legal/LegalFooterLinks'
-import { AppLoadingScreen } from '../AppLoadingScreen'
-import { APP_LOADING_MESSAGES } from '@/config/appLoadingMessages'
+import { preparePublicDocumentShell } from '@/utils/publicDocumentShell'
+import { PublicDocumentLoading } from '../shared/PublicDocumentLoading'
 
 const FormFillView = lazy(() => import('./FormFillView'))
 
 export function PublicFormPage({ token }) {
+  const { getToken } = useAuth()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [formData, setFormData] = useState(null)
@@ -23,7 +25,7 @@ export function PublicFormPage({ token }) {
       setLoading(true)
       setError(null)
       try {
-        const data = await fetchPublicForm(token)
+        const data = await fetchPublicForm(token, { getToken })
         if (!cancelled) setFormData(data)
       } catch (e) {
         if (!cancelled) setError(e.message || 'Unable to load form')
@@ -31,6 +33,7 @@ export function PublicFormPage({ token }) {
         if (!cancelled) setLoading(false)
       }
     }
+    preparePublicDocumentShell()
     load()
     return () => { cancelled = true }
   }, [token])
@@ -54,7 +57,7 @@ export function PublicFormPage({ token }) {
   const pageClass = cn('public-form-page flex flex-col min-h-screen bg-gray-100 text-gray-900')
 
   if (loading) {
-    return <AppLoadingScreen active message={APP_LOADING_MESSAGES.form} />
+    return <PublicDocumentLoading />
   }
 
   if (error) {

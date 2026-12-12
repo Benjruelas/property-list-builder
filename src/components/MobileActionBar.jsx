@@ -36,13 +36,11 @@ import {
 } from 'lucide-react'
 import { QuoteIcon } from './icons/QuoteIcon'
 import { cn } from '@/lib/utils'
-import { PipeIcon } from './PipeIcon'
 import { useActionBarLayout } from '@/hooks/useActionBarLayout'
 import { prefetchPanel } from '@/utils/panelChunks'
 import { ActionBarMenu } from './ActionBarMenu'
 
 const BAR_PREFETCH_KEY = {
-  pipes: 'dealPipeline',
   tasks: 'tasks',
   schedule: 'schedule',
   leads: 'leads',
@@ -62,7 +60,6 @@ const BAR_PREFETCH_KEY = {
  */
 
 const ITEM_DEFS = {
-  pipes: { label: 'Pipes', Icon: PipeIcon },
   tasks: { label: 'Tasks', Icon: ListTodo },
   schedule: { label: 'Schedule', Icon: Calendar },
   leads: { label: 'Leads', Icon: UserSearch },
@@ -143,12 +140,10 @@ export function MobileActionBar({
     prefetchPanel('outreach')
     prefetchPanel('paths')
     prefetchPanel('settings')
-    prefetchPanel('pipes')
     prefetchPanel('quotes')
   }, [showMenu])
 
   const handlers = {
-    pipes: onOpenPipes,
     tasks: onOpenTasks,
     schedule: onOpenSchedule,
     leads: onOpenLeads,

@@ -10,15 +10,13 @@ import {
   Undo2,
   Redo2,
   Loader2,
-  Save,
   Copy,
   Move,
-  ChevronDown,
   Trash2,
   Pencil,
+  X,
+  Check,
 } from 'lucide-react'
-import { PanelBackButton } from '../ui/panel-header'
-import { Button } from '../ui/button'
 import { cn } from '@/lib/utils'
 import { getModalPortalContainer } from '@/utils/modalPortal'
 import { normalizeAnnotationObjects, serializeAnnotationLayer } from '@/utils/photoAnnotations'
@@ -587,7 +585,6 @@ export function PhotoAnnotatorEditor({
     if (!drawing) return
     const obj = buildShapeFromDrawing(drawing)
     setDrawing(null)
-    setMode('idle')
     if (!obj) {
       clearSelection()
       return
@@ -695,19 +692,24 @@ export function PhotoAnnotatorEditor({
   const canRedo = historyIdx < history.length - 1
 
   return createPortal(
-    <div className="photo-annotator-overlay map-panel" role="dialog" aria-label="Annotate photo">
-      <div className="photo-annotator-header photo-annotator-header--compact">
-        <PanelBackButton onClick={onClose} />
-        <Button
+    <div className="photo-annotator-overlay" role="dialog" aria-label="Annotate photo">
+      <header className="photo-viewer-header">
+        <button type="button" className="photo-viewer-icon-btn" onClick={onClose} aria-label="Close">
+          <X strokeWidth={1.75} />
+        </button>
+        <div className="photo-viewer-title">
+          <span className="photo-viewer-title-text">Edit</span>
+        </div>
+        <button
           type="button"
-          className="photo-overlay-header-btn photo-mode-btn photo-mode-btn--primary ml-auto shrink-0"
+          className="photo-viewer-icon-btn"
           onClick={handleSave}
           disabled={saving || loading}
+          aria-label="Save"
         >
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4 mr-1" />}
-          Save
-        </Button>
-      </div>
+          {saving ? <Loader2 className="h-6 w-6 animate-spin" /> : <Check strokeWidth={2.25} />}
+        </button>
+      </header>
 
       <div className="photo-annotator-body">
       <div ref={containerRef} className="photo-annotator-canvas-wrap">
@@ -918,25 +920,27 @@ export function PhotoAnnotatorEditor({
         ) : null}
       </div>
 
-      <div className="photo-annotator-toolbar">
-        <div className="photo-annotator-toolbar-primary">
+      <footer className="photo-viewer-footer photo-annotator-footer">
+        <div className="photo-viewer-actions photo-annotator-actions">
           <div className="photo-annotator-tool-anchor" ref={shapesBtnRef}>
             <button
               type="button"
               className={cn(
-                'photo-annotator-tool-btn photo-annotator-tool-btn--shape',
-                mode === 'shape' && 'is-active'
+                'photo-viewer-action',
+                (mode === 'shape' || shapesMenuOpen) && 'is-active'
               )}
+              aria-pressed={mode === 'shape'}
               onClick={() => {
                 setColorMenuOpen(false)
                 setStrokeMenuOpen(false)
                 setShapesMenuOpen((v) => !v)
+                setMode('shape')
+                clearSelection()
               }}
               title={activeShape.label}
               aria-label={`Shape: ${activeShape.label}`}
             >
-              <ActiveShapeIcon className="h-6 w-6" />
-              <ChevronDown className="h-4 w-4 opacity-60" />
+              <ActiveShapeIcon strokeWidth={1.6} />
             </button>
             {shapesMenuOpen && (
               <div className="photo-annotator-popover">
@@ -951,7 +955,7 @@ export function PhotoAnnotatorEditor({
                     onClick={() => selectShapeKind(id)}
                     title={label}
                   >
-                    <Icon className="h-6 w-6" />
+                    <Icon strokeWidth={1.6} />
                   </button>
                 ))}
               </div>
@@ -961,7 +965,7 @@ export function PhotoAnnotatorEditor({
           <button
             type="button"
             className={cn(
-              'photo-annotator-tool-btn photo-annotator-tool-btn--text',
+              'photo-viewer-action',
               mode === 'text' && 'is-active'
             )}
             aria-pressed={mode === 'text'}
@@ -974,23 +978,24 @@ export function PhotoAnnotatorEditor({
               clearSelection()
             }}
             title="Text"
+            aria-label="Text"
           >
-            <Type className="h-6 w-6" />
+            <Type strokeWidth={1.6} />
           </button>
 
           <div className="photo-annotator-tool-anchor" ref={colorBtnRef}>
             <button
               type="button"
-              className="photo-annotator-tool-btn photo-annotator-tool-btn--color"
+              className={cn('photo-viewer-action', colorMenuOpen && 'is-active')}
               onClick={() => {
                 setShapesMenuOpen(false)
                 setStrokeMenuOpen(false)
                 setColorMenuOpen((v) => !v)
               }}
               title="Color"
+              aria-label="Color"
             >
               <span className="photo-annotator-color-dot" style={{ backgroundColor: color }} />
-              <ChevronDown className="h-4 w-4 opacity-60" />
             </button>
             {colorMenuOpen && (
               <div className="photo-annotator-popover photo-annotator-popover--colors">
@@ -1015,7 +1020,7 @@ export function PhotoAnnotatorEditor({
           <div className="photo-annotator-tool-anchor" ref={strokeBtnRef}>
             <button
               type="button"
-              className="photo-annotator-tool-btn photo-annotator-tool-btn--stroke"
+              className={cn('photo-viewer-action', strokeMenuOpen && 'is-active')}
               onClick={() => {
                 setShapesMenuOpen(false)
                 setColorMenuOpen(false)
@@ -1025,7 +1030,6 @@ export function PhotoAnnotatorEditor({
               aria-label={`Line thickness: ${strokeSizeLabel(strokeWidth)}`}
             >
               <span className="photo-annotator-stroke-size-label">{strokeSizeLabel(strokeWidth)}</span>
-              <ChevronDown className="h-4 w-4 opacity-60" />
             </button>
             {strokeMenuOpen && (
               <div className="photo-annotator-popover photo-annotator-popover--stroke">
@@ -1058,31 +1062,29 @@ export function PhotoAnnotatorEditor({
               </div>
             )}
           </div>
-        </div>
 
-        <div className="photo-annotator-toolbar-history">
           <button
             type="button"
-            className="photo-annotator-tool-btn"
+            className="photo-viewer-action"
             onClick={handleUndo}
             disabled={!canUndo}
             title="Undo"
             aria-label="Undo"
           >
-            <Undo2 className="h-6 w-6" />
+            <Undo2 strokeWidth={1.6} />
           </button>
           <button
             type="button"
-            className="photo-annotator-tool-btn"
+            className="photo-viewer-action"
             onClick={handleRedo}
             disabled={!canRedo}
             title="Redo"
             aria-label="Redo"
           >
-            <Redo2 className="h-6 w-6" />
+            <Redo2 strokeWidth={1.6} />
           </button>
         </div>
-      </div>
+      </footer>
       </div>
     </div>,
     getModalPortalContainer()

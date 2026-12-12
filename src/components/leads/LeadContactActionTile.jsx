@@ -25,7 +25,7 @@ function buildPickerItems({ values, contactDetails, formatValue, contactKind }) 
         const kindLabel = contactKind === 'email' ? 'Email' : 'Phone'
         let subtitle = detail.callerId?.trim() || ''
         if (!subtitle && isSkipTracedLeadContact(detail)) {
-          subtitle = 'Skip traced'
+          subtitle = 'Looked up'
         }
         if (!subtitle && contactDetails.length > 1) {
           subtitle = `${kindLabel} ${index + 1}`

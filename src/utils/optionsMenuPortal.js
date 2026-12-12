@@ -70,3 +70,48 @@ export function computeOptionsMenuPosition(triggerEl, menuEl, menuWidth = 160) {
 
   return { top, left }
 }
+
+/** Responsive width for the CRM panel filter popup. */
+export function getPanelFilterMenuWidth(viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 390) {
+  const vw = Number(viewportWidth) || 390
+  const pad = 24
+  if (vw < 768) return Math.max(280, vw - pad)
+  return Math.min(360, vw - pad)
+}
+
+/**
+ * Position the filter popup so a tall menu stays fully in the viewport
+ * (prefer below trigger; flip or clamp when needed).
+ */
+export function computeFilterMenuPosition(triggerEl, menuEl, menuWidth) {
+  if (!triggerEl) return null
+  const width = menuWidth || getPanelFilterMenuWidth()
+  const rect = triggerEl.getBoundingClientRect()
+  const vw = window.innerWidth
+  const vh = window.innerHeight
+  const pad = VIEWPORT_PAD
+
+  let left = rect.right - width
+  if (vw < 768) {
+    // Phone / iOS: nearly full-bleed, centered in the side padding.
+    left = Math.max(pad, (vw - width) / 2)
+  } else {
+    if (left < pad) left = pad
+    if (left + width > vw - pad) left = Math.max(pad, vw - width - pad)
+  }
+
+  const measured = menuEl?.getBoundingClientRect?.().height
+  const menuHeight = measured && measured > 0 ? measured : Math.min(vh * 0.7, 520)
+  const spaceBelow = vh - rect.bottom - pad
+  const spaceAbove = rect.top - pad
+
+  let top = rect.bottom + 4
+  if (menuHeight > spaceBelow && spaceAbove > spaceBelow) {
+    top = Math.max(pad, rect.top - menuHeight - 4)
+  }
+  // Final clamp so a max-height sheet never leaves the viewport.
+  const maxTop = Math.max(pad, vh - menuHeight - pad)
+  top = Math.min(Math.max(pad, top), maxTop)
+
+  return { top, left, width }
+}

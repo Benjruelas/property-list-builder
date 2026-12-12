@@ -75,7 +75,7 @@ describe('lead.created feed rows', () => {
 
 describe('generalizeActivitySummary', () => {
   it('generalizes list parcel summaries with counts', () => {
-    expect(generalizeActivitySummary(activity(), 3)).toBe('Ben added 3 parcels to "Prospects"')
+    expect(generalizeActivitySummary(activity(), 3)).toBe('Ben added 3 parcels · Prospects')
   })
 })
 

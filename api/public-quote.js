@@ -7,6 +7,8 @@ import {
 } from './_lib/quoteInvites.js'
 import { getQuoteById, updateQuoteAtIndex } from './_lib/quoteStore.js'
 import { parseQuotePreviewToken } from './_lib/previewToken.js'
+import { optionalAuth } from './_lib/apiAuth.js'
+import { shouldRecordQuoteView } from './_lib/quoteView.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 import { syncQuotePaymentOnPaid, syncQuoteToDealOnAccept } from './_lib/syncQuoteToDeal.js'
 import {
@@ -179,7 +181,7 @@ export const config = {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 
   if (req.method === 'OPTIONS') return res.status(200).end()
 
@@ -218,9 +220,15 @@ export default async function handler(req, res) {
         return res.status(200).send(pdfBuf)
       }
 
-      const updated = ctx.invite.preview
-        ? ctx.quote
-        : await recordQuoteView(ctx.quote, ctx.index, ctx.all, ctx.invite)
+      const viewer = await optionalAuth(req)
+      const updated = shouldRecordQuoteView({
+        preview: ctx.invite.preview,
+        viewerUid: viewer?.uid,
+        ownerId: ctx.quote.ownerId,
+        senderUid: ctx.quote.lastSentByUid,
+      })
+        ? await recordQuoteView(ctx.quote, ctx.index, ctx.all, ctx.invite)
+        : ctx.quote
       return res.status(200).json(await publicQuotePayload(updated, ctx.invite, { token }))
     }
 
@@ -316,6 +324,11 @@ export default async function handler(req, res) {
         ? body.selectedOptionalIds.filter(Boolean).map(String)
         : []
 
+      const acceptConsent = action === 'accept' ? sanitizeLegalConsent(body.consent) : null
+      if (action === 'accept' && !acceptConsent) {
+        return res.status(400).json({ error: 'Consent is required to accept this quote' })
+      }
+
       if (action === 'accept') {
         const optionalIds = new Set((quote.lineItems || []).filter((l) => l.isOptional).map((l) => l.id))
         for (const id of selectedOptionalIds) {
@@ -340,7 +353,7 @@ export default async function handler(req, res) {
           message,
           respondedAt: now,
           selectedOptionalIds: action === 'accept' ? selectedOptionalIds : undefined,
-          consent: action === 'accept' ? sanitizeLegalConsent(body.consent) : undefined,
+          consent: action === 'accept' ? acceptConsent : undefined,
         },
         acceptedLineIds: acceptedLineIds || quote.acceptedLineIds,
         acceptedSubtotal: acceptedTotals?.subtotal ?? quote.acceptedSubtotal,
@@ -380,11 +393,20 @@ export default async function handler(req, res) {
           decline: 'quote.declined',
           request_change: 'quote.change_requested',
         }
+        const who = quote.clientName || invite.recipientEmail || 'Client'
+        const quoteLabel = quote.title || 'Quote'
+        const actionPhrase = action === 'accept'
+          ? 'accepted'
+          : action === 'decline'
+            ? 'declined'
+            : action === 'request_change'
+              ? 'requested edits on'
+              : 'updated'
         await logTeamActivity({
           teamIds: [],
           actor: { email: invite.recipientEmail },
           type: typeMap[action],
-          summary: `${quote.clientName || invite.recipientEmail} ${action.replace('_', ' ')} quote "${quote.title || 'Quote'}"`,
+          summary: `${who} ${actionPhrase} ${quoteLabel}`,
           entity: { quoteId: quote.id, message },
           nav: { panel: 'quotes', quoteId: quote.id },
         })

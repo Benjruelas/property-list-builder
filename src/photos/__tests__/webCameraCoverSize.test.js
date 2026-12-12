@@ -5,6 +5,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   PHOTO_CAMERA_COVER_VAR,
   computeWebCameraCoverSizePx,
+  LENS_CLOSE_MS,
 } from '@/photos/PhotoCaptureModal'
 
 describe('web camera cover size', () => {
@@ -41,5 +42,9 @@ describe('web camera cover size', () => {
     // screen.width/height stay portrait-stable on iPhone
     const landscape = computeWebCameraCoverSizePx()
     expect(landscape).toBe(portrait)
+  })
+
+  it('keeps the lens-close animation duration in sync with CSS', () => {
+    expect(LENS_CLOSE_MS).toBe(320)
   })
 })

@@ -401,9 +401,19 @@ export default async function handler(req, res) {
       if (idem.replay) return
 
       const all = await getAllLeads()
-      const idx = all.findIndex((l) => l.id === leadId)
-      if (idx === -1) return res.status(404).json({ error: 'Lead not found' })
-      const candidate = withRepairedLeadOwnership(all[idx], user)
+      let idx = all.findIndex((l) => l.id === leadId)
+      let candidate = idx >= 0 ? all[idx] : null
+
+      // Sharded reads can still surface a lead after monolith delete when the
+      // owner shard was not pruned — resolve from shards so the user can finish cleanup.
+      if (!candidate && flags.LEADS_SHARDED() !== 'off') {
+        const { findLeadById } = await import('./_lib/leadRepo.js')
+        const found = await findLeadById(user, ctx, leadId)
+        candidate = found.lead
+      }
+
+      if (!candidate) return res.status(404).json({ error: 'Lead not found' })
+      candidate = withRepairedLeadOwnership(candidate, user)
       const access = getResourceAccess(candidate, user, ctx)
       if (!canDelete(access)) {
         return res.status(403).json({ error: 'Only the lead owner can delete this lead' })
@@ -411,7 +421,7 @@ export default async function handler(req, res) {
 
       const removed = candidate
       await deleteLeadContentFromStorage(removed)
-      await deleteLeadFromStore(leadId)
+      await deleteLeadFromStore(leadId, { knownLead: candidate })
 
       const label = actorLabel(user)
       const name = leadDisplayName(removed)

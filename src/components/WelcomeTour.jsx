@@ -28,7 +28,6 @@ const DESKTOP_TOUR_ORDER = [
   'schedule',
   'activity',
   'navigation',
-  'pipes',
   'deals',
   'quotes',
   'forms',
@@ -57,7 +56,6 @@ const MOBILE_TOUR_ORDER = [
   'schedule',
   'navigation',
   'activity',
-  'pipes',
   'deals',
   'quotes',
   'forms',
@@ -125,7 +123,7 @@ const TOUR_STEPS_BY_ID = {
   'parcel-action-details': {
     id: 'parcel-action-details',
     title: 'Details',
-    desc: 'Open the full property sheet — owner, skip trace, hail history, and more.',
+    desc: 'Open the full property sheet — owner details, hail history, and more.',
     target: '[data-tour="parcel-demo-details"]',
     parcelDemo: 'show',
     tooltipPrefer: 'above',
@@ -157,15 +155,6 @@ const TOUR_STEPS_BY_ID = {
     tooltipPrefer: 'above',
     featureId: 'photos',
   },
-  pipes: {
-    id: 'pipes',
-    title: 'Pipes',
-    desc: 'Track momentum visually — leads and deals sorted by stage, drag to move them forward.',
-    target: '[data-tour="action-bar-pipes"]',
-    mobileTarget: '[data-tour="menu-pipes"]',
-    menuRequired: true,
-    featureId: 'pipes',
-  },
   tasks: {
     id: 'tasks',
     title: 'Tasks',
@@ -185,7 +174,7 @@ const TOUR_STEPS_BY_ID = {
   navigation: {
     id: 'navigation',
     title: 'Menu',
-    desc: 'CRM, Documents, and Tools — anything not on the action bar lives here.',
+    desc: 'CRM, Documents, Tools, and Settings — anything not on the action bar lives here.',
     target: '[data-tour="action-bar-menu"]',
     mobileTarget: '[data-tour="action-bar-menu"]',
     mobileTitle: 'Menu',
@@ -211,7 +200,7 @@ const TOUR_STEPS_BY_ID = {
   deals: {
     id: 'deals',
     title: 'Deals',
-    desc: 'Business with a lead lives here — open a deal to manage stage, finances, quotes, and tasks on your pipe.',
+    desc: 'Jobs live here — list or board by stage, drag deals forward, and open one for finances, quotes, and tasks.',
     target: '[data-tour="action-bar-deals"]',
     mobileTarget: '[data-tour="menu-deals"]',
     menuRequired: true,

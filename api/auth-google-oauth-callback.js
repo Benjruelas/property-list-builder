@@ -33,6 +33,103 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;')
 }
 
+/**
+ * Native Capacitor return page (shown in Safari.app after Google OAuth).
+ * A tappable custom-scheme link is OK here — Safari.app can open it.
+ * Do not auto-navigate (meta refresh / location.replace) to a custom scheme.
+ */
+function renderNativeReturnHtml({ ok = true, message = '' } = {}) {
+  const copy = escapeHtml(
+    message
+      || (ok
+        ? 'Signed in with Google'
+        : 'Sign-in issue'),
+  )
+  const hint = ok
+    ? 'Tap below to return to KnockScout.'
+    : 'Return to KnockScout and try again.'
+  const appHref = 'com.knockscout.app://auth/google-handoff'
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="robots" content="noindex"/>
+  <meta name="theme-color" content="#000000"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black"/>
+  <title>KnockScout</title>
+  <style>
+    html,body{margin:0;background:#000;color:#fff;min-height:100vh;min-height:100dvh;
+      font-family:system-ui,-apple-system,BlinkMacSystemFont,sans-serif;
+      display:flex;flex-direction:column;align-items:center;justify-content:center;
+      gap:14px;padding:24px;box-sizing:border-box;text-align:center}
+    .ks-title{margin:0;font-size:18px;font-weight:600}
+    .ks-hint{margin:0;font-size:14px;opacity:.6;max-width:20rem;line-height:1.4}
+    a.ks-open{margin-top:8px;display:inline-flex;align-items:center;justify-content:center;
+      padding:14px 22px;border-radius:10px;background:#2563eb;color:#fff;font-size:16px;
+      font-weight:600;text-decoration:none}
+  </style>
+</head>
+<body>
+  <p class="ks-title">${copy}</p>
+  <p class="ks-hint">${escapeHtml(hint)}</p>
+  <a class="ks-open" href="${appHref}">Open KnockScout</a>
+</body>
+</html>`
+}
+
+function sendNativeReturn(res, httpStatus = 200, opts = {}) {
+  res.statusCode = httpStatus
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+  res.end(renderNativeReturnHtml(opts))
+}
+
+/** Only mark failed if we have not already succeeded (guards double-callback races). */
+async function markNativeFailed(key, session, error) {
+  if (!key || !session?.pollTokenHash) return
+  try {
+    const current = await kvGetJson(key)
+    if (current?.status === 'ready') return
+    await kvSetJsonEx(
+      key,
+      {
+        status: 'failed',
+        pollTokenHash: session.pollTokenHash,
+        error: String(error || 'Google sign-in failed.'),
+        createdAt: session.createdAt,
+        completedAt: Date.now(),
+        native: true,
+      },
+      HANDOFF_TTL_SEC,
+    )
+  } catch {
+    /* ignore */
+  }
+}
+
+/**
+ * Claim a pending session for code exchange so parallel callback hits
+ * (Safari prefetch / double load) cannot both exchange the one-time code.
+ */
+async function claimPendingSession(key, session) {
+  if (!session || session.status !== 'pending' || !session.pkceVerifier) return false
+  const claimed = await kvSetJsonEx(
+    key,
+    {
+      ...session,
+      status: 'exchanging',
+      claimedAt: Date.now(),
+    },
+    HANDOFF_TTL_SEC,
+  )
+  return Boolean(claimed)
+}
+
+function isNativeHandoffId(handoffId, session) {
+  return Boolean(session?.native) || String(handoffId || '').startsWith('n_')
+}
+
 function firebaseWebConfig() {
   return {
     apiKey: process.env.VITE_FIREBASE_API_KEY || process.env.FIREBASE_API_KEY || '',
@@ -62,6 +159,8 @@ function renderResultHtml({
     ? '<div class="ks-check" aria-hidden="true">✓</div>'
     : '<div class="ks-spin" aria-hidden="true"></div>'
 
+  // Never navigate to com.knockscout.app:// here — SFSafariViewController shows
+  // "Load Failed" for custom schemes and aborts the Capacitor Browser sheet.
   const autoSignScript = ok && customToken && cfg.apiKey
     ? `
 <script type="module">
@@ -82,7 +181,7 @@ function renderResultHtml({
     } catch (_) {}
     const el = document.getElementById('ks-auto');
     if (el) el.textContent = 'Signed in — opening KnockScout…';
-    window.location.replace(homeUrl);
+    window.setTimeout(() => { window.location.replace(homeUrl); }, 400);
   } catch (err) {
     console.warn('[google-oauth-callback] auto sign-in', err);
     const el = document.getElementById('ks-auto');
@@ -150,6 +249,18 @@ export default async function handler(req, res) {
   const q = req.query || {}
 
   if (q.error) {
+    const handoffId = String(q.state || '').trim()
+    if (handoffId && storageAvailable()) {
+      const key = handoffKvKey(handoffId)
+      const session = await kvGetJson(key)
+      if (isNativeHandoffId(handoffId, session)) {
+        await markNativeFailed(key, session, 'Google sign-in was cancelled.')
+        return sendNativeReturn(res, 200, {
+          ok: false,
+          message: 'Google sign-in was cancelled.',
+        })
+      }
+    }
     return sendHtml(res, 200, renderResultHtml({
       ok: false,
       title: 'Google sign-in cancelled',
@@ -180,7 +291,49 @@ export default async function handler(req, res) {
 
   const key = handoffKvKey(handoffId)
   const session = await kvGetJson(key)
+  const isNative = isNativeHandoffId(handoffId, session)
+
+  // Parallel / prefetch callback: another request may already be done or in flight.
+  if (session?.status === 'ready') {
+    if (isNative) return sendNativeReturn(res)
+    return sendHtml(res, 200, renderResultHtml({
+      ok: true,
+      title: 'You are signed in',
+      copy: 'Return to KnockScout to continue.',
+      customToken: '',
+      appOrigin,
+    }))
+  }
+  if (session?.status === 'exchanging') {
+    if (isNative) {
+      return sendNativeReturn(res, 200, {
+        ok: true,
+        message: 'Finishing sign-in…',
+      })
+    }
+    return sendHtml(res, 200, renderResultHtml({
+      ok: true,
+      title: 'Finishing sign-in',
+      copy: 'Return to KnockScout in a moment.',
+      appOrigin,
+    }))
+  }
+  if (session?.status === 'failed') {
+    if (isNative) {
+      return sendNativeReturn(res, 200, {
+        ok: false,
+        message: session.error || 'Google sign-in failed.',
+      })
+    }
+  }
+
   if (!session || session.status !== 'pending' || !session.pkceVerifier) {
+    if (isNative) {
+      return sendNativeReturn(res, 410, {
+        ok: false,
+        message: 'This sign-in expired. Close and try again.',
+      })
+    }
     return sendHtml(res, 410, renderResultHtml({
       ok: false,
       title: 'This sign-in expired',
@@ -189,9 +342,30 @@ export default async function handler(req, res) {
     }))
   }
 
+  const claimed = await claimPendingSession(key, session)
+  if (!claimed) {
+    const again = await kvGetJson(key)
+    if (again?.status === 'ready' || again?.status === 'exchanging') {
+      return sendNativeReturn(res)
+    }
+    if (isNative) {
+      return sendNativeReturn(res, 409, {
+        ok: false,
+        message: 'Sign-in already in progress. Return to KnockScout.',
+      })
+    }
+  }
+
   try {
     const clientId = await resolveGoogleOAuthWebClientId()
     if (!clientId) {
+      if (isNative) {
+        await markNativeFailed(key, session, 'Google sign-in is not configured.')
+        return sendNativeReturn(res, 503, {
+          ok: false,
+          message: 'Google sign-in is not configured.',
+        })
+      }
       return sendHtml(res, 503, renderResultHtml({
         ok: false,
         title: 'Google sign-in is not configured',
@@ -224,16 +398,28 @@ export default async function handler(req, res) {
         uid,
         createdAt: session.createdAt,
         completedAt: Date.now(),
+        native: isNative,
       },
       HANDOFF_TTL_SEC,
     )
     if (!saved) {
+      if (isNative) {
+        await markNativeFailed(key, session, 'Could not save sign-in. Try again.')
+        return sendNativeReturn(res, 503, {
+          ok: false,
+          message: 'Could not save sign-in. Try again.',
+        })
+      }
       return sendHtml(res, 503, renderResultHtml({
         ok: false,
         title: 'Could not save sign-in',
         copy: 'Return to KnockScout and try again.',
         appOrigin,
       }))
+    }
+
+    if (isNative) {
+      return sendNativeReturn(res)
     }
 
     return sendHtml(res, 200, renderResultHtml({
@@ -245,13 +431,31 @@ export default async function handler(req, res) {
     }))
   } catch (err) {
     console.error('[auth-google-oauth-callback]', err?.code || '', err?.message || err)
+    // Parallel callback may have already succeeded with the same code.
+    const again = await kvGetJson(key)
+    if (again?.status === 'ready') {
+      if (isNative) return sendNativeReturn(res)
+      return sendHtml(res, 200, renderResultHtml({
+        ok: true,
+        title: 'You are signed in',
+        copy: 'Return to KnockScout to continue.',
+        appOrigin,
+      }))
+    }
+    const missingSecret = err?.code === 'missing_client_secret'
+      || /client_secret is missing/i.test(String(err?.message || ''))
+    const failMsg = missingSecret
+      ? 'Server is missing GOOGLE_OAUTH_WEB_CLIENT_SECRET. Add it in Vercel, redeploy, then try again.'
+      : 'Google sign-in failed. Try again.'
+    if (isNative) {
+      await markNativeFailed(key, session, failMsg)
+      return sendNativeReturn(res, 500, { ok: false, message: failMsg })
+    }
     try {
       await kvDelKey(key)
     } catch {
       /* ignore */
     }
-    const missingSecret = err?.code === 'missing_client_secret'
-      || /client_secret is missing/i.test(String(err?.message || ''))
     return sendHtml(res, 500, renderResultHtml({
       ok: false,
       title: 'Google sign-in failed',

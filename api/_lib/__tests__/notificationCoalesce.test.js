@@ -57,7 +57,8 @@ describe('coalesceInboxNotification', () => {
 
     expect(coalesced).toBe(true)
     expect(record.count).toBe(3)
-    expect(record.body).toBe('3 deals moved in Roofing')
+    expect(record.title).toBe('3 deals moved')
+    expect(record.body).toBe('Roofing')
   })
 
   it('creates a fresh unread row after the prior match was read', () => {

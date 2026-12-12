@@ -2,8 +2,8 @@
  * Quotes and quote templates API client.
  */
 
-import { getApiBase } from './apiBase'
-import { buildQuotePublicUrl as buildQuotePublicUrlFromToken } from './publicLinks'
+import { getApiBase, isNativeApp } from './apiBase'
+import { buildQuotePublicUrl as buildQuotePublicUrlFromToken, parseQuoteTokenFromPublicUrl } from './publicLinks'
 
 async function parseJsonSafe(res) {
   try {
@@ -156,11 +156,11 @@ export async function deleteQuote(getToken, quoteId) {
   }
 }
 
-export async function sendQuoteEmail(getToken, { quoteId, recipientEmail, subject, message, recipientPhone, generateOnly = false, senderUid = null }) {
+export async function sendQuoteEmail(getToken, { quoteId, recipientEmail, subject, message, recipientPhone, generateOnly = false, senderUid = null, token } = {}) {
   const res = await authFetch(getToken, '/quotes-send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ quoteId, recipientEmail, subject, message, recipientPhone, generateOnly, senderUid }),
+    body: JSON.stringify({ quoteId, recipientEmail, subject, message, recipientPhone, generateOnly, senderUid, token }),
   })
   if (!res.ok) {
     const err = await parseJsonSafe(res)
@@ -171,8 +171,15 @@ export async function sendQuoteEmail(getToken, { quoteId, recipientEmail, subjec
 
 // --- Public (no auth) ---
 
-export async function fetchPublicQuote(token) {
-  const res = await fetch(`${getApiBase()}/public-quote?token=${encodeURIComponent(token)}`)
+export async function fetchPublicQuote(token, { getToken } = {}) {
+  const headers = {}
+  try {
+    const auth = await getToken?.()
+    if (auth) headers.Authorization = `Bearer ${auth}`
+  } catch {
+    /* public fetch */
+  }
+  const res = await fetch(`${getApiBase()}/public-quote?token=${encodeURIComponent(token)}`, { headers })
   const data = await parseJsonSafe(res)
   if (!res.ok) throw Object.assign(new Error(data.error || 'Failed to load quote'), { status: res.status, data })
   return data
@@ -202,4 +209,75 @@ export async function createQuoteCheckout(token) {
 
 export function buildQuotePublicUrl(token) {
   return buildQuotePublicUrlFromToken(token)
+}
+
+/** Date shown on quote list rows, based on recipient activity. */
+export function getQuoteListDate(quote) {
+  if (!quote) return null
+  const status = quote.status || 'draft'
+  const lastViewedAt = quote.viewTracking?.lastViewedAt
+  const respondedAt = quote.clientResponse?.respondedAt
+  if (status === 'paid') {
+    return quote.paidAt || respondedAt || lastViewedAt || quote.sentAt || quote.createdAt || quote.updatedAt || null
+  }
+  if (status === 'accepted' || status === 'declined' || status === 'change_requested') {
+    return respondedAt || lastViewedAt || quote.sentAt || quote.createdAt || quote.updatedAt || null
+  }
+  if (status === 'viewed') {
+    return lastViewedAt || quote.sentAt || quote.createdAt || quote.updatedAt || null
+  }
+  if (status === 'sent') {
+    return quote.sentAt || quote.createdAt || quote.updatedAt || null
+  }
+  return quote.createdAt || quote.updatedAt || null
+}
+
+export function buildQuoteRecipientActivity(quote) {
+  const vt = quote?.viewTracking || {}
+  const response = quote?.clientResponse || null
+  const action = response?.action
+  return {
+    sentAt: quote?.sentAt || null,
+    openedAt: vt.firstViewedAt || null,
+    lastOpenedAt: vt.lastViewedAt || null,
+    viewCount: Number(vt.viewCount) || 0,
+    acceptedAt: action === 'accept' ? (response.respondedAt || null) : null,
+    declinedAt: action === 'decline' ? (response.respondedAt || null) : null,
+    editsRequestedAt: action === 'request_change' ? (response.respondedAt || null) : null,
+    responseMessage: String(response?.message || '').trim(),
+    consentAcceptedAt: response?.consent?.acceptedAt || null,
+    consentVersion: response?.consent?.version || null,
+    paidAt: quote?.paidAt || null,
+  }
+}
+
+/** Rebuild a share URL on the public web origin (never capacitor:// or localhost). */
+export function resolveQuoteShareUrl({ publicUrl, quoteLink, token } = {}) {
+  const resolved = parseQuoteTokenFromPublicUrl(publicUrl || quoteLink) || String(token || '').trim()
+  return resolved ? buildQuotePublicUrlFromToken(resolved) : ''
+}
+
+/** On native, view the client quote in-app instead of SFSafari (production splash). */
+export function nativeQuoteViewToken(publicUrl) {
+  if (!isNativeApp()) return ''
+  return parseQuoteTokenFromPublicUrl(publicUrl)
+}
+
+/** Mint or reuse the permanent client share URL for a quote. */
+export async function ensureQuoteShareLink(getToken, quoteId, preferToken) {
+  if (!quoteId) throw new Error('Quote is missing')
+  // Already-sent quotes keep a publicToken — open without re-hitting quotes-send
+  // (avoids older APIs that still required recipientEmail for every mint).
+  const existing = String(preferToken || '').trim()
+  if (existing.length >= 8) {
+    return buildQuotePublicUrlFromToken(existing)
+  }
+  const res = await sendQuoteEmail(getToken, {
+    quoteId,
+    generateOnly: true,
+    token: preferToken || undefined,
+  })
+  const link = resolveQuoteShareUrl(res)
+  if (!link) throw new Error('Could not create quote link')
+  return link
 }

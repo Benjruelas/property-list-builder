@@ -127,10 +127,16 @@ export default defineConfig({
     exclude: [
       '@capacitor/core',
       '@capacitor/app',
+      '@capacitor/browser',
+      '@capawesome/capacitor-google-sign-in',
       '@capacitor/filesystem',
       '@capacitor/geolocation',
+      '@capacitor/keyboard',
+      '@capacitor/push-notifications',
       '@capacitor/screen-orientation',
+      '@capacitor/status-bar',
       '@capacitor-community/media',
+      '@capacitor-community/camera-preview',
     ],
   },
   worker: {

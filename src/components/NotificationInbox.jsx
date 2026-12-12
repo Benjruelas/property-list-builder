@@ -395,15 +395,28 @@ export function useNotificationInbox({
   }, [feedActive, teamFilter, loadFeed])
 
   useEffect(() => {
-    if (!('serviceWorker' in navigator)) return
     const onMessage = (ev) => {
       if (ev.data?.type === 'NOTIFICATION_CLICK') {
         onNavigate?.(ev.data.data)
         loadFeed({ replaceSessionKeys: openRef.current })
       }
     }
-    navigator.serviceWorker.addEventListener('message', onMessage)
-    return () => navigator.serviceWorker.removeEventListener('message', onMessage)
+    const onCustom = (ev) => {
+      if (ev?.detail) {
+        onNavigate?.(ev.detail)
+        loadFeed({ replaceSessionKeys: openRef.current })
+      }
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onMessage)
+    }
+    window.addEventListener('knockscout:notification-click', onCustom)
+    return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onMessage)
+      }
+      window.removeEventListener('knockscout:notification-click', onCustom)
+    }
   }, [onNavigate, loadFeed])
 
   const handleClose = useCallback(() => setOpen(false), [setOpen])

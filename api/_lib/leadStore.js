@@ -82,11 +82,17 @@ export async function saveAllLeads(leads, { changedResources = [], appendOnlyLea
         console.warn('KV save failed (user_leads)', e.message)
       }
     }
+    const removeLeadIds = changedResources
+      .filter((item) => item?.prevResource?.id && !item.resource)
+      .map((item) => item.prevResource.id)
     if (appendOnlyLeads?.length) {
       const allTeams = await getAllTeams()
       await appendLeadsToShards(appendOnlyLeads, { allTeams })
     } else if (appendOnlyLeads === null) {
-      await writeLeadToShards(leads)
+      await writeLeadToShards(leads, { removeLeadIds })
+    } else if (removeLeadIds.length) {
+      // appendOnly mode with deletes still needs shard pruning
+      await writeLeadToShards(leads, { removeLeadIds })
     }
     if (changedResources.length) {
       const changed = changedResources
@@ -207,15 +213,51 @@ export async function mutateSingleLead(leadId, mutatorFn, { changedResources = [
   return mutateSingleLeadInShard(leadId, mutatorFn, changedResources)
 }
 
-export async function deleteLeadFromStore(leadId) {
-  let removed = null
+/**
+ * Remove a lead from monolith + owner shard.
+ * writeLeadToShards merges with existing shard rows (to keep photo-first writes),
+ * so deletes must explicitly drop the id from the owner shard or ghost leads
+ * keep appearing in FLAG_LEADS_SHARDED=on reads while DELETE returns 404.
+ *
+ * @param {string} leadId
+ * @param {{ knownLead?: object|null }} [opts] — lead already resolved by the API
+ *   (needed when the lead-index key was removed but the owner shard still has the row)
+ */
+export async function deleteLeadFromStore(leadId, { knownLead = null } = {}) {
+  if (!leadId) return null
+
+  const changedResources = []
+  let removed = knownLead || null
+
   await mutateLeads((all) => {
     const idx = all.findIndex((l) => l.id === leadId)
     if (idx === -1) return undefined
     removed = all[idx]
-    const next = all.filter((l) => l.id !== leadId)
-    return next
-  }, { changedResources: removed ? [{ resource: null, prevResource: removed }] : [] })
+    // Mutate the shared array before saveAllLeads reads it (same reference).
+    changedResources.push({ resource: null, prevResource: removed })
+    return all.filter((l) => l.id !== leadId)
+  }, { changedResources })
+
+  // Always strip from the owner shard — even when monolith already lacked the row
+  // (orphans left by earlier deletes that skipped changedResources / shard removal).
+  const ownerId = removed?.ownerId || knownLead?.ownerId || await getLeadOwnerId(leadId)
+  if (ownerId && flags.LEADS_SHARDED() !== 'off') {
+    const ownerLeads = await getOwnerLeads(ownerId)
+    const shardLead = ownerLeads.find((l) => l.id === leadId) || null
+    if (shardLead) {
+      if (!removed) removed = shardLead
+      await saveOwnerLeads(ownerId, ownerLeads.filter((l) => l.id !== leadId))
+      if (!changedResources.length) {
+        changedResources.push({ resource: null, prevResource: removed })
+        const allTeams = await getAllTeams()
+        await syncSharedIndexForLead(null, removed, allTeams)
+        if (flags.VERSIONED_POLL()) {
+          await bumpLeadsVersionsForResource(null, { prevResource: removed })
+        }
+      }
+    }
+  }
+
   if (removed) {
     await removeLeadIndex(leadId)
     await deleteLeadEntity(leadId)

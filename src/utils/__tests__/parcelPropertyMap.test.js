@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { resolveParcelId, collectParcelIdCandidates, mapProperties, mergeParcelProperties, tileHasOwnerName, formatAssessorCurrency } from '../parcelPropertyMap'
+import {
+  resolveParcelId,
+  collectParcelIdCandidates,
+  mapProperties,
+  mergeParcelProperties,
+  tileHasOwnerName,
+  tileNeedsAssessorEnrichment,
+  formatAssessorCurrency,
+} from '../parcelPropertyMap'
 
 describe('resolveParcelId', () => {
   it('prefers PROP_ID over stale list tile id', () => {
@@ -66,6 +74,21 @@ describe('tileHasOwnerName', () => {
   it('treats address-only tiles as needing WFS enrichment', () => {
     expect(tileHasOwnerName({ SITUS_ADDR: '100 W ABRAM ST', MKT_VAL: 100 })).toBe(false)
     expect(tileHasOwnerName({ OWNER_NAME: 'JANE DOE' })).toBe(true)
+  })
+})
+
+describe('tileNeedsAssessorEnrichment', () => {
+  it('enriches when owner, mailing, or year built is missing', () => {
+    expect(tileNeedsAssessorEnrichment({ SITUS_ADDR: '100 W ABRAM ST', MKT_VAL: 100 })).toBe(true)
+    expect(tileNeedsAssessorEnrichment({
+      OWNER_NAME: 'JANE DOE',
+      SITUS_ADDR: '100 W ABRAM ST',
+    })).toBe(true)
+    expect(tileNeedsAssessorEnrichment({
+      OWNER_NAME: 'JANE DOE',
+      MAIL_ADDR: '100 W ABRAM ST',
+      YEAR_BUILT: 1990,
+    })).toBe(false)
   })
 })
 

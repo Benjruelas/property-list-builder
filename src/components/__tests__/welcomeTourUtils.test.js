@@ -5,6 +5,9 @@ import {
   resolveTourSelector,
   stepUsesActionBar,
   alignSideTooltipWithSpotlightTop,
+  shouldShowLocationOnboarding,
+  shouldShowNotificationOnboarding,
+  shouldShowWelcomeTour,
 } from '../welcomeTourUtils'
 import {
   DESKTOP_TOUR_ORDER,
@@ -13,6 +16,83 @@ import {
   buildVisibleSteps,
 } from '../WelcomeTour'
 import { DESKTOP_BAR_ORDER, DESKTOP_MENU_OVERFLOW } from '@/config/actionBarLayout'
+
+describe('onboarding sequence', () => {
+  const signedIn = { currentUser: { uid: 'u1' }, bootSplashVisible: false }
+
+  it('does not ask for location or notifications before sign-in', () => {
+    expect(shouldShowLocationOnboarding({
+      currentUser: null,
+      permissionsReady: false,
+      bootSplashVisible: false,
+    })).toBe(false)
+    expect(shouldShowNotificationOnboarding({
+      currentUser: null,
+      permissionsReady: true,
+      notificationsReady: false,
+      bootSplashVisible: false,
+    })).toBe(false)
+  })
+
+  it('asks for location after sign-in, then notifications, then the tour', () => {
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+    })).toBe(true)
+    expect(shouldShowNotificationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      notificationsReady: false,
+    })).toBe(false)
+    expect(shouldShowNotificationOnboarding({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: false,
+    })).toBe(true)
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: false,
+      tourCompleted: false,
+    })).toBe(false)
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: true,
+      tourCompleted: false,
+    })).toBe(true)
+  })
+
+  it('waits until the logo splash has dismissed after sign-in', () => {
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      bootSplashVisible: true,
+    })).toBe(false)
+    expect(shouldShowNotificationOnboarding({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: false,
+      bootSplashVisible: true,
+    })).toBe(false)
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: true,
+      tourCompleted: false,
+      bootSplashVisible: true,
+    })).toBe(false)
+  })
+
+  it('does not start the tour when it is already completed', () => {
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: true,
+      tourCompleted: true,
+    })).toBe(false)
+  })
+})
 
 describe('resolveTourSelector', () => {
   it('uses bar target when it is visible', () => {
@@ -111,7 +191,6 @@ describe('welcome tour order', () => {
       DESKTOP_TOUR_ORDER.indexOf('settings-menu')
     )
     expect(overflow).toEqual([
-      'pipes',
       'deals',
       'quotes',
       'forms',
@@ -130,7 +209,6 @@ describe('welcome tour order', () => {
     )
     expect(menu).toEqual([
       'activity',
-      'pipes',
       'deals',
       'quotes',
       'forms',
@@ -244,7 +322,6 @@ describe('welcome tour order', () => {
       'action-bar-activity',
       'action-bar-menu',
       // menu open for overflow
-      'menu-pipes',
       'menu-deals',
       'menu-quotes',
       'menu-forms',
@@ -273,7 +350,6 @@ describe('welcome tour order', () => {
       'action-bar-schedule',
       'action-bar-menu',
       'menu-notifications',
-      'menu-pipes',
       'menu-deals',
       'menu-quotes',
       'menu-forms',

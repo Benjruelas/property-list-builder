@@ -55,7 +55,7 @@ export function ParcelPopupV1({
   const card = (
     <div
       ref={cardRef}
-      className="fixed z-[10000] transition-all duration-300 ease-out"
+      className="parcel-popup-layer fixed z-[10000] transition-all duration-300 ease-out"
       style={{ left: pos.x, top: pos.y, transform: 'translate(-50%, calc(-100% - 40px))' }}
     >
       <div className="parcel-popup-card rounded-xl overflow-hidden min-w-[240px] max-w-[300px]">
@@ -141,7 +141,7 @@ export function ParcelPopupV1({
               data-tour="parcel-convert-lead"
               onClick={(e) => { e.stopPropagation(); onConvertToLead?.() }}
               className="parcel-popup-card__btn-pipeline p-2 rounded-lg transition-colors"
-              title="Add to Pipeline"
+              title="Create Lead"
             >
               <UserPlus size={13} />
             </button>
@@ -149,6 +149,7 @@ export function ParcelPopupV1({
           {onOpenPhotos && (
             <button
               type="button"
+              data-tour="parcel-photos"
               onClick={(e) => { e.stopPropagation(); onOpenPhotos?.() }}
               className="parcel-popup-card__btn-secondary p-2 rounded-lg transition-colors"
               title="Photos"

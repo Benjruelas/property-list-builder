@@ -9,6 +9,7 @@ import {
   normalizeQuoteStatus,
 } from './_lib/quoteMath.js'
 import { paginateArray } from './_lib/pagination.js'
+import { deleteQuoteInvitesForQuote } from './_lib/quoteInvites.js'
 
 /**
  * Quote instances CRUD — owner-only v1.
@@ -65,6 +66,10 @@ function buildQuoteFromBody(body, user, existing = null) {
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     sentAt: existing?.sentAt ?? null,
+    publicToken: existing?.publicToken ?? null,
+    lastSentByUid: existing?.lastSentByUid ?? null,
+    lastSentByName: existing?.lastSentByName ?? null,
+    lastSentByEmail: existing?.lastSentByEmail ?? null,
   }
 }
 
@@ -78,6 +83,11 @@ export default async function handler(req, res) {
   if (!user) return
 
   const { method, body = {} } = req
+
+  if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
+    const { requirePlanFeature } = await import('./_lib/billingStore.js')
+    if (!(await requirePlanFeature(user, res, 'quotes'))) return
+  }
 
   try {
     if (method === 'GET') {
@@ -173,6 +183,11 @@ export default async function handler(req, res) {
 
       all.splice(idx, 1)
       await saveAllQuotes(all)
+      try {
+        await deleteQuoteInvitesForQuote(quoteId)
+      } catch {
+        /* ignore */
+      }
       return res.status(200).json({ message: 'Quote deleted' })
     }
 

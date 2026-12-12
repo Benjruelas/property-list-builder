@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest'
-import { getReportListDate } from '../photoReports'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { getReportListDate, resolveReportShareUrl, ensureReportShareLink, nativeReportViewToken } from '../photoReports'
+import { DEFAULT_PUBLIC_WEB_ORIGIN } from '../publicLinks'
 
 describe('getReportListDate', () => {
   const base = {
@@ -34,5 +35,40 @@ describe('getReportListDate', () => {
   it('returns null for empty report', () => {
     expect(getReportListDate(null)).toBeNull()
     expect(getReportListDate({ status: 'draft' })).toBeNull()
+  })
+})
+
+describe('resolveReportShareUrl', () => {
+  it('rebuilds Capacitor and localhost share URLs on the public web origin', () => {
+    expect(resolveReportShareUrl({
+      publicUrl: 'capacitor://localhost/r/H3nQw8zK2p',
+    })).toBe(`${DEFAULT_PUBLIC_WEB_ORIGIN}/r/H3nQw8zK2p`)
+    expect(resolveReportShareUrl({
+      token: 'H3nQw8zK2p',
+    })).toBe(`${DEFAULT_PUBLIC_WEB_ORIGIN}/r/H3nQw8zK2p`)
+  })
+
+  it('returns empty when no token is present', () => {
+    expect(resolveReportShareUrl({})).toBe('')
+    expect(resolveReportShareUrl({ publicUrl: 'https://knockscout.app/settings' })).toBe('')
+  })
+
+  it('does not open a native overlay in web tests', () => {
+    expect(nativeReportViewToken('https://knockscout.app/r/H3nQw8zK2p')).toBe('')
+  })
+})
+
+describe('ensureReportShareLink', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('returns the canonical client share URL from generateOnly', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ publicUrl: 'capacitor://localhost/r/H3nQw8zK2p', token: 'H3nQw8zK2p' }),
+    })))
+    const url = await ensureReportShareLink(async () => 'auth', 'preport_1')
+    expect(url).toBe(`${DEFAULT_PUBLIC_WEB_ORIGIN}/r/H3nQw8zK2p`)
   })
 })

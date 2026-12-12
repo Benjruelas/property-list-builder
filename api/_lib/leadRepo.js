@@ -204,9 +204,10 @@ export async function appendLeadsToShards(newLeads, { allTeams } = {}) {
   ])
 }
 
-export async function writeLeadToShards(allLeads, { allTeams } = {}) {
+export async function writeLeadToShards(allLeads, { allTeams, removeLeadIds = [] } = {}) {
   const mode = flags.LEADS_SHARDED()
   if (mode === 'off' || !kvAvailable) return
+  const removeSet = new Set((removeLeadIds || []).map((id) => String(id)).filter(Boolean))
   const byOwner = new Map()
   const indexEntries = {}
   for (const lead of allLeads || []) {
@@ -216,13 +217,22 @@ export async function writeLeadToShards(allLeads, { allTeams } = {}) {
     byOwner.get(ownerId).push(lead)
     if (lead.id) indexEntries[leadIndexKey(lead.id)] = ownerId
   }
+  // Owners who only had deletes still need a shard rewrite so ghosts drop.
+  for (const leadId of removeSet) {
+    const ownerId = await getLeadOwnerId(leadId)
+    if (ownerId && !byOwner.has(ownerId)) byOwner.set(ownerId, [])
+  }
   const teams = allTeams || await getAllTeams()
   // Never replace a shard wholesale from monolith — photo uploads can live on the shard first.
+  // But always strip removeLeadIds so merge cannot resurrect deleted leads.
   await Promise.all([
     kvMSet(indexEntries),
     ...[...byOwner.entries()].map(async ([ownerId, leads]) => {
       const existing = await getOwnerLeads(ownerId)
-      const merged = mergeLeadsByUpdatedAt(leads, existing)
+      let merged = mergeLeadsByUpdatedAt(leads, existing)
+      if (removeSet.size) {
+        merged = merged.filter((lead) => !removeSet.has(String(lead?.id)))
+      }
       await saveOwnerLeads(ownerId, merged)
     }),
     syncSharedIndexesForLeads(allLeads, teams),
@@ -283,6 +293,11 @@ export async function findLeadById(user, ctx, leadId) {
   if (ownerId) {
     const ownerLeads = await getOwnerLeads(ownerId)
     lead = ownerLeads.find((l) => l.id === leadId) || null
+  }
+  // Index can be gone after a partial delete while the owner shard still has the row.
+  if (!lead && user?.uid) {
+    const ownLeads = await getOwnerLeads(user.uid)
+    lead = ownLeads.find((l) => l.id === leadId) || null
   }
   if (!lead && mode === 'shadow') lead = fromMono
   if (!lead) return { lead: null, all, index: idx }

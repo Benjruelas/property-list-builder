@@ -4,8 +4,32 @@ import { STATUS_COLOR_PALETTE, resolveStatusColor } from './statusColorPalette.j
 export const DEFAULT_DEAL_STATUSES = [
   { id: 'open', label: 'Open', color: STATUS_COLOR_PALETTE[0] },
   { id: 'pending', label: 'Pending', color: STATUS_COLOR_PALETTE[2] },
-  { id: 'closed', label: 'Closed', color: STATUS_COLOR_PALETTE[3] },
+  { id: 'closed', label: 'Won', color: STATUS_COLOR_PALETTE[3] },
+  { id: 'lost', label: 'Lost', color: STATUS_COLOR_PALETTE[4] },
 ]
+
+export const PROTECTED_DEAL_STATUS_IDS = new Set(['open', 'closed', 'lost'])
+
+export const TERMINAL_DEAL_STATUS_IDS = new Set(['closed', 'lost'])
+
+export function isWonDealStatus(statusId) {
+  return String(statusId || '') === 'closed'
+}
+
+export function isLostDealStatus(statusId) {
+  return String(statusId || '') === 'lost'
+}
+
+export function isTerminalDealStatus(statusId) {
+  return TERMINAL_DEAL_STATUS_IDS.has(String(statusId || ''))
+}
+
+function normalizeClosedLabel(id, label) {
+  if (id === 'closed' && String(label).trim().toLowerCase() === 'closed') {
+    return 'Won'
+  }
+  return label
+}
 
 export function normalizeDealStatuses(input) {
   const source = Array.isArray(input) ? input : []
@@ -15,8 +39,9 @@ export function normalizeDealStatuses(input) {
   for (const raw of source) {
     if (!raw || typeof raw !== 'object') continue
     const id = String(raw.id || '').trim().toLowerCase()
-    const label = String(raw.label || '').trim()
+    let label = String(raw.label || '').trim()
     if (!id || !/^[a-z][a-z0-9_]{0,31}$/.test(id)) continue
+    label = normalizeClosedLabel(id, label)
     if (!label || label.length > 40) continue
     const previous = byId.get(id) || defaultsById.get(id) || {}
     const fallback = previous.color || STATUS_COLOR_PALETTE[byId.size % STATUS_COLOR_PALETTE.length]
@@ -27,10 +52,14 @@ export function normalizeDealStatuses(input) {
 
   if (!byId.has('open')) byId.set('open', { ...defaultsById.get('open'), autoTasks: [] })
   if (!byId.has('closed')) byId.set('closed', { ...defaultsById.get('closed'), autoTasks: [] })
+  if (!byId.has('lost')) byId.set('lost', { ...defaultsById.get('lost'), autoTasks: [] })
 
-  const ordered = [...byId.values()].filter((status) => status.id !== 'open' && status.id !== 'closed')
+  const ordered = [...byId.values()].filter(
+    (status) => status.id !== 'open' && status.id !== 'closed' && status.id !== 'lost',
+  )
   ordered.unshift(byId.get('open'))
   ordered.push(byId.get('closed'))
+  ordered.push(byId.get('lost'))
   return ordered
 }
 

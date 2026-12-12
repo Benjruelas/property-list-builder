@@ -58,6 +58,7 @@ import { SendResourceShareDialog } from './share/SendResourceShareDialog'
 import { LeadOwnerChip } from './leads/LeadOwnerChip'
 import { isLeadOwnedByCurrentUser } from '@/utils/leadOwner'
 import { findDealsForLead } from '@/utils/deals'
+import { EntityStatusPicker } from './EntityStatusPicker'
 import { formatTimeInState } from '@/utils/dealPipeline'
 import { LeadTasksSection } from './LeadTasksSection'
 import { DealProfitBadge } from './DealLineItemsSection'
@@ -221,6 +222,7 @@ export function LeadDetails({
   currentUser = null,
   canAccessPhotos = true,
   canAccessReports = true,
+  onQuickCamera = null,
   onCreatePhotoReport,
   onOpenPhotoReport,
   canAccessForms = true,
@@ -232,6 +234,7 @@ export function LeadDetails({
   tagRegistry = { leads: [], deals: [], paths: [], lists: [] },
   onRefreshTags,
   leadStatuses = [],
+  dealStatuses = [],
   leadCustomFields = [],
 }) {
   const [notes, setNotes] = useState('')
@@ -647,10 +650,15 @@ export function LeadDetails({
     })
     if (!ok) return
     try {
-      await deleteLead(getToken, lead.id)
+      const result = await deleteLead(getToken, lead.id)
       if (lead.parcelId) deleteAllLeadTasks(lead.parcelId)
       for (const photo of lead.photos || []) invalidatePhotoBlobCache(photo)
-      showToast('Lead deleted', 'success')
+      showToast(
+        result?.queued
+          ? 'Lead deleted — syncing when online'
+          : 'Lead deleted',
+        result?.queued ? 'info' : 'success',
+      )
       onLeadDeleted?.(lead.id)
       onClose?.()
     } catch (e) {
@@ -816,7 +824,7 @@ export function LeadDetails({
         fromStatus: lead.status || 'new',
         leadStatuses,
       })
-      onLeadUpdate?.(saved)
+      onLeadUpdate?.(saved, { localOnly: true })
     } catch (e) {
       showToast(e.message || 'Could not update status', 'error')
     } finally {
@@ -866,10 +874,10 @@ export function LeadDetails({
                   <span
                     className={cn(
                       'inline-flex text-[10px] px-2 py-0.5 rounded-md border uppercase tracking-wide font-medium',
-                      statusMeta.color
+                      statusMeta.color,
                     )}
                   >
-                    {statusMeta.label}
+                    {statusMeta.label || effectiveStatus}
                   </span>
                   <VisibilityBadge
                     resource={lead}
@@ -961,6 +969,16 @@ export function LeadDetails({
                 onPickerOpenChange={handleContactPickerOpenChange}
                 disabledLabel="No location"
               />
+              <button
+                type="button"
+                className="lead-detail-action-tile disabled:opacity-40"
+                title="Camera"
+                disabled={!canAccessPhotos || photosReadOnly || !onQuickCamera || !lead?.id}
+                onClick={() => onQuickCamera?.(lead)}
+              >
+                <Camera className="lead-detail-action-icon shrink-0 opacity-80" aria-hidden />
+                <span className="lead-detail-action-label">Camera</span>
+              </button>
             </div>
           </div>
 
@@ -1040,28 +1058,15 @@ export function LeadDetails({
               )}
 
               <section className="lead-detail-section">
-                <LeadDetailSectionTitle>Status</LeadDetailSectionTitle>
-                <div className="flex flex-wrap gap-1.5">
-                  {leadStatuses.filter((s) => s.id !== 'converted' || linkedDeals.length > 0).map((s) => {
-                    const active = effectiveStatus === s.id
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        disabled={statusBusy}
-                        onClick={() => handleStatusChange(s.id)}
-                        className={cn(
-                          'lead-detail-status-btn crm-row-status-badge inline-flex items-center justify-center rounded-md border uppercase tracking-wide font-medium',
-                          s.color,
-                          active ? 'lead-detail-status-btn--active' : 'lead-detail-status-btn--inactive',
-                        )}
-                        aria-pressed={active}
-                      >
-                        {s.label}
-                      </button>
-                    )
-                  })}
-                </div>
+                <EntityStatusPicker
+                  label="Status"
+                  value={effectiveStatus}
+                  options={leadStatuses
+                    .filter((s) => s.id !== 'converted' || linkedDeals.length > 0)
+                    .map((s) => ({ id: s.id, label: s.label, color: s.color }))}
+                  onChange={handleStatusChange}
+                  disabled={statusBusy || !onLeadUpdate}
+                />
               </section>
 
               <section className="lead-detail-section">
@@ -1433,7 +1438,7 @@ export function LeadDetails({
           Task
         </OptionsMenuItem>
         {canCreateDeal && (
-          <OptionsMenuItem onClick={() => { closeCreateMenu(); onCreateDeal(lead) }}>
+          <OptionsMenuItem onClick={() => { closeCreateMenu(); onCreateDeal({ leadId: lead.id }) }}>
             <Briefcase className="h-4 w-4 shrink-0" />
             Deal
           </OptionsMenuItem>

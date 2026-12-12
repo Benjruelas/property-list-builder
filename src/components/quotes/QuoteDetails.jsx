@@ -18,11 +18,12 @@ import {
 import { useAuth } from '@/contexts/AuthContext'
 import { handleChildPanelDismiss } from '../ui/panelDialogUtils'
 import {
-  fetchClientPreviewUrl,
   prepareClientPreviewTab,
   closeClientPreviewTab,
   openClientPreviewUrl,
 } from '@/utils/clientPreview'
+import { ensureQuoteShareLink, nativeQuoteViewToken, buildQuoteRecipientActivity } from '@/utils/quotes'
+import { NativePublicQuoteOverlay } from './NativePublicQuoteOverlay'
 import { showToast } from '../ui/toast'
 import { cn } from '@/lib/utils'
 
@@ -54,6 +55,21 @@ function formatDateTime(iso) {
   }
 }
 
+function ActivityRow({ label, value, extra, highlight = false }) {
+  if (!value) return null
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <p className={cn('text-sm', highlight ? 'font-medium' : 'opacity-80')}>{label}</p>
+        {extra ? <p className="text-xs opacity-50 mt-0.5">{extra}</p> : null}
+      </div>
+      <p className="text-sm shrink-0 text-right opacity-90">
+        {formatDateTime(value)}
+      </p>
+    </div>
+  )
+}
+
 export function QuoteDetails({
   quote,
   open,
@@ -71,6 +87,7 @@ export function QuoteDetails({
   const { getToken: authGetToken, currentUser } = useAuth()
   const resolveToken = getToken || authGetToken
   const [previewLoading, setPreviewLoading] = useState(false)
+  const [nativeViewToken, setNativeViewToken] = useState(null)
   if (!quote) return null
 
   const team = getTeamForMembership(teams, teamMembership)
@@ -82,7 +99,7 @@ export function QuoteDetails({
     || ''
   const senderEmail = quote.lastSentByEmail || quote.ownerEmail || teamBranding.companyEmail || currentUser?.email || ''
 
-  const vt = quote.viewTracking || {}
+  const activity = buildQuoteRecipientActivity(quote)
   const acceptedOptionalIds = quote.clientResponse?.selectedOptionalIds || []
   const displayTotal = quote.acceptedTotal ?? quote.total
   const lead = quote.leadId ? leads.find((l) => l.id === quote.leadId) : null
@@ -102,8 +119,14 @@ export function QuoteDetails({
     }
     setPreviewLoading(true)
     try {
-      const url = await fetchClientPreviewUrl(resolveToken, { type: 'quote', id: quote.id })
-      if (!openClientPreviewUrl(url, previewWindow)) {
+      const url = await ensureQuoteShareLink(resolveToken, quote.id, quote.publicToken)
+      const overlayToken = nativeQuoteViewToken(url)
+      if (overlayToken) {
+        closeClientPreviewTab(previewWindow)
+        setNativeViewToken(overlayToken)
+        return
+      }
+      if (!await openClientPreviewUrl(url, previewWindow)) {
         closeClientPreviewTab(previewWindow)
         showToast('Could not open client preview tab', 'error')
       }
@@ -126,9 +149,13 @@ export function QuoteDetails({
   }
 
   return (
+    <>
     <Dialog
       open={open}
-      onOpenChange={(o) => handleChildPanelDismiss(o, onClose, { wasOpen: open })}
+      onOpenChange={(o) => handleChildPanelDismiss(o, onClose, {
+        wasOpen: open,
+        hasNestedOverlay: Boolean(nativeViewToken),
+      })}
     >
       <DialogContent
         className="map-panel list-panel quotes-panel quote-details-panel fullscreen-panel flex flex-col min-h-0 overflow-hidden p-0 max-md:w-full max-md:max-w-none w-[min(96vw,32rem)] max-w-lg"
@@ -195,30 +222,58 @@ export function QuoteDetails({
             </div>
           )}
 
-          {(vt.viewCount > 0 || quote.sentAt) && (
-            <div className="rounded-lg border border-white/10 bg-white/[0.04] p-3 text-sm space-y-1">
-              <h3 className="text-xs uppercase tracking-wide opacity-60 mb-2">Activity</h3>
-              {quote.sentAt && <p>Sent: {formatDateTime(quote.sentAt)}</p>}
-              {vt.firstViewedAt && <p>First viewed: {formatDateTime(vt.firstViewedAt)}</p>}
-              {vt.lastViewedAt && <p>Last viewed: {formatDateTime(vt.lastViewedAt)}</p>}
-              {vt.viewCount > 0 && <p>Views: {vt.viewCount}</p>}
-              {quote.paidAt && (
-                <p className="text-green-400">
-                  Paid: {formatDateTime(quote.paidAt)}
-                  {canSeeDealAmounts ? ` (${formatQuoteMoney(displayTotal)})` : ''}
-                </p>
-              )}
+          {(activity.sentAt
+            || activity.openedAt
+            || activity.acceptedAt
+            || activity.declinedAt
+            || activity.editsRequestedAt
+            || activity.paidAt) ? (
+            <div className="rounded-lg border border-white/10 bg-white/[0.04] p-3 space-y-2.5">
+              <h3 className="text-xs uppercase tracking-wide opacity-60">Recipient activity</h3>
+              <ActivityRow label="Sent" value={activity.sentAt} />
+              <ActivityRow
+                label="Opened"
+                value={activity.openedAt}
+                extra={activity.viewCount > 0
+                  ? `${activity.viewCount} view${activity.viewCount === 1 ? '' : 's'}${
+                    activity.lastOpenedAt && activity.lastOpenedAt !== activity.openedAt
+                      ? ` · last ${formatDateTime(activity.lastOpenedAt)}`
+                      : ''
+                  }`
+                  : null}
+                highlight
+              />
+              <ActivityRow
+                label="Accepted"
+                value={activity.acceptedAt}
+                extra={[
+                  canSeeDealAmounts ? formatQuoteMoney(displayTotal) : null,
+                  activity.consentAcceptedAt
+                    ? `Terms accepted ${formatDateTime(activity.consentAcceptedAt)}`
+                    : null,
+                ].filter(Boolean).join(' · ') || null}
+                highlight
+              />
+              <ActivityRow
+                label="Declined"
+                value={activity.declinedAt}
+                extra={activity.responseMessage || null}
+                highlight
+              />
+              <ActivityRow
+                label="Requested edits"
+                value={activity.editsRequestedAt}
+                extra={activity.responseMessage || null}
+                highlight
+              />
+              <ActivityRow
+                label="Paid"
+                value={activity.paidAt}
+                extra={canSeeDealAmounts ? formatQuoteMoney(displayTotal) : null}
+                highlight
+              />
             </div>
-          )}
-
-          {quote.clientResponse && (
-            <div className="rounded-lg border border-white/10 bg-white/[0.04] p-3 text-sm">
-              <h3 className="text-xs uppercase tracking-wide opacity-60 mb-1">Client response</h3>
-              <p className="capitalize">{quote.clientResponse.action?.replace('_', ' ')}</p>
-              {quote.clientResponse.message && <p className="mt-1 opacity-90 whitespace-pre-wrap">{quote.clientResponse.message}</p>}
-              <p className="text-xs opacity-50 mt-1">{formatDateTime(quote.clientResponse.respondedAt)}</p>
-            </div>
-          )}
+          ) : null}
         </div>
 
         <div
@@ -266,5 +321,10 @@ export function QuoteDetails({
         </div>
       </DialogContent>
     </Dialog>
+      <NativePublicQuoteOverlay
+        token={nativeViewToken}
+        onClose={() => setNativeViewToken(null)}
+      />
+    </>
   )
 }

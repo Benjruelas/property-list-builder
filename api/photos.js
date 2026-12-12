@@ -346,6 +346,7 @@ export default async function handler(req, res) {
         annotatedThumbnailSize: body.clearAnnotated
           ? 0
           : (body.annotatedThumbnailKey ? annotatedThumbnailSize : existing.annotatedThumbnailSize),
+        ...(body.caption !== undefined ? { caption: String(body.caption || '').slice(0, 2000) } : {}),
         updatedAt: now,
       }
 

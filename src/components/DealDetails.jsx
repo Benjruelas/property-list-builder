@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
-import { ChevronRight, Archive, ArrowRightLeft, Trash2, Upload, Download, FileText, Loader2, User, MoreVertical, Plus, MessageSquare } from 'lucide-react'
+import { ChevronRight, ArrowRightLeft, Trash2, Upload, Download, FileText, Loader2, User, MoreVertical, Plus, MessageSquare } from 'lucide-react'
+import { EntityStatusPicker } from './EntityStatusPicker'
 import { QuoteIcon } from './icons/QuoteIcon'
 import { PanelBackButton } from './ui/panel-header'
 import { Button } from './ui/button'
@@ -17,22 +18,18 @@ import { showConfirm } from './ui/confirm-dialog'
 import { DealTasksSection } from './DealTasksSection'
 import { DealFinancesPanel } from './DealLineItemsSection'
 import { normalizeDealLineItems } from '@/utils/dealFinances'
-import { fetchQuotes, getCachedDealQuotes, setCachedDealQuotes } from '@/utils/quotes'
+import { fetchQuotes, getCachedDealQuotes, setCachedDealQuotes, getQuoteListDate } from '@/utils/quotes'
 import { QuoteStatusBadge } from './quotes/QuoteStatusBadge'
 import { formatQuoteMoney } from '@/utils/quoteMath'
 import { TagPicker } from './tags/TagPicker'
 import { VisibilityBadge } from './ResourceSharePicker'
 import { normalizeResourceVisibility, visibilityLabel } from '@/utils/access'
 import { collectTagMetaFromEntities } from '@/utils/tags'
-import { getDealStatusMeta } from '@/utils/dealStatuses'
+import { getDealStatusMeta, isLostDealStatus } from '@/utils/dealStatuses'
+import { moveDealStatus } from '@/utils/deals'
 import { PhotoGallery } from '@/photos/PhotoGallery'
 import { SendResourceShareDialog } from './share/SendResourceShareDialog'
 import { CustomFieldsEditor } from './CustomFieldsEditor'
-
-function getColumnName(colId, columns) {
-  const col = columns?.find((c) => c.id === colId)
-  return col?.name || colId
-}
 
 const MENU_WIDTH = 180
 
@@ -49,12 +46,10 @@ export function DealDetails({
   deal,
   pipeline,
   lead,
-  closedRecord = null,
   onClose,
   onDealUpdate,
   onOpenLead,
   onRequestMoveDeal,
-  onRequestCloseDeal,
   onRequestRemoveDeal,
   getToken,
   readOnly = false,
@@ -82,9 +77,14 @@ export function DealDetails({
   dealCustomFields = [],
   dealStatuses = [],
 }) {
-  const d = closedRecord?.deal || deal
-  const pipelineMeta = closedRecord?.closedFrom || pipeline
-  const columns = pipelineMeta?.columns || pipeline?.columns || []
+  const d = deal
+  const pipelineMeta = pipeline
+  const columns = useMemo(() => {
+    if (dealStatuses?.length) {
+      return dealStatuses.map((status) => ({ id: status.id, name: status.label, color: status.color }))
+    }
+    return pipelineMeta?.columns || pipeline?.columns || []
+  }, [dealStatuses, pipelineMeta?.columns, pipeline?.columns])
 
   const extraTagDefinitions = useMemo(() => {
     if (Array.isArray(visibleDealsForTags) && visibleDealsForTags.length > 0) {
@@ -163,19 +163,40 @@ export function DealDetails({
   }, [pipeline, pipelineMeta])
   const pipelineVisibilityLabel = pipelineVisibility ? visibilityLabel(pipelineVisibility) : ''
 
+  const persist = useCallback((updates) => {
+    if (!d) return
+    onDealUpdate?.({ ...d, ...updates, updatedAt: Date.now() })
+  }, [d, onDealUpdate])
+
+  const handleStageChange = useCallback(async (nextStatus) => {
+    if (!d || !nextStatus || nextStatus === d.status || readOnly || !onDealUpdate) return
+    if (isLostDealStatus(nextStatus)) {
+      const ok = await showConfirm({
+        title: 'Mark this job lost?',
+        message: 'The deal will move to Lost. You can reopen it later by changing the stage.',
+        confirmLabel: 'Mark lost',
+        destructive: true,
+      })
+      if (!ok) return
+    }
+    onDealUpdate(moveDealStatus(d, nextStatus))
+  }, [d, onDealUpdate, readOnly])
+
   if (!d) return null
 
-  const stageName = getColumnName(d.status, columns)
-  const stageColor = getDealStatusMeta(d.status, dealStatuses)?.color
+  const stageMeta = getDealStatusMeta(d.status, dealStatuses)
+  const stageColor = stageMeta?.color
   const timeStr = formatTimeInState(d)
-  const isClosed = !!closedRecord
+  const isLost = isLostDealStatus(d.status)
+  // Lost jobs are read-only except stage (so they can be reopened). Won stays editable.
+  const contentReadOnly = readOnly || isLost
   const canShareDealExternally = !readOnly
-    && !isClosed
+    && !isLost
     && !!currentUser?.uid
     && !!pipeline?.ownerId
     && String(pipeline.ownerId) === String(currentUser.uid)
-  const showDealActions = !readOnly && !isClosed && (
-    canShareDealExternally || onRequestMoveDeal || onRequestCloseDeal || onRequestRemoveDeal
+  const showDealActions = !readOnly && (
+    canShareDealExternally || onRequestMoveDeal || onRequestRemoveDeal
   )
   const address = d.leadAddress || (lead ? formatLeadAddress(lead) : '')
   const leadName = d.leadName || (lead ? displayLeadName(lead) : '')
@@ -198,10 +219,6 @@ export function DealDetails({
     setMenuOpen(true)
   }
 
-  const persist = useCallback((updates) => {
-    onDealUpdate?.({ ...d, ...updates, updatedAt: Date.now() })
-  }, [d, onDealUpdate])
-
   const saveNotes = () => {
     if (!notesDirty) return
     persist({ notes })
@@ -210,12 +227,12 @@ export function DealDetails({
   }
 
   const commitFinances = useCallback((nextPayments, nextCosts) => {
-    if (readOnly || isClosed) return
+    if (contentReadOnly) return
     persist({
       payments: normalizeDealLineItems(nextPayments),
       costs: normalizeDealLineItems(nextCosts),
     })
-  }, [persist, readOnly, isClosed])
+  }, [persist, contentReadOnly])
 
   const handlePaymentsChange = (next) => {
     setPayments(next)
@@ -314,14 +331,12 @@ export function DealDetails({
                   <span
                     className={cn(
                       'inline-flex text-[10px] px-2 py-0.5 rounded-md border uppercase tracking-wide font-medium',
-                      isClosed
-                        ? 'bg-white/10 text-white/70 border-white/20'
-                        : (stageColor || 'bg-blue-500/20 text-blue-200 border-blue-400/40'),
+                      stageColor || 'bg-blue-500/20 text-blue-200 border-blue-400/40',
                     )}
                   >
-                    {isClosed ? 'Closed' : stageName}
+                    {stageMeta?.label || d.status}
                   </span>
-                  {!isClosed && timeStr && (
+                  {timeStr && (
                     <span className="text-[11px] text-white/40">{timeStr}</span>
                   )}
                   {pipelineTitle && (
@@ -395,26 +410,119 @@ export function DealDetails({
 
           <div className="px-5 py-4 lead-detail-columns-wrap">
             <div className="space-y-3">
+              {(onOpenQuote || (!contentReadOnly && onCreateQuoteForDeal)) && (
+                <section className="lead-detail-section">
+                  <DealDetailSectionTitle
+                    action={
+                      !contentReadOnly && onCreateQuoteForDeal ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => onCreateQuoteForDeal({ deal: d, pipeline, lead })}
+                        >
+                          <Plus className="h-3.5 w-3.5 mr-1" /> Create
+                        </Button>
+                      ) : null
+                    }
+                  >
+                    Quotes
+                  </DealDetailSectionTitle>
+                  {dealQuotesLoading ? (
+                    <div className="flex items-center gap-2 py-2 text-xs opacity-50">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                      Loading quotes…
+                    </div>
+                  ) : dealQuotes.length === 0 ? (
+                    <p className="text-xs text-white/40 py-1">No quotes linked to this deal</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {dealQuotes.map((q) => (
+                        <li key={q.id}>
+                          <button
+                            type="button"
+                            disabled={!onOpenQuote}
+                            onClick={() => onOpenQuote?.(q)}
+                            className="lead-detail-deal-card lead-detail-list-card disabled:opacity-60 disabled:pointer-events-none"
+                          >
+                            <QuoteIcon className="h-4 w-4 shrink-0 opacity-50" />
+                            <div className="flex-1 min-w-0">
+                              <div className="text-sm font-medium truncate">{q.title || 'Quote'}</div>
+                              <div className="text-[11px] text-white/45 flex gap-2 flex-wrap items-center mt-0.5">
+                                <QuoteStatusBadge status={q.status} />
+                                {canSeeDealAmounts && (
+                                  <span className="tabular-nums">{formatQuoteMoney(q.total)}</span>
+                                )}
+                                {getQuoteListDate(q) ? (
+                                  <span>{new Date(getQuoteListDate(q)).toLocaleDateString()}</span>
+                                ) : null}
+                              </div>
+                            </div>
+                            <ChevronRight className="h-4 w-4 shrink-0 opacity-50" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              )}
+
+              {canSeeDealAmounts && (
+                <section className="lead-detail-section">
+                  <DealDetailSectionTitle>Finances</DealDetailSectionTitle>
+                  <DealFinancesPanel
+                    payments={payments}
+                    costs={costs}
+                    onPaymentsChange={handlePaymentsChange}
+                    onCostsChange={handleCostsChange}
+                    onPaymentsCommit={handlePaymentsBlur}
+                    onCostsCommit={handleCostsBlur}
+                    readOnly={contentReadOnly}
+                    canSeeDealAmounts={canSeeDealAmounts}
+                  />
+                </section>
+              )}
+
+              <DealTasksSection
+                deal={d}
+                lead={lead}
+                pipeline={pipelineMeta}
+                leads={leads}
+                pipelines={pipelines}
+                teams={teams}
+                getToken={getToken}
+                onPipelinesChange={onPipelinesChange}
+                onOpenScheduleAtDate={onOpenScheduleAtDate}
+                refreshKey={taskListEpoch}
+                readOnly={contentReadOnly}
+                onNestedOverlayChange={setTasksNestedOverlay}
+              />
+
               <section className="lead-detail-section">
-                <DealDetailSectionTitle>Notes</DealDetailSectionTitle>
+                <DealDetailSectionTitle>Job notes</DealDetailSectionTitle>
                 <textarea
                   value={notes}
                   onChange={(e) => { setNotes(e.target.value); setNotesDirty(true) }}
                   onBlur={saveNotes}
-                  disabled={readOnly || isClosed}
+                  disabled={contentReadOnly}
                   rows={4}
                   className="lead-detail-field w-full text-sm px-3 py-2 resize-none"
-                  placeholder="Deal notes…"
+                  placeholder="Job notes…"
                 />
               </section>
 
-              {dealCustomFields.length > 0 && (
+              {columns.length > 0 && (
                 <section className="lead-detail-section">
-                  <CustomFieldsEditor
-                    fields={dealCustomFields}
-                    values={d?.customFields || {}}
-                    disabled={readOnly || isClosed || !onDealUpdate}
-                    onChange={(customFields) => persist({ customFields })}
+                  <EntityStatusPicker
+                    label="Stage"
+                    value={d.status || columns[0]?.id || 'open'}
+                    options={columns.map((col) => ({
+                      id: col.id,
+                      label: col.name || col.id,
+                      color: col.color || getDealStatusMeta(col.id, dealStatuses)?.color,
+                    }))}
+                    onChange={handleStageChange}
+                    disabled={readOnly || !onDealUpdate}
                   />
                 </section>
               )}
@@ -428,9 +536,9 @@ export function DealDetails({
                   extraDefinitions={extraTagDefinitions}
                   getToken={getToken}
                   onRegistryChange={onRefreshTags}
-                  disabled={readOnly || isClosed || !onDealUpdate}
+                  disabled={contentReadOnly || !onDealUpdate}
                   hideWhenEmpty={false}
-                  showAddTrigger={!readOnly && !isClosed && !!onDealUpdate}
+                  showAddTrigger={!contentReadOnly && !!onDealUpdate}
                   inline
                   onTagsChange={({ tagIds, tagMeta }) => {
                     persist({ tagIds, tagMeta })
@@ -438,6 +546,19 @@ export function DealDetails({
                 />
               </section>
 
+              {dealCustomFields.length > 0 && (
+                <section className="lead-detail-section">
+                  <CustomFieldsEditor
+                    fields={dealCustomFields}
+                    values={d?.customFields || {}}
+                    disabled={contentReadOnly || !onDealUpdate}
+                    onChange={(customFields) => persist({ customFields })}
+                  />
+                </section>
+              )}
+            </div>
+
+            <div className="space-y-3">
               {canAccessPhotos && pipelineMeta?.id && (
                 <PhotoGallery
                   entityType="deal"
@@ -446,7 +567,7 @@ export function DealDetails({
                   lead={lead}
                   getToken={getToken}
                   currentUser={currentUser}
-                  readOnly={readOnly || isClosed}
+                  readOnly={contentReadOnly}
                   onEntityUpdate={onDealUpdate}
                   onNestedOverlayChange={setPhotosNestedOverlay}
                 />
@@ -455,7 +576,7 @@ export function DealDetails({
               <section className="lead-detail-section">
                 <DealDetailSectionTitle
                   action={
-                    !readOnly && !isClosed ? (
+                    !contentReadOnly ? (
                       <>
                         <input ref={fileInputRef} type="file" className="hidden" onChange={handleFilePick} />
                         <Button
@@ -513,7 +634,7 @@ export function DealDetails({
                         >
                           <Download className="h-3.5 w-3.5 opacity-60 hover:opacity-100" />
                         </button>
-                        {!readOnly && !isClosed && (
+                        {!contentReadOnly && (
                           <button
                             type="button"
                             className="lead-detail-file-action-btn shrink-0"
@@ -531,93 +652,6 @@ export function DealDetails({
                   ))}
                 </ul>
               </section>
-            </div>
-
-            <div className="space-y-3">
-              <DealTasksSection
-                deal={d}
-                lead={lead}
-                pipeline={pipelineMeta}
-                leads={leads}
-                pipelines={pipelines}
-                teams={teams}
-                getToken={getToken}
-                onPipelinesChange={onPipelinesChange}
-                onOpenScheduleAtDate={onOpenScheduleAtDate}
-                refreshKey={taskListEpoch}
-                readOnly={readOnly || isClosed}
-                onNestedOverlayChange={setTasksNestedOverlay}
-              />
-
-              {(onOpenQuote || (!readOnly && !isClosed && onCreateQuoteForDeal)) && (
-                <section className="lead-detail-section">
-                  <DealDetailSectionTitle
-                    action={
-                      !readOnly && !isClosed && onCreateQuoteForDeal ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="h-7 px-2 text-xs"
-                          onClick={() => onCreateQuoteForDeal({ deal: d, pipeline, lead })}
-                        >
-                          <Plus className="h-3.5 w-3.5 mr-1" /> Create
-                        </Button>
-                      ) : null
-                    }
-                  >
-                    Quotes
-                  </DealDetailSectionTitle>
-                  {dealQuotesLoading ? (
-                    <div className="flex items-center gap-2 py-2 text-xs opacity-50">
-                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                      Loading quotes…
-                    </div>
-                  ) : dealQuotes.length === 0 ? (
-                    <p className="text-xs text-white/40 py-1">No quotes linked to this deal</p>
-                  ) : (
-                    <ul className="space-y-1.5">
-                      {dealQuotes.map((q) => (
-                        <li key={q.id}>
-                          <button
-                            type="button"
-                            disabled={!onOpenQuote}
-                            onClick={() => onOpenQuote?.(q)}
-                            className="lead-detail-deal-card lead-detail-list-card disabled:opacity-60 disabled:pointer-events-none"
-                          >
-                            <QuoteIcon className="h-4 w-4 shrink-0 opacity-50" />
-                            <div className="flex-1 min-w-0">
-                              <div className="text-sm font-medium truncate">{q.title || 'Quote'}</div>
-                              <div className="text-[11px] text-white/45 flex gap-2 flex-wrap items-center mt-0.5">
-                                <QuoteStatusBadge status={q.status} />
-                                {canSeeDealAmounts && (
-                                  <span className="tabular-nums">{formatQuoteMoney(q.total)}</span>
-                                )}
-                              </div>
-                            </div>
-                            <ChevronRight className="h-4 w-4 shrink-0 opacity-50" />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-              )}
-
-              {canSeeDealAmounts && (
-                <section className="lead-detail-section">
-                  <DealDetailSectionTitle>Finances</DealDetailSectionTitle>
-                  <DealFinancesPanel
-                    payments={payments}
-                    costs={costs}
-                    onPaymentsChange={handlePaymentsChange}
-                    onCostsChange={handleCostsChange}
-                    onPaymentsCommit={handlePaymentsBlur}
-                    onCostsCommit={handleCostsBlur}
-                    readOnly={readOnly || isClosed}
-                    canSeeDealAmounts={canSeeDealAmounts}
-                  />
-                </section>
-              )}
             </div>
           </div>
         </div>
@@ -643,16 +677,10 @@ export function DealDetails({
             Share via text/email
           </OptionsMenuItem>
         )}
-        {onRequestMoveDeal && (
+        {onRequestMoveDeal && !isLost && (
           <OptionsMenuItem onClick={() => { closeMenu(); onRequestMoveDeal(d, pipeline?.id ?? pipeline) }}>
             <ArrowRightLeft className="h-4 w-4 shrink-0" />
             Move pipe
-          </OptionsMenuItem>
-        )}
-        {onRequestCloseDeal && (
-          <OptionsMenuItem onClick={() => { closeMenu(); onRequestCloseDeal(d, pipeline?.id ?? pipeline) }}>
-            <Archive className="h-4 w-4 shrink-0" />
-            Close
           </OptionsMenuItem>
         )}
         {onRequestRemoveDeal && (

@@ -29,7 +29,9 @@ export function TagChip({
           ? cn(
               'tag-chip--filter panel-filter-option cursor-pointer',
               isSmall ? 'min-h-[30px] px-2.5 py-1 text-[11px]' : 'min-h-[34px] px-3 py-1.5 text-xs',
-              selected && 'panel-filter-option--status-active'
+              selected
+                ? 'panel-filter-option--status-active'
+                : 'panel-filter-option--status-idle'
             )
           : variant === 'crmRow'
             ? cn(
@@ -49,12 +51,13 @@ export function TagChip({
       style={
         isFilter
           ? {
-              backgroundColor: selected ? `${color}33` : `${color}18`,
+              backgroundColor: selected ? `${color}55` : `${color}14`,
               color,
-              border: `1px solid ${color}${selected ? '88' : '55'}`,
+              border: `1px solid ${color}${selected ? 'cc' : '40'}`,
               boxShadow: selected
-                ? `inset 0 0 0 1px ${color}33, 0 1px 2px rgba(0,0,0,0.12)`
-                : '0 1px 2px rgba(0,0,0,0.1)',
+                ? `0 0 0 1.5px ${color}66, inset 0 0 0 1px ${color}33, 0 2px 8px ${color}33`
+                : 'none',
+              fontWeight: selected ? 600 : 500,
             }
           : {
               backgroundColor: selected ? `${color}33` : `${color}22`,

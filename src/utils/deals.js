@@ -106,6 +106,21 @@ export function findDealsForLead(pipelines, leadId) {
   return flattenDealsFromPipelines(pipelines).filter((d) => d.leadId === leadId)
 }
 
+/**
+ * Primary deal for a lead: newest non-terminal job, else newest deal overall.
+ * Used for "In deal: {stage}" on the lead header.
+ */
+export function pickPrimaryDealForLead(pipelines, leadId, { isTerminal } = {}) {
+  const deals = findDealsForLead(pipelines, leadId)
+  if (!deals.length) return null
+  const sorted = [...deals].sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0))
+  if (typeof isTerminal === 'function') {
+    const active = sorted.find((d) => !isTerminal(d.status))
+    if (active) return active
+  }
+  return sorted[0]
+}
+
 /** O(deals) map for lead list rendering — avoids per-lead pipeline scans. */
 export function buildDealCountByLeadId(pipelines) {
   const counts = new Map()

@@ -33,12 +33,23 @@ import { fetchLists, updateList, deleteList, validateShareEmail } from './utils/
 import { fetchPipelines, createPipeline, updatePipeline, deletePipeline, validateShareEmail as validatePipelineShareEmail, canAddDealsToPipeline, canAddLeadsToPipeline, localPipelineMigrationKey, pipelinesUserCanWorkIn } from './utils/pipelines'
 import { auth } from './config/firebase'
 import { skipTraceParcels, pollSkipTraceJobUntilComplete, saveSkipTracedParcel, saveSkipTracedParcels, getSkipTracedParcel, isParcelSkipTraced, deleteSkipTracedParcel, buildSkipTraceRequest } from './utils/skipTrace'
-import { resolveParcelId, mergeParcelProperties, tileHasOwnerName, formatAssessorCurrency } from './utils/parcelPropertyMap'
+import { isSkipTracingAvailable } from './utils/skipTraceAvailability'
+import {
+  resolveParcelId,
+  mergeParcelProperties,
+  tileNeedsAssessorEnrichment,
+  formatAssessorCurrency,
+} from './utils/parcelPropertyMap'
+import { normalizeParcelLookupLrid } from './utils/parcelLookup'
 import { resolveParcelCenter } from './utils/parcelGeometry'
 import { resolveLeadParcelAtLocation, parcelDataFromLandRecords } from './utils/resolveLeadParcel'
 import { addParcelToSkipTracedList, addListToSkipTracedList } from './utils/skipTracedList'
 import { computeOwnerOccupied } from './utils/ownerOccupied'
 import PathTracker from './components/PathTracker'
+import TeamLivePathsLayer from './components/TeamLivePathsLayer'
+import { useTeamLivePaths } from './hooks/useTeamLivePaths'
+import { useTeamLivePathPublish } from './hooks/useTeamLivePathPublish'
+import { clearLivePath } from './utils/teamLivePaths'
 import { getUserLocation, setCurrentUserLocation, subscribeUserLocation, useUserLocation } from './utils/locationStore'
 import {
   LOCATION_PERMISSION,
@@ -68,7 +79,7 @@ const DealsPanel = lazy(panelLazy.deals)
 const OutreachPanel = lazy(panelLazy.outreach)
 const EmailComposer = lazy(panelLazy.emailComposer)
 const HailDataPanel = lazy(panelLazy.hailData)
-import { setCachedDealQuotes, getCachedDealQuotes } from './utils/quotes'
+import { setCachedDealQuotes, getCachedDealQuotes, updateQuote } from './utils/quotes'
 import { PublicFormPage } from './components/forms/PublicFormPage'
 import { ResetPasswordPage } from './components/ResetPasswordPage'
 import { GoogleHandoffPage } from './components/GoogleHandoffPage'
@@ -86,7 +97,11 @@ import { shareTemplate as shareTemplateApi, shareTemplateWithTeams as shareTempl
 import { fetchTeamContext } from './utils/teams'
 import { getAllTeamMembers } from './utils/teamTaskUtils'
 import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEAM_FEATURE_ACCESS_DENIED_MESSAGE, featureIdForFeedNav } from './utils/teamFeatures'
+import { useBilling } from './hooks/useBilling'
 import { subscribeToWebPush } from './utils/pushNotifications'
+import { setNativePushActionHandler } from './utils/nativePush'
+import { isNativeApp } from './utils/apiBase'
+import { beginNativeCameraPermissionRequest } from './photos/nativeCameraPermission'
 import { reverseGeocodeCity, addressFromProperties, resolveParcelDisplayAddress } from './utils/reverseGeocode'
 import { fetchLandRecordsParcel } from './utils/fetchLandRecordsParcel'
 import { smoothPath, totalDistanceMiles, totalDistanceKm } from './utils/pathSmoothing'
@@ -100,6 +115,7 @@ import { DealTemplatesManagerDialog } from './components/DealTemplatesManagerDia
 import { templateToCreateDealPrefill } from './utils/dealTemplates'
 import { AppLoadingScreen } from './components/AppLoadingScreen'
 import { getAppLoadingMessage } from './config/appLoadingMessages'
+import { isBootAppReady } from './utils/bootAppReady'
 import { getPublicRouteFromWindow } from './utils/publicLinks'
 import {
   resolvePendingShareClaimToken,
@@ -114,11 +130,11 @@ import { useTasksDockLayout } from './hooks/useTasksDockLayout'
 import { usePrimaryPanelSwap } from './hooks/usePrimaryPanelSwap'
 import { findDockablePrimaryRoot } from './navigation/taskDock'
 import { resolvePanelDockSlot } from './navigation/panelDockSlot'
-import { HailStormOverlay, HailStormDismissPill, HailStormMapMarkers } from './components/HailStormOverlay'
+import { HailStormOverlay, HailStormBasemapDim, HailStormDismissPill, HailStormMapMarkers } from './components/HailStormOverlay'
 import { useHailStormTimeline } from './hooks/useHailStormTimeline'
 import { hailStormViewBounds, STORM_VIEW_MAX_ZOOM } from './utils/nexradOverlay'
 import { PermissionPrompt, hasCompletedPermissionOnboarding } from './components/PermissionPrompt'
-import { NotificationPrompt } from './components/NotificationPrompt'
+import { NotificationPrompt, hasCompletedNotificationOnboarding } from './components/NotificationPrompt'
 import { useNotificationInbox } from './components/NotificationInbox'
 import { useTeamDataSync } from './hooks/useTeamDataSync'
 import { countPendingUploadsByLeadId, shouldEnableSharedAssetSync } from './utils/sharedAssetSync'
@@ -136,7 +152,7 @@ import { applyUiTheme, getUiThemeFromSettings } from './utils/uiTheme'
 import { getAllTasks, getLeadTasks, deleteAllLeadTasks, restoreLeadTasks, updateTaskById } from './utils/leadTasks'
 import { ensureUnifiedTasks } from './utils/taskMigration'
 import { getParcelNote, saveParcelNote } from './utils/parcelNotes'
-import { loadClosedDeals, addClosedDeal, buildClosedDealRecord, runApiPipelinesFreshStartMigration, runLeadsDealsFreshStartMigration } from './utils/closedDeals'
+import { restoreClosedDealsToPipelines, runApiPipelinesFreshStartMigration, runLeadsDealsFreshStartMigration } from './utils/closedDeals'
 import { invalidateCachedLeadForms } from './utils/leadForms'
 import { invalidateCachedLeadReports, upsertCachedLeadReport } from './utils/photoReports'
 import {
@@ -158,6 +174,10 @@ import {
   getLeadStatus,
   leadNeedsPhotoHydrate,
   collectLeadsNeedingPhotoHydrate,
+  loadDeletedLeadIds,
+  rememberDeletedLeadId,
+  pruneDeletedLeadIds,
+  deleteLead,
 } from './utils/leads'
 import {
   logLeadOutreach,
@@ -170,12 +190,17 @@ import { buildDealFromLead, resolvePipelineId, findDealsForLead, buildDealCountB
 import { buildLeadParcelColors } from './utils/leadMapFeatures'
 import { createTasksForDeal } from './utils/dealTasks'
 import { uploadDealFile } from './utils/dealFiles'
-import { loadColumns, loadDeals, saveDeals, loadTitle } from './utils/dealPipeline'
+import { loadColumns, loadDeals, saveDeals, loadTitle, createDefaultPipelineColumns } from './utils/dealPipeline'
 import { listToCsv } from './utils/exportList'
 import { addSkipTraceJob, updateSkipTraceJob, getPendingSkipTraceJobs, removeSkipTraceJob, cleanupOldJobs } from './utils/skipTraceJobs'
 import { useDeviceHeading } from './hooks/useDeviceHeading'
 import { applySkipTraceContactsToLead, applySkipTraceResultsToLeads } from './utils/leadSkipTraceSync'
 import WelcomeTour from './components/WelcomeTour'
+import {
+  shouldShowLocationOnboarding,
+  shouldShowNotificationOnboarding,
+  shouldShowWelcomeTour,
+} from './components/welcomeTourUtils'
 
 function nextDefaultPathName(paths) {
   let max = 0
@@ -186,21 +211,6 @@ function nextDefaultPathName(paths) {
   return `Path ${max + 1}`
 }
 
-function notifySkipTraceEvent(label, detail, { failed = false } = {}) {
-  try {
-    const ns = getSettings().notifications
-    if (ns?.deviceAlertsEnabled === false) return
-    const allowed = failed ? ns?.skipTraceFailed !== false : ns?.skipTraceComplete !== false
-    if (!allowed) return
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
-    showLocalNotification(failed ? 'Skip trace failed' : 'Skip trace complete', {
-      body: `${label}: ${detail}`,
-      tag: `skip-${failed ? 'fail' : 'ok'}-${label}-${Date.now()}`
-    })
-  } catch {
-    /* ignore */
-  }
-}
 
 function LocationMarker() {
   // Subscribes to the location store so GPS ticks re-render only this marker.
@@ -246,8 +256,21 @@ function LocationMarker() {
   )
 }
 
+const BILLING_FEATURE_MAP = {
+  quotes: 'quotes',
+  forms: 'forms',
+  reports: 'reports',
+}
+
 function App() {
+  const skipTracingAvailable = isSkipTracingAvailable()
   const { currentUser, getToken, logout, loading: authLoading } = useAuth()
+  const {
+    canAccessQuotes,
+    canAccessForms,
+    canAccessReports,
+    canAccessTeams,
+  } = useBilling(getToken, currentUser)
 
   useLayoutEffect(() => {
     if (currentUser?.uid) syncAccountSessionUid(currentUser.uid)
@@ -443,6 +466,7 @@ function App() {
     }
   }, [logout, nav])
   const [permissionsReady, setPermissionsReady] = useState(() => hasCompletedPermissionOnboarding())
+  const [notificationsReady, setNotificationsReady] = useState(() => hasCompletedNotificationOnboarding())
   const [locationPermission, setLocationPermission] = useState(null)
   const locationPermissionRef = useRef(locationPermission)
   locationPermissionRef.current = locationPermission
@@ -473,7 +497,7 @@ function App() {
     requestOrientation,
     confirmOrientationGranted,
     needsGesture,
-  } = useDeviceHeading(permissionsReady)
+  } = useDeviceHeading(Boolean(currentUser) && permissionsReady)
 
   // When orientation becomes available (needsGesture flips to false),
   // auto-enable compass if user's setting wants it.
@@ -493,15 +517,17 @@ function App() {
   const [dealPipelineDeals, setDealPipelineDeals] = useState([])
   const [leads, setLeads] = useState([])
   const [leadsLoading, setLeadsLoading] = useState(false)
+  /** False until the first signed-in leads refresh settles (avoids splash→empty race). */
+  const [leadsBootSettled, setLeadsBootSettled] = useState(false)
   const leadsRef = useRef(leads)
   const leadPickerCreateCallbackRef = useRef(null)
   const [tagRegistry, setTagRegistry] = useState({ leads: [], deals: [], paths: [], lists: [] })
   const [editLead, setEditLead] = useState(null)
-  const [closedDeals, setClosedDeals] = useState(() => loadClosedDeals())
   const [pipelines, setPipelines] = useState([])
   const [pipelinesLoading, setPipelinesLoading] = useState(false)
   const pipelinesRef = useRef(pipelines)
   const [activePipelineId, setActivePipelineId] = useState(null)
+  const [dealsInitialViewMode, setDealsInitialViewMode] = useState(null)
   const [createDealSaving, setCreateDealSaving] = useState(false)
   const [dealTemplatesRefreshKey, setDealTemplatesRefreshKey] = useState(0)
   const [quotesRefreshEpoch, setQuotesRefreshEpoch] = useState(0)
@@ -514,12 +540,13 @@ function App() {
   const photoModeLeadRef = useRef(photoModeLead)
   const leadsDetailLeadIdRef = useRef(leadsDetailLeadId)
   const hydratingLeadIdsRef = useRef(new Set())
-  const deletedLeadIdsRef = useRef(new Set())
+  const deletedLeadIdsRef = useRef(loadDeletedLeadIds())
   const refreshLeadsGenerationRef = useRef(0)
   const refreshPipelinesGenerationRef = useRef(0)
   const [photoModeParcelId, setPhotoModeParcelId] = useState(null)
   const [photoModeAddress, setPhotoModeAddress] = useState('')
   const [photoModeAutoCamera, setPhotoModeAutoCamera] = useState(false)
+  const photoModePermissionRef = useRef(null)
   const [quickPhotoModeOpen, setQuickPhotoModeOpen] = useState(false)
   /** When set, user is choosing a target pipeline to move a deal into. */
   const [dealPipelineAddTaskKey, setDealPipelineAddTaskKey] = useState(0)
@@ -580,11 +607,16 @@ function App() {
     if (mode === 'fly') map.flyTo(opts)
     else map.easeTo(opts)
     const clearProgrammatic = () => { programmaticMoveRef.current = false }
-    map.once('moveend', () => {
+    let completed = false
+    const finish = () => {
+      if (completed) return
+      completed = true
       clearProgrammatic()
       onComplete?.()
-    })
-    setTimeout(clearProgrammatic, duration + 150)
+    }
+    map.once('moveend', finish)
+    // Some easeTo no-ops never fire moveend; still present the popup / enrichment.
+    setTimeout(finish, Math.max(duration + 150, 200))
   }, [])
 
   const cancelParcelPopupWork = useCallback(() => {
@@ -597,10 +629,15 @@ function App() {
     }
   }, [])
 
+  // clearMapOverlays() at the start of a new parcel click briefly sets
+  // clickedParcelId to null. That click already set currentPopupRef — skip cancel
+  // so we don't abort the brand-new WFS enrichment (popup stuck on address + value).
   const prevClickedParcelIdRef = useRef(clickedParcelId)
   useEffect(() => {
     if (prevClickedParcelIdRef.current != null && clickedParcelId == null && !isParcelDetailsOpen) {
-      cancelParcelPopupWork()
+      if (currentPopupRef.current == null) {
+        cancelParcelPopupWork()
+      }
     }
     prevClickedParcelIdRef.current = clickedParcelId
   }, [clickedParcelId, isParcelDetailsOpen, cancelParcelPopupWork])
@@ -629,13 +666,24 @@ function App() {
   const { mapStyle: basemapStyle, basemapStatus, retryBasemap } = useBasemapStyle(settings.mapStyle, {
     onTileUrlRefresh: refreshBasemapTiles,
   })
-  const showAppLoading = authLoading || basemapStatus === 'loading'
+  // Keep the logo splash up until the shell is painted — avoid black map → tiles → leads.
+  const bootAppReady = isBootAppReady({
+    authLoading,
+    basemapStatus,
+    mapReady,
+    currentUser,
+    leadsBootSettled,
+    leadsLoading,
+  })
+  const showAppLoading = !bootAppReady
   const appLoadingMessage = useMemo(
     () => getAppLoadingMessage({
       authLoading,
       basemapLoading: basemapStatus === 'loading',
+      mapWaiting: basemapStatus === 'ready' && !mapReady,
+      leadsLoading: Boolean(currentUser) && (leadsLoading || !leadsBootSettled),
     }),
-    [authLoading, basemapStatus]
+    [authLoading, basemapStatus, mapReady, currentUser, leadsLoading, leadsBootSettled]
   )
   const mapInitialViewState = useMemo(() => ({
     longitude: -96.7970,
@@ -837,7 +885,7 @@ function App() {
 
   // Task deadline local notifications (while app runs)
   useEffect(() => {
-    if (!permissionsReady) return undefined
+    if (!currentUser || !permissionsReady) return undefined
     let cancelled = false
 
     const notifyForTasks = (tasks) => {
@@ -906,7 +954,7 @@ function App() {
   // on Safari without the Permissions API), silently probe for a fix so the
   // map can auto-center without a Recenter tap.
   useEffect(() => {
-    if (!permissionsReady) return
+    if (!currentUser || !permissionsReady) return
     let cancelled = false
 
     const applyCheckedState = async (state) => {
@@ -974,13 +1022,13 @@ function App() {
     // locationPermission is intentionally sampled only when onboarding becomes
     // ready; later updates come from focus/visibility events.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [permissionsReady])
+  }, [permissionsReady, currentUser])
 
   // Track user's current location only after a non-prompting check or explicit
   // gesture confirms access. Fixes stay in the external store so GPS updates
   // do not re-render the full App tree.
   useEffect(() => {
-    if (!permissionsReady || locationPermission === null) return
+    if (!currentUser || !permissionsReady || locationPermission === null) return
     if (locationPermission !== LOCATION_PERMISSION.GRANTED) {
       // The map already has a Dallas default viewport. Keep the GPS store empty
       // so fallback coordinates are never mistaken for a real user fix.
@@ -1074,7 +1122,7 @@ function App() {
       cancelled = true
       stopWatching?.()
     }
-  }, [permissionsReady, locationPermission])
+  }, [permissionsReady, locationPermission, currentUser])
 
   // Load user data (deal pipeline, leads, tasks, notes, skip traced, etc.) when signed in
   useEffect(() => {
@@ -1084,7 +1132,6 @@ function App() {
       fetchLists(getToken).catch(() => []),
     ]).then(([, serverLists]) => {
       setDealPipelineDeals(loadDeals())
-      setClosedDeals(loadClosedDeals())
       const fresh = getSettings()
       setSettings(fresh)
       if (consumeSettingsMigrationPending()) {
@@ -1096,11 +1143,16 @@ function App() {
         const next = updateSettings({ tourCompleted: true }, getToken)
         setSettings(next)
       }
-      if (fresh.notifications?.pushEnabled && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-        subscribeToWebPush(getToken).catch(() => {})
+      // Token refresh only — never request the OS sheet here. The Enable card
+      // (or Settings) owns the first permission prompt after sign-in.
+      if (notificationsReady && fresh.notifications?.pushEnabled) {
+        const webGranted = typeof Notification !== 'undefined' && Notification.permission === 'granted'
+        if (isNativeApp() || webGranted) {
+          subscribeToWebPush(getToken).catch(() => {})
+        }
       }
     })
-  }, [currentUser?.uid, getToken])
+  }, [currentUser?.uid, getToken, notificationsReady])
 
   // Load user lists when signed in
   const refreshLists = useCallback(async () => {
@@ -1131,11 +1183,6 @@ function App() {
     const noticeKey = `teams_list_rights_notice_v1_${currentUser.uid}`
     try {
       if (localStorage.getItem(noticeKey)) return
-      showToast(
-        'Heads up: list collaborators can now add/remove parcels on shared lists. Only owners can rename, re-share, or delete.',
-        'info',
-        10000
-      )
       localStorage.setItem(noticeKey, '1')
     } catch {
       // ignore storage errors
@@ -1210,9 +1257,61 @@ function App() {
   )
 
   const canAccessFeature = useCallback(
-    (featureId) => canAccessTeamFeature(teamMembership, teamMemberFeatures, featureId),
-    [teamMembership, teamMemberFeatures]
+    (featureId) => {
+      const billingKey = BILLING_FEATURE_MAP[featureId]
+      if (billingKey === 'quotes' && !canAccessQuotes) return false
+      if (billingKey === 'forms' && !canAccessForms) return false
+      if (billingKey === 'reports' && !canAccessReports) return false
+      return canAccessTeamFeature(teamMembership, teamMemberFeatures, featureId)
+    },
+    [teamMembership, teamMemberFeatures, canAccessQuotes, canAccessForms, canAccessReports]
   )
+
+  const isTeamAdminViewer = teamMembership?.role === 'admin'
+  const canPublishLivePath =
+    !!teamMembership?.teamId && canAccessTeamFeature(teamMembership, teamMemberFeatures, 'paths')
+
+  useTeamLivePathPublish({
+    enabled: canPublishLivePath,
+    isTracking: isPathTrackingActive,
+    teamId: teamMembership?.teamId || null,
+    getToken,
+    pathTrackerRef,
+    displayName: currentUser?.displayName || currentUser?.email || '',
+  })
+
+  const teamLiveSessions = useTeamLivePaths({
+    enabled: isTeamAdminViewer && !!teamMembership?.teamId,
+    getToken,
+  })
+
+  const fitMapToTeamLivePaths = useCallback(() => {
+    const map = mapInstanceRef.current?.getMap?.() || mapInstanceRef.current
+    if (!map || !teamLiveSessions.length) return
+    let minLng = Infinity
+    let minLat = Infinity
+    let maxLng = -Infinity
+    let maxLat = -Infinity
+    for (const s of teamLiveSessions) {
+      const pts = Array.isArray(s.points) && s.points.length ? s.points : [{ lat: s.lat, lng: s.lng }]
+      for (const p of pts) {
+        if (!Number.isFinite(p?.lat) || !Number.isFinite(p?.lng)) continue
+        minLng = Math.min(minLng, p.lng)
+        maxLng = Math.max(maxLng, p.lng)
+        minLat = Math.min(minLat, p.lat)
+        maxLat = Math.max(maxLat, p.lat)
+      }
+    }
+    if (!Number.isFinite(minLng) || !Number.isFinite(minLat)) return
+    try {
+      map.fitBounds(
+        [[minLng, minLat], [maxLng, maxLat]],
+        { padding: 72, maxZoom: 16, duration: 600 },
+      )
+    } catch {
+      /* ignore */
+    }
+  }, [teamLiveSessions])
 
   const setTourSettingsOpen = useCallback((open) => {
     if (open) nav.openSettings()
@@ -1231,13 +1330,29 @@ function App() {
   )
 
   const guardFeature = useCallback((featureId, action) => {
-    if (!featureId || canAccessFeature(featureId)) {
+    if (!featureId) {
       if (typeof action === 'function') action()
       return true
     }
-    showToast(TEAM_FEATURE_ACCESS_DENIED_MESSAGE, 'warning')
-    return false
-  }, [canAccessFeature])
+    const billingKey = BILLING_FEATURE_MAP[featureId]
+    if (billingKey) {
+      const planOk = billingKey === 'quotes'
+        ? canAccessQuotes
+        : billingKey === 'forms'
+          ? canAccessForms
+          : canAccessReports
+      if (!planOk) {
+        showToast('Upgrade your plan on knockscout.com (Settings → Plan & billing)', 'info')
+        return false
+      }
+    }
+    if (!canAccessTeamFeature(teamMembership, teamMemberFeatures, featureId)) {
+      showToast(TEAM_FEATURE_ACCESS_DENIED_MESSAGE, 'warning')
+      return false
+    }
+    if (typeof action === 'function') action()
+    return true
+  }, [teamMembership, teamMemberFeatures, canAccessQuotes, canAccessForms, canAccessReports])
 
   const requireAuth = useCallback(() => {
     if (authLoading) return false
@@ -1269,6 +1384,8 @@ function App() {
   const handleTogglePathTracking = useCallback(async () => {
     if (isPathTrackingActive) {
       const tracker = pathTrackerRef.current
+      const liveTeamId = teamMembership?.teamId
+      if (liveTeamId) clearLivePath(getToken, liveTeamId)
       if (!tracker) {
         setIsPathTrackingActive(false)
         return
@@ -1312,7 +1429,7 @@ function App() {
       setIsPathTrackingActive(true)
       showToast('Recording path...', 'info')
     }
-  }, [isPathTrackingActive, getToken, refreshPaths, settings.distanceUnit, paths, guardFeature])
+  }, [isPathTrackingActive, getToken, refreshPaths, settings.distanceUnit, paths, guardFeature, teamMembership?.teamId])
 
   const handleDeletePath = useCallback(async (path) => {
     const confirmed = await showConfirm({
@@ -1456,11 +1573,20 @@ function App() {
         return
       }
       const excludeIds = deletedLeadIdsRef.current
+      const serverIds = new Set((next || []).map((l) => String(l.id)))
+      // Ghosts still returned by a stale shard — keep tombstones and retry DELETE.
+      const stillGhosted = [...excludeIds].filter((id) => serverIds.has(id))
+      deletedLeadIdsRef.current = pruneDeletedLeadIds(excludeIds, serverIds)
+      if (stillGhosted.length) {
+        void Promise.allSettled(
+          stillGhosted.map((leadId) => deleteLead(getToken, leadId).catch(() => {})),
+        )
+      }
       setLeads((prev) => {
         mergedLeads = mergeListViewLeads(
           prev.length > 0 ? prev : baseline,
           next,
-          { excludeIds },
+          { excludeIds: deletedLeadIdsRef.current },
         )
         saveLocalLeads(mergedLeads)
         return mergedLeads
@@ -1573,39 +1699,57 @@ function App() {
 
       let migrationDone = false
       try { migrationDone = localStorage.getItem(migrationKey) === '1' } catch { /* ignore */ }
-      if (migrationDone) {
-        setPipelines([])
-        setActivePipelineId(null)
-        return
-      }
 
       const cols = loadColumns()
       const deals = loadDeals()
       const title = loadTitle()
       const hasLocalData = deals.length > 0 || cols.some((c) => (c?.name || '').trim())
 
-      if (!hasLocalData) {
+      // One-time: migrate local deals onto an API pipe, or create a default empty pipe.
+      if (!migrationDone && hasLocalData) {
         try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
+        const migrationPromise = createPipeline(getToken, { title, columns: cols, deals })
+        localPipelineMigrationRef.current = migrationPromise
+        try {
+          const created = await migrationPromise
+          setPipelines([created])
+          setActivePipelineId(created.id)
+          setDealPipelineDeals(created.deals || [])
+        } catch (e) {
+          try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
+          console.warn('Pipeline migration failed:', e.message)
+          setPipelines([])
+          setActivePipelineId(null)
+        } finally {
+          localPipelineMigrationRef.current = null
+        }
+        return
+      }
+
+      // Signed-in with no pipes: create a default API pipe once (no localStorage board).
+      try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
+      const ensureKey = `knockscout_default_pipe_ensured:${currentUser.uid}`
+      let alreadyEnsured = false
+      try { alreadyEnsured = localStorage.getItem(ensureKey) === '1' } catch { /* ignore */ }
+      if (alreadyEnsured) {
         setPipelines([])
         setActivePipelineId(null)
         return
       }
-
-      try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
-      const migrationPromise = createPipeline(getToken, { title, columns: cols, deals })
-      localPipelineMigrationRef.current = migrationPromise
       try {
-        const created = await migrationPromise
+        const created = await createPipeline(getToken, {
+          title: 'Pipes',
+          columns: createDefaultPipelineColumns(),
+          deals: [],
+        })
+        try { localStorage.setItem(ensureKey, '1') } catch { /* ignore */ }
         setPipelines([created])
         setActivePipelineId(created.id)
-        setDealPipelineDeals(created.deals || [])
+        setDealPipelineDeals([])
       } catch (e) {
-        try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
-        console.warn('Pipeline migration failed:', e.message)
+        console.warn('Default pipeline create failed:', e.message)
         setPipelines([])
         setActivePipelineId(null)
-      } finally {
-        localPipelineMigrationRef.current = null
       }
     } catch (error) {
       console.error('Error loading pipelines:', error)
@@ -1647,16 +1791,23 @@ function App() {
 
   useEffect(() => {
     if (currentUser) {
+      setLeadsBootSettled(false)
       const cached = loadLocalLeads()
+      deletedLeadIdsRef.current = loadDeletedLeadIds()
       if (cached.length > 0) {
-        setLeads(cached)
+        const exclude = deletedLeadIdsRef.current
+        setLeads(exclude.size
+          ? cached.filter((l) => !exclude.has(l.id))
+          : cached)
       } else {
         setLeadsLoading(true)
       }
       prefetchAllPanels()
       runLeadsDealsFreshStartMigration()
       refreshPipelines()
-      refreshLeads({ existingLeads: cached })
+      void Promise.resolve(refreshLeads({ existingLeads: cached }))
+        .catch(() => {})
+        .finally(() => setLeadsBootSettled(true))
       refreshTags()
     } else {
       deletedLeadIdsRef.current.clear()
@@ -1665,6 +1816,7 @@ function App() {
       setActivePipelineId(null)
       setLeads([])
       setLeadsLoading(false)
+      setLeadsBootSettled(true)
       setPipelinesLoading(false)
       setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
     }
@@ -1676,11 +1828,33 @@ function App() {
     ;(async () => {
       const result = await runApiPipelinesFreshStartMigration(getToken, pipelines, updatePipeline)
       if (result.migrated) {
-        showToast('Pipes now track Deals linked to Leads. Create a Lead first, then add a Deal to a pipe.', 'info')
         await refreshPipelines()
       }
     })()
   }, [currentUser, pipelines.length, getToken, refreshPipelines])
+
+  // One-time: restore device-local closed_deals archive onto synced pipelines as Won.
+  useEffect(() => {
+    if (!currentUser || pipelines.length === 0) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const result = await restoreClosedDealsToPipelines({
+          getToken,
+          pipelines,
+          updatePipeline,
+          canWritePipeline: (p) => canAddDealsToPipeline(currentUser, p, teams),
+        })
+        if (!cancelled && result.restored > 0) {
+          await refreshPipelines()
+          showToast(`Restored ${result.restored} closed deal${result.restored === 1 ? '' : 's'} to pipes`, 'success')
+        }
+      } catch (e) {
+        console.warn('Closed deals restore failed:', e?.message || e)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [currentUser, pipelines.length, getToken, refreshPipelines, teams])
 
   // Unified task store migration (local + embedded → /api/tasks)
   useEffect(() => {
@@ -1814,7 +1988,7 @@ function App() {
 
   const handleLeadDeleted = useCallback((deletedLeadId) => {
     if (!deletedLeadId) return
-    deletedLeadIdsRef.current.add(deletedLeadId)
+    deletedLeadIdsRef.current = rememberDeletedLeadId(deletedLeadId)
     refreshLeadsGenerationRef.current += 1
     setLeads((prev) => {
       const next = prev.filter((l) => l.id !== deletedLeadId)
@@ -1869,111 +2043,133 @@ function App() {
     }
   }, [leads, pipelines, getToken, leadStatuses, currentUser])
 
-  const handleCreateDeal = useCallback(async (lead, pipelineId, { title, notes, payments, costs, tasks, pendingFiles, customFields } = {}) => {
-    if (!lead?.id) return
-    const pid = pipelineId || activePipelineId
-    if (pipelines.length > 0) {
-      const pipe = pipelines.find((p) => p.id === pid)
-      if (!pipe || !canAddDealsToPipeline(currentUser, pipe, teams)) {
+  const ensureWritablePipeline = useCallback(async (preferredPipelineId = null) => {
+    const eligible = pipelines.filter((p) => canAddDealsToPipeline(currentUser, p, teams))
+    if (preferredPipelineId) {
+      const preferred = eligible.find((p) => p.id === preferredPipelineId)
+      if (preferred) return preferred
+    }
+    if (eligible.length > 0) return eligible[0]
+    if (!currentUser?.uid) return null
+    // Signed-in with no writable pipe: create a default API pipe instead of localStorage.
+    try {
+      const created = await createPipeline(getToken, {
+        title: 'Pipes',
+        columns: createDefaultPipelineColumns(),
+        deals: [],
+      })
+      setPipelines((prev) => [...prev, created])
+      setActivePipelineId(created.id)
+      await refreshPipelines()
+      return created
+    } catch (e) {
+      showToast(e.message || 'Could not create pipeline', 'error')
+      return null
+    }
+  }, [pipelines, currentUser, teams, getToken, refreshPipelines])
+
+  const handleCreateDeal = useCallback(async (lead, pipelineId, { title, notes, payments, costs, tasks, pendingFiles, customFields, openDetail = true } = {}) => {
+    if (!lead?.id) return null
+    let pipe = null
+    let pid = pipelineId || activePipelineId
+    if (pid) {
+      pipe = pipelines.find((p) => p.id === pid)
+      if (pipe && !canAddDealsToPipeline(currentUser, pipe, teams)) {
         showToast('You cannot add deals to this pipeline', 'error')
-        return
+        return null
       }
-      const status = resolveInitialDealStatus(pipe.columns, dealStatuses)
-      const deal = buildDealFromLead(lead, pipe.columns, pid, {
-        title,
-        notes,
-        payments,
-        costs,
-        status,
-        dealStatuses,
-        customFields,
-      })
-      let nextDeals = [...sanitizeDealStatuses(pipe.deals, pipe.columns, dealStatuses), deal]
-      try {
-        await updatePipeline(getToken, pid, { deals: nextDeals })
-        setPipelines((prev) => prev.map((p) => (p.id === pid ? { ...p, deals: nextDeals } : p)))
-        await refreshPipelines()
-
-        let tasksFailed = 0
-        if (Array.isArray(tasks) && tasks.length > 0) {
-          const { created, failed } = await createTasksForDeal({
-            deal,
-            lead,
-            pipeline: pipe,
-            tasks,
-            getToken,
-            apiMode: true,
-          })
-          if (created > 0) await refreshPipelines()
-          tasksFailed = failed
-        }
-
-        let filesFailed = 0
-        const filesToUpload = Array.isArray(pendingFiles) ? pendingFiles.filter(Boolean) : []
-        if (filesToUpload.length > 0) {
-          const uploaded = []
-          for (const file of filesToUpload) {
-            try {
-              const record = await uploadDealFile(getToken, {
-                pipelineId: pid,
-                dealId: deal.id,
-                file,
-                existingFiles: uploaded,
-              })
-              uploaded.push(record)
-            } catch {
-              filesFailed += 1
-            }
-          }
-          if (uploaded.length > 0) {
-            const dealWithFiles = { ...deal, files: uploaded, updatedAt: Date.now() }
-            nextDeals = nextDeals.map((d) => (d.id === deal.id ? dealWithFiles : d))
-            await updatePipeline(getToken, pid, { deals: nextDeals })
-            setPipelines((prev) => prev.map((p) => (p.id === pid ? { ...p, deals: nextDeals } : p)))
-            await refreshPipelines()
-          }
-        }
-
-        setActivePipelineId(pid)
-        nav.openPipes(pid)
-        if (tasksFailed > 0 && filesFailed > 0) {
-          showToast('Deal created but some tasks and files could not be added', 'warning')
-        } else if (tasksFailed > 0) {
-          showToast('Deal created but some tasks could not be added', 'warning')
-        } else if (filesFailed > 0) {
-          showToast('Deal created but some files could not be uploaded', 'warning')
-        } else {
-          showToast('Deal added to pipe', 'success')
-        }
-        await markLeadConvertedAfterDeal(lead, deal)
-      } catch (e) {
-        showToast(e.message || 'Could not create deal', 'error')
-      }
-      return
     }
-    const cols = loadColumns()
-    const deal = buildDealFromLead(lead, cols, null, { title, notes, payments, costs, dealStatuses, customFields })
-    const next = [...loadDeals(), deal]
-    saveDeals(next)
-    setDealPipelineDeals(next)
-    if (Array.isArray(tasks) && tasks.length > 0) {
-      const { failed } = await createTasksForDeal({
-        deal,
-        lead,
-        pipeline: null,
-        tasks,
-        apiMode: false,
-      })
-      if (failed > 0) {
+    if (!pipe) {
+      pipe = await ensureWritablePipeline(pid)
+      pid = pipe?.id || null
+    }
+    if (!pipe || !pid) {
+      showToast('Create or open a pipeline first', 'warning')
+      return null
+    }
+
+    const status = resolveInitialDealStatus(pipe.columns, dealStatuses)
+    const deal = buildDealFromLead(lead, pipe.columns, pid, {
+      title,
+      notes,
+      payments,
+      costs,
+      status,
+      dealStatuses,
+      customFields,
+    })
+    let nextDeals = [...sanitizeDealStatuses(pipe.deals, pipe.columns, dealStatuses), deal]
+    try {
+      await updatePipeline(getToken, pid, { deals: nextDeals })
+      setPipelines((prev) => prev.map((p) => (p.id === pid ? { ...p, deals: nextDeals } : p)))
+      await refreshPipelines()
+
+      let tasksFailed = 0
+      if (Array.isArray(tasks) && tasks.length > 0) {
+        const { created, failed } = await createTasksForDeal({
+          deal,
+          lead,
+          pipeline: pipe,
+          tasks,
+          getToken,
+          apiMode: true,
+        })
+        if (created > 0) await refreshPipelines()
+        tasksFailed = failed
+      }
+
+      let filesFailed = 0
+      const filesToUpload = Array.isArray(pendingFiles) ? pendingFiles.filter(Boolean) : []
+      if (filesToUpload.length > 0) {
+        const uploaded = []
+        for (const file of filesToUpload) {
+          try {
+            const record = await uploadDealFile(getToken, {
+              pipelineId: pid,
+              dealId: deal.id,
+              file,
+              existingFiles: uploaded,
+            })
+            uploaded.push(record)
+          } catch {
+            filesFailed += 1
+          }
+        }
+        if (uploaded.length > 0) {
+          const dealWithFiles = { ...deal, files: uploaded, updatedAt: Date.now() }
+          nextDeals = nextDeals.map((d) => (d.id === deal.id ? dealWithFiles : d))
+          await updatePipeline(getToken, pid, { deals: nextDeals })
+          setPipelines((prev) => prev.map((p) => (p.id === pid ? { ...p, deals: nextDeals } : p)))
+          await refreshPipelines()
+        }
+      }
+
+      setActivePipelineId(pid)
+      if (tasksFailed > 0 && filesFailed > 0) {
+        showToast('Deal created but some tasks and files could not be added', 'warning')
+      } else if (tasksFailed > 0) {
         showToast('Deal created but some tasks could not be added', 'warning')
+      } else if (filesFailed > 0) {
+        showToast('Deal created but some files could not be uploaded', 'warning')
       } else {
-        scheduleUserDataSync()
+        showToast('Deal added to pipe', 'success')
       }
+      await markLeadConvertedAfterDeal(lead, deal)
+      if (openDetail) {
+        // From a lead detail, open deal over the lead (back returns to the lead).
+        // Otherwise open as a normal deals detail frame.
+        if (leadsDetailLeadIdRef.current === lead.id) {
+          nav.openDealFromLead(deal.id, pid)
+        } else {
+          nav.pushDealsDetail(deal.id, pid)
+        }
+      }
+      return { deal, pipelineId: pid }
+    } catch (e) {
+      showToast(e.message || 'Could not create deal', 'error')
+      return null
     }
-    nav.openPipes(activePipelineId)
-    showToast('Deal added to pipe', 'success')
-    await markLeadConvertedAfterDeal(lead, deal)
-  }, [activePipelineId, currentUser, dealStatuses, getToken, pipelines, refreshPipelines, teams, nav, markLeadConvertedAfterDeal])
+  }, [activePipelineId, currentUser, dealStatuses, getToken, pipelines, refreshPipelines, teams, nav, markLeadConvertedAfterDeal, ensureWritablePipeline])
 
   const dealTemplateNestedOverlay =
     isDealPipelineOpen || isLeadsPanelOpen || isDealsPanelOpen
@@ -1989,13 +2185,52 @@ function App() {
     }
     guardFeature('deals', () => {
       const eligible = pipelines.filter((p) => canAddDealsToPipeline(currentUser, p, teams))
+      // One-tap: lead already chosen and exactly one writable pipe.
+      // Accept { leadId }, a lead object ({ id, address, … }), or pipelineId-only.
+      const looksLikeLead = !!(
+        prefill?.id
+        && !prefill?.dealId
+        && (prefill.leadId == null)
+        && (prefill.address !== undefined || prefill.parcelId !== undefined || prefill.status !== undefined || prefill.firstName !== undefined)
+      )
+      const leadId = prefill?.leadId || (looksLikeLead ? prefill.id : null)
+      const resolvedLead = leadId
+        ? (leads.find((l) => l.id === leadId) || (looksLikeLead ? prefill : null))
+        : null
+      const preferredPipe = prefill?.pipelineId
+      const writable = preferredPipe
+        ? eligible.filter((p) => p.id === preferredPipe)
+        : eligible
+
+      if (resolvedLead?.id && writable.length === 1) {
+        void (async () => {
+          setCreateDealSaving(true)
+          try {
+            await handleCreateDeal(resolvedLead, writable[0].id, {
+              title: prefill?.title,
+              notes: prefill?.notes,
+              payments: prefill?.payments,
+              costs: prefill?.costs,
+              tasks: prefill?.tasks,
+              customFields: prefill?.customFields,
+            })
+          } finally {
+            setCreateDealSaving(false)
+          }
+        })()
+        return
+      }
+
       if (pipelines.length > 0 && eligible.length === 0) {
         showToast('Create or open a pipeline first', 'warning')
         return
       }
-      nav.pushModal({ type: 'createDeal', prefill })
+      const dialogPrefill = resolvedLead?.id
+        ? { ...prefill, leadId: resolvedLead.id }
+        : prefill
+      nav.pushModal({ type: 'createDeal', prefill: dialogPrefill })
     })
-  }, [currentUser, pipelines, teams, nav, guardFeature])
+  }, [currentUser, pipelines, teams, nav, guardFeature, leads, handleCreateDeal])
 
   const handleActionBarMenuChange = useCallback((valueOrFn) => {
     const next = typeof valueOrFn === 'function' ? valueOrFn(showMenu) : valueOrFn
@@ -2018,14 +2253,6 @@ function App() {
     nav.pushModal({ type: 'dealTemplatesManager' })
   }, [nav])
 
-  const handleCreateDealRequest = useCallback((lead, preferredPipelineId) => {
-    if (!lead) return
-    openCreateDealDialog({
-      leadId: lead.id,
-      pipelineId: preferredPipelineId || undefined,
-    })
-  }, [openCreateDealDialog])
-
   const handleCreateDealSubmit = useCallback(async ({ title, notes, leadId, pipelineId, payments, costs, tasks, pendingFiles, customFields }) => {
     const lead = leads.find((l) => l.id === leadId)
     if (!lead) {
@@ -2041,61 +2268,23 @@ function App() {
     }
   }, [leads, handleCreateDeal, nav])
 
-  const archiveAndRemoveDeal = useCallback(async (deal, pipelineOrId) => {
-    if (!deal) return false
-    const pipelineId = resolvePipelineId(pipelineOrId)
-    const apiPipeline = pipelineId ? pipelines.find((p) => p.id === pipelineId) : null
-    const leadRecord = leads.find((l) => l.id === deal.leadId) || null
-    const pipelineSnapshot = apiPipeline
-      ? { id: apiPipeline.id, title: apiPipeline.title || 'Pipes', isLocal: false, columns: apiPipeline.columns || [] }
-      : { id: '_local', title: loadTitle(), isLocal: true, columns: loadColumns() }
-
-    const now = Date.now()
-    const cum = { ...(deal.cumulativeTimeByStatus || {}) }
-    const entered = deal.statusEnteredAt ?? deal.createdAt
-    if (deal.status && entered) {
-      cum[deal.status] = (cum[deal.status] || 0) + Math.max(0, now - entered)
+  /** Create a slim deal for a quote's lead and PATCH the quote with dealId/pipelineId. */
+  const handleEnsureDealForQuote = useCallback(async (quote) => {
+    if (!quote?.id || !quote?.leadId) return null
+    if (quote.dealId && quote.pipelineId) return quote
+    const lead = leads.find((l) => l.id === quote.leadId)
+    if (!lead) {
+      showToast('Lead not found for this quote', 'error')
+      return null
     }
-
-    try {
-      if (apiPipeline) {
-        const remaining = (apiPipeline.deals || []).filter((d) => d.id !== deal.id)
-        await updatePipeline(getToken, apiPipeline.id, { deals: remaining })
-        setPipelines((prev) => prev.map((p) => (p.id === apiPipeline.id ? { ...p, deals: remaining } : p)))
-        await refreshPipelines()
-      } else {
-        const remaining = loadDeals().filter((d) => d.id !== deal.id)
-        saveDeals(remaining)
-        setDealPipelineDeals(remaining)
-      }
-
-      addClosedDeal(buildClosedDealRecord({
-        deal: { ...deal, cumulativeTimeByStatus: cum },
-        lead: leadRecord,
-        pipeline: pipelineSnapshot,
-        stageTime: cum,
-      }))
-      setClosedDeals(loadClosedDeals())
-    } catch (e) {
-      showToast(e.message || 'Could not close deal', 'error')
-      return false
-    }
-    scheduleUserDataSync(getToken)
-    return true
-  }, [getToken, leads, pipelines, refreshPipelines])
-
-  const handleCloseDeal = useCallback(async (deal, pipelineOrId) => {
-    if (!deal) return false
-    const confirmed = await showConfirm(
-      'This deal will be archived and removed from the pipeline.',
-      'Close Deal',
-      { detail: deal.title || deal.leadAddress || 'Deal', confirmText: 'Close Deal' }
-    )
-    if (!confirmed) return false
-    const ok = await archiveAndRemoveDeal(deal, pipelineOrId)
-    if (ok) showToast('Deal closed and archived', 'success')
-    return ok
-  }, [archiveAndRemoveDeal])
+    const created = await handleCreateDeal(lead, quote.pipelineId || null, { openDetail: false })
+    if (!created?.deal?.id || !created?.pipelineId) return null
+    const updated = await updateQuote(getToken, quote.id, {
+      dealId: created.deal.id,
+      pipelineId: created.pipelineId,
+    })
+    return updated
+  }, [leads, handleCreateDeal, getToken])
 
   const handleRemoveDeal = useCallback(async (deal, pipelineOrId) => {
     if (!deal) return false
@@ -2109,16 +2298,14 @@ function App() {
     const pipelineId = resolvePipelineId(pipelineOrId)
     try {
       const apiPipeline = pipelineId ? pipelines.find((p) => p.id === pipelineId) : null
-      if (apiPipeline) {
-        const remaining = (apiPipeline.deals || []).filter((d) => d.id !== deal.id)
-        await updatePipeline(getToken, apiPipeline.id, { deals: remaining })
-        setPipelines((prev) => prev.map((p) => (p.id === apiPipeline.id ? { ...p, deals: remaining } : p)))
-        await refreshPipelines()
-      } else {
-        const remaining = loadDeals().filter((d) => d.id !== deal.id)
-        saveDeals(remaining)
-        setDealPipelineDeals(remaining)
+      if (!apiPipeline) {
+        showToast('Pipeline not found', 'error')
+        return false
       }
+      const remaining = (apiPipeline.deals || []).filter((d) => d.id !== deal.id)
+      await updatePipeline(getToken, apiPipeline.id, { deals: remaining })
+      setPipelines((prev) => prev.map((p) => (p.id === apiPipeline.id ? { ...p, deals: remaining } : p)))
+      await refreshPipelines()
       showToast('Deal removed', 'success')
       return true
     } catch (e) {
@@ -2175,27 +2362,26 @@ function App() {
 
   const handleDealUpdate = useCallback(async (updatedDeal, pipelineOrId) => {
     const pid = resolvePipelineId(pipelineOrId) || activePipelineId
-    if (pipelines.length > 0 && pid) {
-      const pipe = pipelines.find((p) => p.id === pid)
-      if (!pipe) return
-      const prevDeal = (pipe.deals || []).find((d) => d.id === updatedDeal.id)
-      const deals = (pipe.deals || []).map((d) => (d.id === updatedDeal.id ? updatedDeal : d))
-      setPipelines((prev) => prev.map((p) => (p.id === pid ? { ...p, deals } : p)))
-      if (prevDeal && isPhotosOnlyEntityChange(prevDeal, updatedDeal)) return
-      try {
-        await updatePipeline(getToken, pid, { deals })
-      } catch (e) {
-        showToast(e.message || 'Failed to update deal', 'error')
-      }
+    if (!pid || pipelines.length === 0) {
+      showToast('No pipeline available to update this deal', 'error')
       return
     }
-    const next = loadDeals().map((d) => (d.id === updatedDeal.id ? updatedDeal : d))
-    saveDeals(next)
-    setDealPipelineDeals(next)
+    const pipe = pipelines.find((p) => p.id === pid)
+    if (!pipe) return
+    const prevDeal = (pipe.deals || []).find((d) => d.id === updatedDeal.id)
+    const deals = (pipe.deals || []).map((d) => (d.id === updatedDeal.id ? updatedDeal : d))
+    setPipelines((prev) => prev.map((p) => (p.id === pid ? { ...p, deals } : p)))
+    if (prevDeal && isPhotosOnlyEntityChange(prevDeal, updatedDeal)) return
+    try {
+      await updatePipeline(getToken, pid, { deals })
+    } catch (e) {
+      showToast(e.message || 'Failed to update deal', 'error')
+    }
   }, [activePipelineId, getToken, pipelines])
 
-  // Background polling for skip trace jobs
+  // Background polling for skip trace jobs (web only — disabled on App Store / native)
   useEffect(() => {
+    if (!skipTracingAvailable) return undefined
     // Clean up old jobs on mount
     cleanupOldJobs()
     scheduleUserDataSync(getToken)
@@ -2223,7 +2409,7 @@ function App() {
           })
           if (payload) parcels.push(payload)
         }
-        if (!parcels.length) throw new Error('No valid skip trace requests in job')
+        if (!parcels.length) throw new Error('No valid contact lookup requests in job')
 
         const result = await skipTraceParcels(parcels, getToken)
         const results = result.results || []
@@ -2245,8 +2431,7 @@ function App() {
             return next
           })
           
-          showToast(`Skip trace completed for "${job.listName}", but no contact information was found.`, 'warning')
-          notifySkipTraceEvent(job.listName, 'no contact information was found')
+          showToast(`No contact info found for "${job.listName}".`, 'warning')
           return
         }
 
@@ -2412,8 +2597,7 @@ function App() {
         // Show success notification
         const matchedCount = resultsWithParcelIds.length
         const totalRequested = job.parcelsToTrace.length
-        showToast(`✅ Skip trace completed for "${job.listName}": ${matchedCount} of ${totalRequested} parcel${totalRequested > 1 ? 's' : ''} found!`, 'success', 8000)
-        notifySkipTraceEvent(job.listName, `${matchedCount} of ${totalRequested} parcel${totalRequested > 1 ? 's' : ''} found`)
+        showToast(`Contacts found for "${job.listName}": ${matchedCount} of ${totalRequested} parcel${totalRequested > 1 ? 's' : ''}.`, 'success', 8000)
 
       } catch (error) {
         console.error(`Error processing skip trace job ${job.jobId}:`, error)
@@ -2431,8 +2615,7 @@ function App() {
           return next
         })
         
-        showToast(`❌ Skip trace failed for "${job.listName}": ${error.message}`, 'error', 8000)
-        notifySkipTraceEvent(job.listName, error.message, { failed: true })
+        showToast(`Contact lookup failed for "${job.listName}": ${error.message}`, 'error', 8000)
       }
     }
 
@@ -2455,7 +2638,7 @@ function App() {
     return () => {
       clearInterval(pollInterval)
     }
-  }, [lists, getToken, currentUser, canAccessFeature, leads, refreshLeads])
+  }, [lists, getToken, currentUser, canAccessFeature, leads, refreshLeads, skipTracingAvailable])
 
 
   const handleSharePipeline = useCallback(async (pipelineId, sharedWith) => {
@@ -2655,12 +2838,18 @@ function App() {
     const tileParcelId = eventParcelId || tileProperties.PROP_ID || `${latlng.lat.toFixed(6)}-${latlng.lng.toFixed(6)}`
     const requestId = tileParcelId
     currentPopupRef.current = requestId
+    // Click is always on the fill; vertex-average centroids can sit in the street
+    // (Burleson) and make WMS GetFeatureInfo return nothing.
+    const clickPoint = { lat: latlng.lat, lng: latlng.lng }
     const parcelCenter = resolveParcelCenter({ latlng, properties: tileProperties, geometry })
-      ?? { lat: latlng.lat, lng: latlng.lng }
+      ?? clickPoint
 
     const tileDisplay = resolveParcelDisplayAddress(tileProperties)
     const hasStreet = tileDisplay.hasStreetAddress
-    const needsEnrichment = !tileHasOwnerName(tileProperties)
+    const needsEnrichment = tileNeedsAssessorEnrichment(tileProperties)
+    const lookupLrid = normalizeParcelLookupLrid(
+      event.lrid || tileProperties.lrid || tileProperties.PROP_ID || '',
+    )
     const buildTileParcelData = () => ({
       id: tileParcelId,
       properties: tileProperties,
@@ -2691,9 +2880,9 @@ function App() {
       const controller = new AbortController()
       parcelFetchAbortRef.current = controller
       fetchLandRecordsParcel({
-        lat: parcelCenter.lat,
-        lng: parcelCenter.lng,
-        lrid: event.lrid || tileProperties.lrid || '',
+        lat: clickPoint.lat,
+        lng: clickPoint.lng,
+        lrid: lookupLrid,
         signal: controller.signal,
       }).then((result) => {
         if (controller.signal.aborted || currentPopupRef.current !== requestId) return
@@ -2786,20 +2975,19 @@ function App() {
       })
     } else {
       nav.clearMapOverlays()
-      const featureStateId = event.lrid || tileProperties.lrid || tileParcelId
+      const featureStateId = lookupLrid || event.lrid || tileProperties.lrid || tileParcelId
       parcelLayerRef.current?.applyClickedHighlight?.(featureStateId, tileParcelId)
 
-      let pendingParcelData = buildTileParcelData()
-      let recentered = false
+      const initialParcel = buildTileParcelData()
+      // Show tile attrs immediately; enrichment patches owner / OO / beds in place.
+      presentParcelOnMap(initialParcel)
 
-      const presentWhenCentered = (data) => {
-        if (currentPopupRef.current !== requestId || !data) return
-        pendingParcelData = data
-        if (!recentered) return
-        presentParcelOnMap(data)
+      if (needsEnrichment) {
+        loadLandRecordsParcel((parcelData) => {
+          if (currentPopupRef.current !== requestId || !parcelData) return
+          presentParcelOnMap(parcelData)
+        })
       }
-
-      if (needsEnrichment) loadLandRecordsParcel(presentWhenCentered)
 
       if (parcelRecenterTimerRef.current) clearTimeout(parcelRecenterTimerRef.current)
       centerMapOnParcel({
@@ -2808,9 +2996,7 @@ function App() {
         duration: 500,
         mode: 'ease',
         onComplete: () => {
-          recentered = true
           parcelLayerRef.current?.reapplyClickedHighlight?.()
-          presentWhenCentered(pendingParcelData)
         },
       })
     }
@@ -3166,13 +3352,23 @@ function App() {
 
   const handleOpenTaskInDealPipeline = useCallback(({ pipelineId, dealId, mode }) => {
     if (!guardFeature('tasks')) return
+    const pid = pipelineId || activePipelineId
     if (mode === 'api' && pipelineId) setActivePipelineId(pipelineId)
-    nav.openTaskInPipes(pipelineId || activePipelineId, dealId)
+    if (!dealId) {
+      setDealsInitialViewMode('board')
+      nav.openDeals()
+      return
+    }
+    setDealsInitialViewMode('board')
+    nav.pushDealsDetail(dealId, pid)
   }, [nav, activePipelineId, guardFeature])
 
-  const openDealsPanel = useCallback(() => {
+  const openDealsPanel = useCallback((opts = {}) => {
     if (!requireAuth()) return
-    guardFeature('deals', () => nav.openDeals())
+    guardFeature('deals', () => {
+      setDealsInitialViewMode(opts.viewMode === 'board' ? 'board' : 'list')
+      nav.openDeals()
+    })
   }, [requireAuth, guardFeature, nav])
 
   const handlePhoneClick = useCallback((phone, parcelData, leadId = null) => {
@@ -3305,9 +3501,9 @@ function App() {
   }, [currentUser, authLoading, nav, guardFeature])
 
   const openDealPipeline = useCallback(() => {
-    if (!requireAuth()) return
-    guardFeature('pipes', () => nav.openPipes(activePipelineId))
-  }, [requireAuth, guardFeature, nav, activePipelineId])
+    // Pipes board folded into Deals — open Deals in board mode.
+    openDealsPanel({ viewMode: 'board' })
+  }, [openDealsPanel])
 
   const openTasks = useCallback(() => {
     if (!requireAuth()) return
@@ -3350,8 +3546,11 @@ function App() {
     guardFeature('quotes', () => nav.openQuotes())
   }, [requireAuth, guardFeature, nav])
 
-  const openPhotoModeForLead = useCallback((lead, { parcelId = null, addressLabel = '', autoCamera = false } = {}) => {
+  const openPhotoModeForLead = useCallback((lead, { parcelId = null, addressLabel = '', autoCamera = false, permissionPromise = null } = {}) => {
     if (!lead?.id) return
+    photoModePermissionRef.current = autoCamera
+      ? (permissionPromise || beginNativeCameraPermissionRequest())
+      : null
     setPhotoModeLead(lead)
     setPhotoModeParcelId(parcelId || lead.parcelId || null)
     setPhotoModeAddress(addressLabel || '')
@@ -3359,6 +3558,7 @@ function App() {
   }, [])
 
   const closePhotoMode = useCallback(() => {
+    photoModePermissionRef.current = null
     setPhotoModeLead(null)
     setPhotoModeParcelId(null)
     setPhotoModeAddress('')
@@ -3386,8 +3586,11 @@ function App() {
     ))
   }, [])
 
-  const openPhotoModeForDraftParcel = useCallback((parcelData, { autoCamera = false } = {}) => {
+  const openPhotoModeForDraftParcel = useCallback((parcelData, { autoCamera = false, permissionPromise = null } = {}) => {
     if (!parcelData) return
+    photoModePermissionRef.current = autoCamera
+      ? (permissionPromise || beginNativeCameraPermissionRequest())
+      : null
     const pid = resolveParcelId(parcelData) || parcelData.id || null
     // Quick Photo Mode can land on a point with no assessor parcel record — still
     // allow starting a lead as long as we have a usable address (manual entry or
@@ -3404,7 +3607,9 @@ function App() {
   const beginPhotoCapture = useCallback((opts = {}) => {
     if (!requireAuth()) return
     guardFeature('photos', () => {
+      handleCloseParcelPopup()
       const { parcelData, lead, autoCamera = false, forceNewLead = false } = opts
+      const permissionPromise = autoCamera ? beginNativeCameraPermissionRequest() : null
       // forceNewLead only disables GPS-proximity matching so a nearby wrong lead
       // is not reused. Parcel-ID matches must still win — duplicate leads per
       // parcel are not allowed, and photo mode should attach to the existing one.
@@ -3414,6 +3619,7 @@ function App() {
           parcelId: parcelData ? (resolveParcelId(parcelData) || parcelData.id) : lead.parcelId,
           addressLabel: parcelData?.address || popupData?.address || '',
           autoCamera,
+          permissionPromise,
         })
         return
       }
@@ -3424,10 +3630,11 @@ function App() {
             parcelId: resolveParcelId(parcelData) || parcelData.id,
             addressLabel: parcelData.address || popupData?.address || '',
             autoCamera,
+            permissionPromise,
           })
           return
         }
-        guardFeature('leads', () => openPhotoModeForDraftParcel(parcelData, { autoCamera }))
+        guardFeature('leads', () => openPhotoModeForDraftParcel(parcelData, { autoCamera, permissionPromise }))
         return
       }
       const parcelId = opts.parcelId || null
@@ -3438,6 +3645,7 @@ function App() {
             parcelId,
             addressLabel: popupData?.address || '',
             autoCamera,
+            permissionPromise,
           })
           return
         }
@@ -3446,7 +3654,7 @@ function App() {
       setPhotoPickerAddress(popupData?.address || '')
       setPhotoPickerOpen(true)
     })
-  }, [requireAuth, guardFeature, leads, openPhotoModeForLead, openPhotoModeForDraftParcel, popupData])
+  }, [requireAuth, guardFeature, leads, openPhotoModeForLead, openPhotoModeForDraftParcel, popupData, handleCloseParcelPopup])
 
   const handleParcelPhotos = useCallback(() => {
     if (!clickedParcelData) return
@@ -3639,6 +3847,19 @@ function App() {
       setSelectedListIds((prev) => (prev.includes(result.listId) ? prev : [...prev, result.listId].slice(0, 20)))
     }
   }, [nav, feedCtx, canAccessFeature])
+
+  useEffect(() => {
+    if (!isNativeApp()) return undefined
+    setNativePushActionHandler(handleNotificationNavigate)
+    const onCustom = (ev) => {
+      if (ev?.detail) handleNotificationNavigate(ev.detail)
+    }
+    window.addEventListener('knockscout:notification-click', onCustom)
+    return () => {
+      setNativePushActionHandler(null)
+      window.removeEventListener('knockscout:notification-click', onCustom)
+    }
+  }, [handleNotificationNavigate])
 
   const handleActivityNavigate = useCallback((data) => {
     const featureId = featureIdForFeedNav(data)
@@ -3913,6 +4134,9 @@ function App() {
 
   // Handle skip tracing a single parcel (from popup or list)
   const handleSkipTraceParcel = useCallback(async (parcelData) => {
+    if (!skipTracingAvailable) {
+      return
+    }
     if (!parcelData) {
       showToast('No parcel selected', 'error')
       return
@@ -3936,7 +4160,7 @@ function App() {
 
     // Check if already in progress
     if (skipTracingInProgress.has(parcelId)) {
-      showToast('Skip trace already in progress for this parcel', 'info')
+      showToast('Contact lookup already in progress for this parcel', 'info')
       return
     }
 
@@ -3949,7 +4173,7 @@ function App() {
       // Mark as in progress
       setSkipTracingInProgress(prev => new Set(prev).add(parcelId))
 
-      showToast(isRefresh ? 'Refreshing contact info...' : 'Starting skip trace...', 'info', 2000)
+      showToast(isRefresh ? 'Refreshing contact info…' : 'Looking up contacts…', 'info', 2000)
 
       const result = await skipTraceParcels([requestParcel], getToken)
       
@@ -3964,7 +4188,7 @@ function App() {
         results = result.results || []
       } else {
         // Asynchronous job - poll for results
-        showToast('Skip trace submitted. Waiting for results...', 'info', 5000)
+        showToast('Looking up contacts…', 'info', 5000)
         
         // Poll for results (with timeout)
         // Use longer timeout on mobile to account for slower networks and background throttling
@@ -3976,9 +4200,8 @@ function App() {
       }
       
       if (results.length === 0) {
-        console.warn('Skip trace completed but returned no results. This may mean no contact information was found for this parcel.')
-        showToast('Skip trace completed, but no contact information was found for this parcel.', 'warning')
-        notifySkipTraceEvent(requestParcel.address || parcelId, 'no contact information found')
+        console.warn('Contact lookup returned no results for this parcel.')
+        showToast('No contact information was found for this parcel.', 'warning')
         return
       }
 
@@ -3987,9 +4210,8 @@ function App() {
       // Surface per-parcel errors from the provider (e.g. 403 Forbidden, network
       // errors) instead of silently saving an empty record and showing "Success!".
       if (contactInfo.error) {
-        console.error('Skip trace provider error:', contactInfo.error)
-        showToast(`Skip trace failed: ${contactInfo.error}`, 'error', 8000)
-        notifySkipTraceEvent(requestParcel.address || parcelId, contactInfo.error, { failed: true })
+        console.error('Contact lookup provider error:', contactInfo.error)
+        showToast(`Contact lookup failed: ${contactInfo.error}`, 'error', 8000)
         return
       }
 
@@ -4008,7 +4230,7 @@ function App() {
         if (hasInvalidAddress) {
           message = 'Trestle could not validate this mailing address. Double-check the street number, street name, city, state, and zip for this parcel.'
         } else if (hasMissingInput) {
-          message = 'Skip trace request was missing required address fields (need street, city, state, zip).'
+          message = 'Contact lookup needs a full mailing address (street, city, state, zip).'
         } else {
           const warn = warnings.length ? ` (${warnings.join(', ')})` : ''
           message = `No contact info found for this parcel${warn}.`
@@ -4019,7 +4241,6 @@ function App() {
         console.warn('[skipTrace] parcel props keys:', Object.keys(parcelData?.properties || {}))
         console.warn('[skipTrace] full contactInfo:', JSON.stringify(contactInfo, null, 2))
         showToast(message, 'warning', 7000)
-        notifySkipTraceEvent(requestParcel.address || parcelId, message)
         return
       }
       
@@ -4064,14 +4285,13 @@ function App() {
         skipTraceData: saved,
       })
 
-      let successMessage = isRefresh ? 'Contact info refreshed!' : 'Skip trace completed successfully!'
+      let successMessage = isRefresh ? 'Contact info refreshed' : 'Contacts found'
       if (leadOutcome?.action === 'created') {
-        successMessage = 'Skip trace complete — lead created with contact info'
+        successMessage = 'Contacts found — lead created'
       } else if (leadOutcome?.action === 'updated') {
-        successMessage = 'Skip trace complete — contacts added to lead'
+        successMessage = 'Contacts added to lead'
       }
       showToast(successMessage, 'success')
-      notifySkipTraceEvent(requestParcel.address || parcelId, isRefresh ? 'contact info refreshed' : 'contacts found')
       
       // Update clicked parcel data if it's the current parcel (for both map popup and list)
       if (clickedParcelData && clickedParcelData.id === parcelId) {
@@ -4087,9 +4307,8 @@ function App() {
         openParcelPopup({ ...clickedParcelData, id: parcelId })
       }
     } catch (error) {
-      console.error('Skip trace error:', error)
-      showToast(`Skip trace failed: ${error.message}`, 'error')
-      notifySkipTraceEvent(parcelId, error.message, { failed: true })
+      console.error('Contact lookup error:', error)
+      showToast(`Contact lookup failed: ${error.message}`, 'error')
     } finally {
       setSkipTracingInProgress(prev => {
         const next = new Set(prev)
@@ -4097,7 +4316,7 @@ function App() {
         return next
       })
     }
-  }, [clickedParcelData, clickedParcelId, skipTracingInProgress, lists, isParcelALeadCheck, openParcelPopup, isParcelDetailsOpen, nav, authLoading, currentUser, getToken, syncSkipTraceToLeads])
+  }, [clickedParcelData, clickedParcelId, skipTracingInProgress, lists, isParcelALeadCheck, openParcelPopup, isParcelDetailsOpen, nav, authLoading, currentUser, getToken, syncSkipTraceToLeads, skipTracingAvailable])
 
   // After offline outbox flushes, refresh server-backed collections so temp IDs
   // are replaced with real ones.
@@ -4117,12 +4336,17 @@ function App() {
     <PhotoUploadProvider getToken={getToken} onEntityUpdated={handlePhotoEntityUpdated}>
     <AppLoadingScreen
       active={showAppLoading}
+      hold={!bootAppReady}
       message={appLoadingMessage}
       onVisibleChange={setBootSplashVisible}
     />
     <OfflineBanner />
     <div style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', minHeight: 'var(--vw-height, 100vh)' }}>
-      {!permissionsReady && (
+      {shouldShowLocationOnboarding({
+        currentUser,
+        permissionsReady,
+        bootSplashVisible,
+      }) && (
         <PermissionPrompt onComplete={({ orientationGranted, locationState, position }) => {
           if (position) {
             setCurrentUserLocation({
@@ -4142,10 +4366,24 @@ function App() {
           }
         }} />
       )}
-      {permissionsReady && (!currentUser || settings.tourCompleted) && (
-        <NotificationPrompt getToken={getToken} />
+      {shouldShowNotificationOnboarding({
+        currentUser,
+        permissionsReady,
+        notificationsReady,
+        bootSplashVisible,
+      }) && (
+        <NotificationPrompt
+          getToken={getToken}
+          onComplete={() => setNotificationsReady(true)}
+        />
       )}
-      {currentUser && permissionsReady && !settings.tourCompleted && (
+      {shouldShowWelcomeTour({
+        currentUser,
+        permissionsReady,
+        notificationsReady,
+        tourCompleted: settings.tourCompleted,
+        bootSplashVisible,
+      }) && (
         <WelcomeTour
           onComplete={() => handleSettingsChange({ tourCompleted: true })}
           onStepChange={handleTourStepChange}
@@ -4239,6 +4477,9 @@ function App() {
             selectedListIds={selectedListIds}
             lists={lists}
             leadParcelColors={leadParcelColors}
+            leads={leads}
+            leadStatuses={leadStatuses}
+            dealCountByLead={dealCountByLead}
             boundaryColor={settings.parcelBoundaryColor}
             boundaryOpacity={settings.parcelBoundaryOpacity}
             onLayerReady={(layerFunctions) => {
@@ -4261,7 +4502,9 @@ function App() {
             pathColorMap={pathColorMap}
             smoothingLevel={settings.pathSmoothing}
           />
+          {isTeamAdminViewer ? <TeamLivePathsLayer sessions={teamLiveSessions} /> : null}
           <LocationMarker />
+          <HailStormBasemapDim active={!!selectedHailEvent} />
           <HailStormOverlay tileUrl={hailStormTimeline.tileUrl} />
           {selectedHailEvent && hailParcelCoords ? (
             <HailStormMapMarkers
@@ -4296,6 +4539,17 @@ function App() {
         isLead={popupData ? isParcelALeadCheck(clickedParcelData || popupData) : false}
       />
 
+      {isTeamAdminViewer && teamLiveSessions.length > 0 ? (
+        <button
+          type="button"
+          className="team-live-paths-chip"
+          onClick={fitMapToTeamLivePaths}
+          title="Show all teammates currently recording a path"
+        >
+          {teamLiveSessions.length} live
+        </button>
+      ) : null}
+
       <AddressSearch
         onLocationFound={(location) => {
           showToast(`Navigated to: ${location.address}`, 'success')
@@ -4321,7 +4575,7 @@ function App() {
           }, 1500) // Wait 1.5 seconds for map to center and parcels to load
         }}
         mapInstanceRef={mapInstanceRef}
-        onCloseParcelPopup={() => nav.clearMapOverlays()}
+        onCloseParcelPopup={handleCloseParcelPopup}
         onToggleMultiSelect={handleToggleMultiSelect}
         isMultiSelectActive={isMultiSelectActive}
         multiSelectParcelCount={selectedParcels.size}
@@ -4386,7 +4640,7 @@ function App() {
         locationPermission={locationPermission}
         onToggleCompass={handleToggleCompass}
         isCompassActive={isCompassActive}
-        onCloseParcelPopup={() => nav.clearMapOverlays()}
+        onCloseParcelPopup={handleCloseParcelPopup}
         onQuickPhotoMode={beginQuickPhotoCapture}
         faded={isMapSearchOpen}
       />
@@ -4465,7 +4719,7 @@ function App() {
         getToken={getToken}
         tagRegistry={tagRegistry}
         onRefreshTags={(tag) => upsertRegistryTag('lists', tag)}
-        onOpenSkipTraced={() => nav.openSkipTraced()}
+        onOpenSkipTraced={skipTracingAvailable ? () => nav.openSkipTraced() : undefined}
       />
 
       <ParcelListPanel
@@ -4479,7 +4733,7 @@ function App() {
         onRemoveParcel={handleRemoveParcelFromList}
         onOpenParcelDetails={handleOpenParcelDetails}
         onPhoneClick={handlePhoneClick}
-        onSkipTraceParcel={handleSkipTraceParcel}
+        onSkipTraceParcel={skipTracingAvailable ? handleSkipTraceParcel : undefined}
         onConvertToLead={handleConvertToLead}
         isParcelALead={isParcelALeadCheck}
         onExportList={handleExportList}
@@ -4504,7 +4758,9 @@ function App() {
             hasSkipTraced: isParcelSkipTraced(clickedParcelData),
           } : popupData}
           isLead={clickedParcelData ? isParcelALeadCheck(clickedParcelData) : false}
-          onSkipTrace={() => { if (clickedParcelData) handleSkipTraceParcel(clickedParcelData) }}
+          onSkipTrace={skipTracingAvailable
+            ? () => { if (clickedParcelData) handleSkipTraceParcel(clickedParcelData) }
+            : undefined}
           onAddToList={() => beginAddParcelToList(clickedParcelData)}
           onConvertToLead={() => { if (clickedParcelData) handleConvertToLead(clickedParcelData) }}
           onViewLead={() => { if (clickedParcelData) handleViewLeadFromParcel(clickedParcelData) }}
@@ -4530,11 +4786,13 @@ function App() {
         getModalPortalContainer() || document.body
       )}
 
-      <SkipTracedListPanel
-        isOpen={isSkipTracedListPanelOpen}
-        onClose={() => nav.pop()}
-        onOpenParcelDetails={handleOpenParcelDetails}
-      />
+      {skipTracingAvailable && (
+        <SkipTracedListPanel
+          isOpen={isSkipTracedListPanelOpen}
+          onClose={() => nav.pop()}
+          onOpenParcelDetails={handleOpenParcelDetails}
+        />
+      )}
 
       {dealPipelineMounted && dealPipelineReady && (
       <Suspense fallback={null}>
@@ -4603,11 +4861,10 @@ function App() {
         onEmailClick={handleEmailClick}
         onPhoneClick={handlePhoneClick}
         onTextClick={handleTextClick}
-        onSkipTraceParcel={handleSkipTraceParcel}
+        onSkipTraceParcel={skipTracingAvailable ? handleSkipTraceParcel : undefined}
         skipTracingInProgress={skipTracingInProgress}
         onOpenScheduleAtDate={(ts) => openScheduleAtDate(ts)}
         onGoToParcelOnMap={handleGoToParcelOnMap}
-        onRequestCloseDeal={handleCloseDeal}
         onRequestRemoveDeal={handleRemoveDeal}
         onRequestMoveDeal={handleRequestMoveDeal}
         onLeadsChange={applyLocalLeadList}
@@ -4647,6 +4904,9 @@ function App() {
         onOpenScheduleLead={(leadId) => {
           guardFeature('leads', () => nav.openLeadDetailFromSchedule(leadId))
         }}
+        onOpenDeal={(dealId, pipelineId) => {
+          guardFeature('deals', () => nav.openDealDetailFromSchedule(dealId, pipelineId))
+        }}
         leads={leads}
         pipelines={pipelines}
         activePipelineId={activePipelineId}
@@ -4657,7 +4917,7 @@ function App() {
         onEmailClick={handleEmailClick}
         onPhoneClick={handlePhoneClick}
         onTextClick={handleTextClick}
-        onSkipTraceParcel={handleSkipTraceParcel}
+        onSkipTraceParcel={skipTracingAvailable ? handleSkipTraceParcel : undefined}
         skipTracingInProgress={skipTracingInProgress}
         onGoToParcelOnMap={handleGoToParcelOnMap}
         getToken={getToken}
@@ -4838,6 +5098,7 @@ function App() {
             canSeeDealAmounts={showDealAmounts}
             teams={teams}
             teamMembership={teamMembership}
+            onEnsureDealForQuote={handleEnsureDealForQuote}
           />
         </Suspense>
       )}
@@ -4914,6 +5175,7 @@ function App() {
           parcelId={photoModeParcelId}
           addressLabel={photoModeAddress}
           autoOpenCamera={photoModeAutoCamera}
+          cameraPermissionPromise={photoModeAutoCamera ? photoModePermissionRef.current : null}
           getToken={getToken}
           currentUser={currentUser}
           onClose={closePhotoMode}
@@ -5049,6 +5311,7 @@ function App() {
         onGoToParcelOnMap={handleGoToParcelOnMap}
         createDealPipelines={pipelines.filter((p) => canAddDealsToPipeline(currentUser, p, teams))}
         createDealSaving={createDealSaving}
+        onCreateDeal={(prefill) => openCreateDealDialog(prefill && typeof prefill === 'object' ? prefill : {})}
         onCreateDealSubmit={handleCreateDealSubmit}
         pipelinesCount={pipelines.length}
         onOpenDeal={(deal, pipelineId) => {
@@ -5079,6 +5342,10 @@ function App() {
         canAccessPhotos={canAccessFeature('photos')}
         canAccessReports={canAccessFeature('reports')}
         canAccessForms={canAccessFeature('forms')}
+        onQuickCamera={(lead) => {
+          if (!lead?.id) return
+          beginPhotoCapture({ lead, autoCamera: true })
+        }}
         onEditLead={handleEditLead}
         onLeadDeleted={handleLeadDeleted}
         onCreatePhotoReport={handleCreatePhotoReport}
@@ -5086,6 +5353,7 @@ function App() {
         tagRegistry={tagRegistry}
         onRefreshTags={(tag) => upsertRegistryTag('leads', tag)}
         leadStatuses={leadStatuses}
+        dealStatuses={dealStatuses}
         leadCustomFields={leadCustomFields}
         dealCustomFields={dealCustomFields}
         leadsDetailTopLayer={isLeadsDetailTopLayer}
@@ -5106,12 +5374,10 @@ function App() {
         onBack={handlePanelBack}
         pipelines={pipelines}
         leads={leads}
-        closedDeals={closedDeals}
         onDealUpdate={handleDealUpdate}
         onRequestMoveDeal={handleRequestMoveDeal}
-        onRequestCloseDeal={handleCloseDeal}
         onRequestRemoveDeal={handleRemoveDeal}
-        onCreateDeal={() => openCreateDealDialog()}
+        onCreateDeal={(prefill) => openCreateDealDialog(prefill && typeof prefill === 'object' ? prefill : {})}
         onCreateDealTemplate={() => openCreateDealTemplateEditor(null)}
         onManageDealTemplates={openManageDealTemplates}
         getToken={getToken}
@@ -5133,16 +5399,13 @@ function App() {
         dealsDetailDealId={dealsDetailDealId}
         dealsDetailPipelineId={dealsDetailPipelineId}
         dealsDetailReturnToPipes={dealsDetailReturnToPipes}
-        dealsClosedRecordId={dealsClosedRecordId}
         dealsLeadOverlayId={dealsLeadOverlayId}
         leadsDetailLeadId={leadsDetailLeadId}
         onOpenDealDetail={(dealId, pipelineId) => nav.pushDealsDetail(dealId, pipelineId)}
         onOpenDealFromLead={(dealId, pipelineId) => nav.openDealFromLead(dealId, pipelineId)}
-        onOpenClosedDeal={(closedRecordId) => nav.pushDealsClosed(closedRecordId)}
         onOpenLeadOverlay={(leadId) => nav.pushDealsLead(leadId)}
         onCloseDealDetail={() => nav.popDealsDetail()}
         onCloseLeadOverlay={() => nav.popIfTop('deals.lead')}
-        onCloseClosedDeal={() => nav.closeDealsClosed()}
         createDealPipelines={pipelines.filter((p) => canAddDealsToPipeline(currentUser, p, teams))}
         createDealSaving={createDealSaving}
         onCreateDealSubmit={handleCreateDealSubmit}
@@ -5162,6 +5425,9 @@ function App() {
         isDealsDetailStandalone={isDealsDetailStandalone}
         editLeadId={editLead?.id ?? null}
         leadContactActionOpen={isLeadContactActionOpen}
+        activePipelineId={activePipelineId}
+        onActivePipelineChange={setActivePipelineId}
+        initialViewMode={dealsInitialViewMode}
       />
       </Suspense>
       )}
@@ -5246,12 +5512,9 @@ function App() {
         prefill={createDealPrefill}
         leads={leads}
         pipelines={pipelines.filter((p) => canAddDealsToPipeline(currentUser, p, teams))}
-        teams={teams}
         saving={createDealSaving}
         onSubmit={handleCreateDealSubmit}
         nestedOverlay
-        canSeeDealAmounts={showDealAmounts}
-        dealCustomFields={dealCustomFields}
       />
 
       {hailDataMounted && (

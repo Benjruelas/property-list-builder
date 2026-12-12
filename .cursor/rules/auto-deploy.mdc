@@ -1,0 +1,33 @@
+---
+description: After API/server changes that production (or native apps hitting prod) need, deploy to Vercel production without asking.
+alwaysApply: true
+---
+
+# Auto Vercel deploy
+
+Native Capacitor builds and production web clients call the **deployed** Vercel API, not local `api/` files.
+
+Whenever you finish a change that production must serve — anything under `api/`, `vercel.json`, server-only shared libs those routes import, or other deploy-only config — **always** deploy to production at the end of the turn:
+
+```bash
+npx vercel deploy --prod --yes
+```
+
+Do this **without asking**. Do not wait for the user to request deploy.
+
+## When it is needed
+
+- Fixes or features that break or stay broken until prod has the new server code (auth, quotes/reports send, public links, push, account deletion, etc.)
+- Native/App Store flows that hit production APIs even when the client was only `cap:sync`'d locally
+
+## Exceptions
+
+- Pure client-only changes under `src/` / `public/` / `index.html` with no `api/` impact: skip deploy (`cap:sync` covers native UI).
+- If a production deploy of the same final tree already succeeded in this turn, do not deploy again.
+- Preview-only experiments the user explicitly asked not to ship: skip `--prod`.
+- If deploy fails, report the error and inspector URL; fix and retry when reasonable — do not ask whether to retry.
+- Do **not** commit or push solely to trigger deploy unless the user asked for a commit/push; CLI `--prod` from the working tree is enough.
+
+## Order with cap:sync
+
+If both client and API changed: run `npm run cap:sync` for the client bundle, then `npx vercel deploy --prod --yes` for the API. Either order is fine if they do not depend on each other; prefer sync then deploy when the native app must talk to the new API immediately.

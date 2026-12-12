@@ -3,7 +3,6 @@
  */
 
 export const TEAM_FEATURE_IDS = [
-  'pipes',
   'tasks',
   'schedule',
   'activity',
@@ -19,7 +18,6 @@ export const TEAM_FEATURE_IDS = [
 ]
 
 export const TEAM_FEATURE_LABELS = {
-  pipes: 'Pipes',
   tasks: 'Tasks',
   schedule: 'Schedule',
   activity: 'Activity',
@@ -74,7 +72,9 @@ export function canAccessTeamFeature(membership, features, featureId) {
   if (!membership) return true
   if (membership.role === 'admin') return true
   if (!features) return true
-  return features[featureId] !== false
+  // Legacy "pipes" access maps to Deals (board lives in Deals now).
+  const id = featureId === 'pipes' ? 'deals' : featureId
+  return features[id] !== false
 }
 
 /** Admins always see amounts; members need team + personal permission. */
@@ -99,7 +99,7 @@ export function featureIdForFeedNav(data) {
   if (!type) return null
   if (type === 'lead' || (type === 'pipelineleadstage' && data.leadId)) return 'leads'
   if (type === 'deal' || type === 'pipelinedealstage') return 'deals'
-  if (type === 'pipeline' || type === 'pipelineshared' || type === 'pipelineleadstage') return 'pipes'
+  if (type === 'pipeline' || type === 'pipelineshared' || type === 'pipelineleadstage') return 'deals'
   if (type.startsWith('task')) return 'tasks'
   if (type === 'schedule') return 'schedule'
   if (type.includes('list')) return 'lists'

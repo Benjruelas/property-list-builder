@@ -26,6 +26,9 @@ dist-ssr
 .env*
 !.env.example
 
+# Local Xcode archives / TestFlight export artifacts
+/build/
+
 # Large data files (hosted separately)
 *.pmtiles
 *.geojson

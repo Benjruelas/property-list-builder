@@ -13,7 +13,7 @@ import { Input } from '../ui/input'
 import { PanelHeader } from '../ui/panel-header'
 import { showToast } from '../ui/toast'
 import { useAuth } from '../../contexts/AuthContext'
-import { sendPhotoReportEmail, buildReportPublicUrl } from '../../utils/photoReports'
+import { sendPhotoReportEmail, resolveReportShareUrl } from '../../utils/photoReports'
 import { parseReportTokenFromPublicUrl } from '@/utils/publicLinks'
 import {
   replaceReportTags,
@@ -225,7 +225,7 @@ export function SendReportDialog({ open, report, onClose, onSent, leads = [], te
         generateOnly: true,
         token: parseReportTokenFromPublicUrl(lastLink) || report.publicToken || undefined,
       })
-      const link = res.publicUrl || buildReportPublicUrl(res.token)
+      const link = resolveReportShareUrl(res)
       setLastLink(link)
       return link
     } finally {
@@ -254,7 +254,7 @@ export function SendReportDialog({ open, report, onClose, onSent, leads = [], te
     setSendMeCopy(false)
     setSentTo(null)
 
-    const existingLink = report.publicToken ? buildReportPublicUrl(report.publicToken) : ''
+    const existingLink = resolveReportShareUrl({ token: report.publicToken })
     setLastLink(existingLink)
     setFocusedField(null)
 
@@ -274,7 +274,7 @@ export function SendReportDialog({ open, report, onClose, onSent, leads = [], te
           token: report.publicToken || parseReportTokenFromPublicUrl(existingLink) || undefined,
         })
         if (cancelled) return
-        const link = res.publicUrl || buildReportPublicUrl(res.token)
+        const link = resolveReportShareUrl(res)
         setLastLink(link)
       } catch (e) {
         if (!cancelled) showToast(e.message || 'Could not create report link', 'error')
@@ -342,7 +342,7 @@ export function SendReportDialog({ open, report, onClose, onSent, leads = [], te
         subject: replaceReportTags(subject, tagData),
         message: replaceReportTags(body, tagData),
       })
-      const link = res.publicUrl || buildReportPublicUrl(res.token)
+      const link = resolveReportShareUrl(res)
       setLastLink(link)
       setSentTo(trimmed)
       showToast(

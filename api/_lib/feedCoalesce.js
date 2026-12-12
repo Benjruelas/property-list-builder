@@ -108,37 +108,37 @@ export function buildActivitySummary(type, ctx = {}) {
 
   switch (type) {
     case 'list.parcel_added':
-      return `${label} added ${count} ${plural(count, 'parcel')} to "${listName}"`
+      return `${label} added ${count} ${plural(count, 'parcel')} · ${listName}`
     case 'list.parcel_removed':
-      return `${label} removed ${count} ${plural(count, 'parcel')} from "${listName}"`
+      return `${label} removed ${count} ${plural(count, 'parcel')} · ${listName}`
     case 'lead.created':
-      return `${label} created lead ${leadName}`
+      return `${label} created lead · ${leadName}`
     case 'lead.imported':
       return `${label} imported ${count} ${plural(count, 'lead')}`
     case 'lead.updated':
       return count > 1
         ? `${label} updated ${count} leads`
-        : `${label} updated lead ${leadName}`
+        : `${label} updated lead · ${leadName}`
     case 'deal.created':
-      return `${label} added ${count} ${plural(count, 'deal')} to ${pipeTitle}`
+      return `${label} added ${count} ${plural(count, 'deal')} · ${pipeTitle}`
     case 'deal.moved':
-      return `${label} moved ${count} ${plural(count, 'deal')} in ${pipeTitle}`
+      return `${label} moved ${count} ${plural(count, 'deal')} · ${pipeTitle}`
     case 'deal.removed':
-      return `${label} removed ${count} ${plural(count, 'deal')} from ${pipeTitle}`
+      return `${label} removed ${count} ${plural(count, 'deal')} · ${pipeTitle}`
     case 'lead.file_uploaded':
       return count > 1
-        ? `${label} uploaded ${count} files to leads`
-        : `${label} uploaded a file to lead ${leadName}`
+        ? `${label} uploaded ${count} files · leads`
+        : `${label} uploaded a file · ${leadName}`
     case 'deal.file_uploaded':
       return count > 1
-        ? `${label} uploaded ${count} files to deals`
-        : `${label} uploaded a file to deal ${leadName}`
+        ? `${label} uploaded ${count} files · deals`
+        : `${label} uploaded a file · ${leadName}`
     case 'task.created':
       return count > 1
         ? `${label} created ${count} tasks`
-        : `${label} created task ${taskTitle}`
+        : `${label} created task · ${taskTitle}`
     default:
-      return `${label} posted an update`
+      return `${label} made an update`
   }
 }
 
@@ -152,19 +152,19 @@ export function buildNotificationContent(type, ctx = {}) {
 
   if (type === 'pipelineDealStage') {
     return {
-      title: count > 1 ? 'Deals moved' : 'Deal moved',
+      title: count > 1 ? `${count} deals moved` : 'Deal moved',
       body: count > 1
-        ? `${count} deals moved in ${pipelineTitle}`
-        : String(ctx.body || ctx.title || 'A deal was moved'),
+        ? pipelineTitle
+        : String(ctx.body || ctx.title || 'Stage changed'),
     }
   }
 
   if (type === 'pipelineLeadStage') {
     return {
-      title: count > 1 ? 'Leads moved' : 'Lead moved',
+      title: count > 1 ? `${count} leads moved` : 'Lead moved',
       body: count > 1
-        ? `${count} leads moved in ${pipelineTitle}`
-        : String(ctx.body || ctx.title || 'A lead was moved'),
+        ? pipelineTitle
+        : String(ctx.body || ctx.title || 'Stage changed'),
     }
   }
 

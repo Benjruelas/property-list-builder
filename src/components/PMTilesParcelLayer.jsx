@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { mapProperties } from '@/utils/parcelPropertyMap'
+import { resolveFeatureLrid } from '@/utils/parcelLookup'
 import { parcelTileUrl } from '@/config/mapProviders'
 import {
   PARCEL_SOURCE_MIN_ZOOM,
@@ -19,6 +20,10 @@ import {
   fetchViewportOccupancy,
   occupancyCacheSnapshot,
 } from '@/utils/fetchParcelOccupancy'
+import {
+  buildLeadMapGeoJSON,
+  buildParcelCentroidIndex,
+} from '@/utils/leadMapFeatures'
 
 // LandRecords is a sparse pyramid. Source minzoom is 14 so empty z15 tiles can
 // keep a parent; layers themselves stay hidden until z15. maxzoom is 17 because
@@ -202,8 +207,8 @@ function pidMatch(pid) {
 }
 
 /** promoteId uses lrid — setFeatureState id must match, not PROP_ID. */
-function featureStateIdFromRaw(raw, parcelId) {
-  return raw?.lrid || raw?.parcelid || parcelId
+function featureStateIdFromRaw(raw, parcelId, feature = null) {
+  return resolveFeatureLrid(feature || { properties: raw }) || raw?.parcelid || parcelId
 }
 
 function setParcelFeatureState(map, featureId, state) {
@@ -355,6 +360,10 @@ export function PMTilesParcelLayer({
   lists = [],
   /** Map or record of parcelId → status hex for lead-connected parcels. */
   leadParcelColors = null,
+  /** Full leads list — used to suppress house numbers near icons and paint by point. */
+  leads = [],
+  leadStatuses = null,
+  dealCountByLead = null,
   boundaryColor = '#2563eb',
   boundaryOpacity = 80,
   onLayerReady,
@@ -380,15 +389,28 @@ export function PMTilesParcelLayer({
   /** promoteId → status hex currently applied via feature-state */
   const leadFeatureStateRef = useRef(new Map())
   const leadParcelColorsRef = useRef(null)
+  /** Parcel ids that should hide house-number / OO labels (lead icon replaces them). */
+  const leadParcelIdsRef = useRef(new Set())
+  const leadsRef = useRef(leads)
+  const leadStatusesRef = useRef(leadStatuses)
+  const dealCountByLeadRef = useRef(dealCountByLead)
+  /** Imperative label refresh when lead set changes (defined in layer mount effect). */
+  const refreshLabelsForLeadsRef = useRef(null)
 
   colorRef.current = boundaryColor || '#2563eb'
   opacityRef.current = boundaryOpacity ?? 80
   selectedRef.current = selectedParcels
+  leadsRef.current = leads
+  leadStatusesRef.current = leadStatuses
+  dealCountByLeadRef.current = dealCountByLead
   leadParcelColorsRef.current = leadParcelColors instanceof Map
     ? leadParcelColors
     : (leadParcelColors && typeof leadParcelColors === 'object'
       ? new Map(Object.entries(leadParcelColors))
       : null)
+  leadParcelIdsRef.current = leadParcelColorsRef.current?.size
+    ? new Set(leadParcelColorsRef.current.keys())
+    : new Set()
 
   const setClickedFeatureState = useCallback((map, featureId, clicked) => {
     setParcelFeatureState(map, featureId, { clicked: !!clicked })
@@ -524,13 +546,31 @@ export function PMTilesParcelLayer({
     const prev = leadFeatureStateRef.current
     const next = new Map()
 
-    if (leadColors?.size) {
-      let features = []
-      try {
-        features = map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS }) || []
-      } catch {
-        features = []
+    const markFeature = (feature, color) => {
+      if (!feature || !color) return
+      const raw = feature.properties || {}
+      const candidates = [raw.parcelid, raw.lrid, raw.parcelid2]
+        .filter((id) => id != null && id !== '')
+        .map((id) => String(id))
+      const featureStateId = featureStateIdFromRaw(raw, candidates[0])
+      if (!featureStateId) return
+      next.set(featureStateId, color)
+      // Also register tile ids so labels can id-match on the next refresh.
+      for (const id of candidates) {
+        if (!leadParcelIdsRef.current.has(id)) {
+          leadParcelIdsRef.current.add(id)
+        }
       }
+    }
+
+    let features = []
+    try {
+      features = map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS }) || []
+    } catch {
+      features = []
+    }
+
+    if (leadColors?.size) {
       for (const feature of features) {
         const raw = feature.properties || {}
         const candidates = [raw.parcelid, raw.lrid, raw.parcelid2]
@@ -543,11 +583,27 @@ export function PMTilesParcelLayer({
             break
           }
         }
-        if (!color) continue
-        const featureStateId = featureStateIdFromRaw(raw, candidates[0])
-        if (!featureStateId) continue
-        next.set(featureStateId, color)
+        if (color) markFeature(feature, color)
       }
+    }
+
+    // Point hit-test: matches lead icons even when parcelId schemes diverge.
+    const centroidIndex = buildParcelCentroidIndex(features)
+    const leadGeo = buildLeadMapGeoJSON(leadsRef.current, {
+      dealCountByLead: dealCountByLeadRef.current,
+      leadStatuses: leadStatusesRef.current,
+      centroidByParcelId: centroidIndex,
+    })
+    for (const f of leadGeo.features || []) {
+      const color = f.properties?.color
+      const coords = f.geometry?.coordinates
+      if (!color || !Array.isArray(coords) || coords.length < 2) continue
+      try {
+        const point = map.project(coords)
+        const hits = map.queryRenderedFeatures(point, { layers: PARCEL_FILL_LAYERS }) || []
+        const hit = pickBestFeature(hits)
+        if (hit) markFeature(hit, color)
+      } catch { /* ignore */ }
     }
 
     for (const [featureStateId] of prev) {
@@ -566,10 +622,12 @@ export function PMTilesParcelLayer({
   const syncLeadFeatureStatesRef = useRef(syncLeadFeatureStates)
   syncLeadFeatureStatesRef.current = syncLeadFeatureStates
 
-  // Re-sync lead parcel fills when the color map changes.
+  // Re-sync lead parcel fills when the color map / leads change; also rebuild labels
+  // so house numbers / OO icons disappear under lead icons immediately.
   useEffect(() => {
     syncLeadFeatureStates()
-  }, [leadParcelColors, syncLeadFeatureStates, mapReady])
+    refreshLabelsForLeadsRef.current?.()
+  }, [leadParcelColors, leads, leadStatuses, dealCountByLead, syncLeadFeatureStates, mapReady])
 
   // Reconcile feature-state with selectedParcels prop. This handles external
   // selection changes (list operations, etc.) and keeps the optimistic
@@ -637,8 +695,30 @@ export function PMTilesParcelLayer({
       } catch { /* ignore */ }
     }
 
+    function currentLeadPoints() {
+      try {
+        const rendered = map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS }) || []
+        const centroidIndex = buildParcelCentroidIndex(rendered)
+        const geo = buildLeadMapGeoJSON(leadsRef.current, {
+          dealCountByLead: dealCountByLeadRef.current,
+          leadStatuses: leadStatusesRef.current,
+          centroidByParcelId: centroidIndex,
+        })
+        return (geo.features || [])
+          .map((f) => f.geometry?.coordinates)
+          .filter((c) => Array.isArray(c) && c.length >= 2)
+      } catch {
+        return []
+      }
+    }
+
     function applyLabelGeoJSON(labelSrc, features, { force = false, relayout = false } = {}) {
-      const geo = buildLabelGeoJSON(features, occupancyCacheSnapshot())
+      const geo = buildLabelGeoJSON(
+        features,
+        occupancyCacheSnapshot(),
+        leadParcelIdsRef.current,
+        currentLeadPoints(),
+      )
       const key = labelGeoJSONKey(geo)
       if (!force && key === lastLabelKey) return geo
       lastLabelKey = key
@@ -661,7 +741,12 @@ export function PMTilesParcelLayer({
     }
 
     async function enrichLabelOccupancy(features, { restart = true } = {}) {
-      const preview = buildLabelGeoJSON(features, occupancyCacheSnapshot())
+      const preview = buildLabelGeoJSON(
+        features,
+        occupancyCacheSnapshot(),
+        leadParcelIdsRef.current,
+        currentLeadPoints(),
+      )
       if (!labelLridsMissingOccupancy(preview, occupancyCacheSnapshot()).length) return
       if (!restart && occupancyAbort && !occupancyAbort.signal.aborted) return
       occupancyAbort?.abort()
@@ -713,7 +798,7 @@ export function PMTilesParcelLayer({
             enrichLabelOccupancy(features, { restart: false })
             return
           }
-          applyLabelGeoJSON(labelSrc, features)
+          applyLabelGeoJSON(labelSrc, features, { force: true })
           lastLabelRefreshAt = now
           enrichLabelOccupancy(features)
         } catch { /* ignore */ }
@@ -722,6 +807,10 @@ export function PMTilesParcelLayer({
 
     // Keep prior name as alias — move/zoom/idle handlers still call this.
     const refreshLabels = refreshViewportOverlays
+    refreshLabelsForLeadsRef.current = () => {
+      lastLabelKey = ''
+      refreshLabels()
+    }
 
     function scheduleLabelRefreshAfterMove() {
       refreshLabels()
@@ -831,10 +920,12 @@ export function PMTilesParcelLayer({
       const feature = pickBestFeature(features)
       if (!feature) return
       const raw = feature.properties || {}
-      const properties = mapProperties(raw)
+      const lrid = resolveFeatureLrid(feature)
+      // Re-attach lrid when promoteId left it only on feature.id
+      const properties = mapProperties(lrid && !raw.lrid ? { ...raw, lrid } : raw)
       const parcelId = properties.PROP_ID
       if (!parcelId) return
-      const featureStateId = featureStateIdFromRaw(raw, parcelId)
+      const featureStateId = featureStateIdFromRaw(raw, parcelId, feature)
       if (isMultiSelectRef.current) {
         // Optimistically toggle via setFeatureState. This is bucket-free (no
         // worker re-tessellation) so the canvas updates on the very next frame.
@@ -855,7 +946,7 @@ export function PMTilesParcelLayer({
         properties,
         geometry: feature.geometry,
         parcelId,
-        lrid: raw.lrid || '',
+        lrid,
       })
     }
 
@@ -872,6 +963,7 @@ export function PMTilesParcelLayer({
       cancelled = true
       occupancyAbort?.abort()
       if (labelUpdateTimer) clearTimeout(labelUpdateTimer)
+      refreshLabelsForLeadsRef.current = null
       map.off('moveend', scheduleLabelRefreshAfterMove)
       map.off('zoomend', scheduleLabelRefreshAfterMove)
       if (idleLabelHandler) {
@@ -917,7 +1009,8 @@ export function PMTilesParcelLayer({
       const feature = pickBestFeature(features)
       if (!feature) return null
       const raw = feature.properties || {}
-      const properties = mapProperties(raw)
+      const lrid = resolveFeatureLrid(feature)
+      const properties = mapProperties(lrid && !raw.lrid ? { ...raw, lrid } : raw)
       const parcelId = properties.PROP_ID
       if (!parcelId) return null
       return {
@@ -925,7 +1018,7 @@ export function PMTilesParcelLayer({
         properties,
         lat,
         lng,
-        lrid: raw.lrid || raw.parcelid || '',
+        lrid,
         geometry: feature.geometry,
       }
     } catch {

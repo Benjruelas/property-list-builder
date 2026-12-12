@@ -111,7 +111,7 @@ describe('storm radar timeline', () => {
       lng: -96.8,
       year: 2023,
     })
-    expect(key).toContain('v5')
+    expect(key).toContain('v6')
     expect(key).toContain('b6')
     expect(key).toContain('a3')
     expect(key).toContain('2023-05-15')
@@ -123,13 +123,14 @@ describe('storm radar timeline', () => {
     expect(iemIsoMinute(new Date('2026-04-26T03:30:00.000Z'))).toBe('2026-04-26T03:30Z')
   })
 
-  it('prefers the nearest single-site NEXRAD and N0B when archived', () => {
+  it('prefers the nearest single-site NEXRAD and N0Q when archived', () => {
     expect(pickNearestNexradId([
       { id: 'USCOMP', type: 'COMPOSITE' },
       { id: 'FWS', type: 'NEXRAD', name: 'Dallas/Fort Worth' },
       { id: 'DAL', type: 'TWDR' },
     ])).toBe('FWS')
-    expect(pickSiteProduct([{ id: 'N0S' }, { id: 'N0B' }])).toBe('N0B')
+    expect(pickSiteProduct([{ id: 'N0S' }, { id: 'N0B' }, { id: 'N0Q' }])).toBe('N0Q')
+    expect(pickSiteProduct([{ id: 'N0B' }])).toBe('N0B')
     expect(pickSiteProduct([{ id: 'N0Q' }])).toBe('N0Q')
     expect(pickSiteProduct([])).toBe('N0Q')
   })

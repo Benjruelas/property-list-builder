@@ -45,8 +45,8 @@ export async function getAllReportInvites() {
 }
 
 export async function saveAllReportInvites(invites) {
-  const { pruneDeadInvites } = await import('./invitePrune.js')
-  const pruned = pruneDeadInvites(invites)
+  const { pruneDeadReportInvites } = await import('./invitePrune.js')
+  const pruned = pruneDeadReportInvites(invites)
   fallbackInvites = pruned
   if (!kvAvailable || !kv) return
   try {
@@ -60,9 +60,20 @@ export function generateReportToken() {
   return generatePublicInviteToken()
 }
 
-export function isReportInviteExpired(invite) {
-  if (!invite?.expiresAt) return false
-  return new Date(invite.expiresAt).getTime() <= Date.now()
+/** Report share links stay valid until the report (and invite) is deleted. */
+export function isReportInviteExpired(_invite) {
+  return false
+}
+
+/** Remove every invite for a report so its public URL stops resolving. */
+export async function deleteReportInvitesForReport(reportId) {
+  const normalized = String(reportId || '').trim()
+  if (!normalized) return 0
+  const all = await getAllReportInvites()
+  const next = all.filter((inv) => String(inv.reportId || '') !== normalized)
+  const removed = all.length - next.length
+  if (removed > 0) await saveAllReportInvites(next)
+  return removed
 }
 
 export async function findReportInviteByToken(token) {

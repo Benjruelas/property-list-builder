@@ -20,9 +20,11 @@ describe('appLoadingMessages', () => {
     expect(getAppLoadingMessage({ route: 'form' })).toBe(APP_LOADING_MESSAGES.form)
   })
 
-  it('prefers basemap then auth messages on map route', () => {
+  it('prefers auth, then basemap/map, then leads on map route', () => {
+    expect(getAppLoadingMessage({ route: 'map', authLoading: true, basemapLoading: true })).toBe(APP_LOADING_MESSAGES.mapAuth)
     expect(getAppLoadingMessage({ route: 'map', basemapLoading: true })).toBe(APP_LOADING_MESSAGES.mapBasemap)
-    expect(getAppLoadingMessage({ route: 'map', authLoading: true })).toBe(APP_LOADING_MESSAGES.mapAuth)
-    expect(getAppLoadingMessage({ route: 'map' })).toBe(APP_LOADING_MESSAGES.mapAuth)
+    expect(getAppLoadingMessage({ route: 'map', mapWaiting: true })).toBe(APP_LOADING_MESSAGES.mapBasemap)
+    expect(getAppLoadingMessage({ route: 'map', leadsLoading: true })).toBe(APP_LOADING_MESSAGES.mapLeads)
+    expect(getAppLoadingMessage({ route: 'map' })).toBe(APP_LOADING_MESSAGES.mapReady)
   })
 })

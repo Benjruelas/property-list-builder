@@ -1,3 +1,5 @@
+import { resolveApiUrl } from './apiBase'
+
 const occupancyByLrid = new Map()
 const MAX_CACHE = 2500
 
@@ -45,7 +47,7 @@ export async function fetchViewportOccupancy({ west, south, east, north, signal 
     east: String(roundBound(east)),
     north: String(roundBound(north)),
   })
-  const res = await fetch(`/api/parcel-bbox?${params}`, { signal })
+  const res = await fetch(resolveApiUrl(`/api/parcel-bbox?${params}`), { signal })
   if (!res.ok) return {}
   const data = await res.json()
   const occupancy = data?.occupancy && typeof data.occupancy === 'object' ? data.occupancy : {}

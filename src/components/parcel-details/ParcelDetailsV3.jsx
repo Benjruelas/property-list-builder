@@ -157,7 +157,7 @@ export function ParcelDetailsV3({ isOpen, onClose, parcelData, onEmailClick, onP
               <ParcelDetailsActionTile
                 label={
                   popupData?.isSkipTracing
-                    ? 'Tracing…'
+                    ? 'Looking up…'
                     : popupData?.hasSkipTraced
                       ? 'Refresh'
                       : 'Contact'

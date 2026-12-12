@@ -11,6 +11,7 @@ import { paginateArray } from './_lib/pagination.js'
 import { presignedPhotosEnabled, createPresignedGetUrl } from './_lib/photoPresign.js'
 import { resolveSenderBranding } from './_lib/senderBranding.js'
 import { reportPdfContentChanged } from './_lib/reportPdfMeta.js'
+import { deleteReportInvitesForReport } from './_lib/reportInvites.js'
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
 
 function buildReportFromBody(body, user, existing = null) {
@@ -81,6 +82,11 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+
+  if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'DELETE') {
+    const { requirePlanFeature } = await import('./_lib/billingStore.js')
+    if (!(await requirePlanFeature(user, res, 'reports'))) return
+  }
 
   try {
     if (req.method === 'GET') {
@@ -222,6 +228,7 @@ export default async function handler(req, res) {
 
       const next = all.filter((_, i) => i !== index)
       await saveAllPhotoReports(next)
+      await deleteReportInvitesForReport(report.id)
       return res.status(200).json({ message: 'Deleted' })
     }
 

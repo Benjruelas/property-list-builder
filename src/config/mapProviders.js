@@ -1,20 +1,53 @@
+import { resolveApiUrl } from '../utils/apiBase'
+
 /** Map style settings (Settings panel) → Google session API mapType param */
 export const MAP_STYLE_SETTINGS = ['satellite', 'street', 'hybrid']
 
 export const GLYPHS_URL = 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf'
 
-/** Raster label overlays for satellite / hybrid (street basemaps include labels). */
-export const CARTO_LABEL_TILES = {
+const CARTO_LABEL_TILE_TEMPLATES = {
   satellite: 'https://a.basemaps.cartocdn.com/light_only_labels/{z}/{x}/{y}@2x.png',
   hybrid: 'https://a.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}@2x.png',
 }
-export const CARTO_LABEL_ATTRIBUTION = '&copy; OpenStreetMap &copy; CARTO'
 
-/** Same-origin parcel vector tiles (LandRecords via R2 cache). */
+export const CARTO_LABEL_ATTRIBUTION = '&copy; OpenStreetMap &copy; CARTO'
+/** Style layer id — keep lead heatmaps/dots below this so city names stay readable. */
+export const CARTO_LABELS_LAYER_ID = 'carto-labels-layer'
+
+function cartoApiKey() {
+  return String(import.meta.env.VITE_CARTO_API_KEY || '').trim()
+}
+
+/**
+ * Raster label overlays for satellite / hybrid (street basemaps include labels).
+ * Unauthenticated cartocdn tiles show an "API key required" watermark — append
+ * `?key=` from VITE_CARTO_API_KEY (free at https://carto.com/basemaps/apikey/).
+ * @param {'satellite' | 'street' | 'hybrid'} mapStyleSetting
+ * @returns {string | null}
+ */
+export function getCartoLabelTileUrl(mapStyleSetting) {
+  const template = CARTO_LABEL_TILE_TEMPLATES[mapStyleSetting]
+  if (!template) return null
+  const key = cartoApiKey()
+  if (!key) return template
+  const sep = template.includes('?') ? '&' : '?'
+  return `${template}${sep}key=${encodeURIComponent(key)}`
+}
+
+/** @deprecated Prefer getCartoLabelTileUrl(style) so the API key is applied. */
+export const CARTO_LABEL_TILES = {
+  get satellite() {
+    return getCartoLabelTileUrl('satellite')
+  },
+  get hybrid() {
+    return getCartoLabelTileUrl('hybrid')
+  },
+}
+
+/** Parcel vector tiles (LandRecords via R2 cache). Absolute on native. */
 export function parcelTileUrl() {
   // `v=4`: bust SW/browser caches after transient-403 / maxzoom-17 tile handling.
-  if (typeof window === 'undefined') return '/api/tiles?z={z}&x={x}&y={y}&v=4'
-  return `${window.location.origin}/api/tiles?z={z}&x={x}&y={y}&v=4`
+  return resolveApiUrl('/api/tiles?z={z}&x={x}&y={y}&v=4')
 }
 
 const MAPBOX_TOKEN = () => import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || ''

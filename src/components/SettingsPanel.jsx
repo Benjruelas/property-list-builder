@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react'
-import { X, ChevronDown, ChevronRight, Map, Route, Mail, Database, RefreshCw, Trash2, Settings, Minus, Plus, Bell, HelpCircle, LogOut, Phone, Users, User, Palette, Building2, HardDrive } from 'lucide-react'
+import { X, ChevronDown, ChevronRight, Map, Route, Mail, Database, RefreshCw, Trash2, Settings, Minus, Plus, Bell, HelpCircle, LogOut, Phone, Users, User, Palette, Building2, HardDrive, Camera } from 'lucide-react'
 import { UI_THEME_OPTIONS, getUiThemeFromSettings } from '../utils/uiTheme'
 import { Input } from './ui/input'
 import { PanelHeader, PANEL_LIST_HEADER_CLASS, PANEL_LIST_HEADER_STYLE } from './ui/panel-header'
@@ -10,12 +10,21 @@ import { showToast } from './ui/toast'
 import { showConfirm } from './ui/confirm-dialog'
 import { DEFAULT_SETTINGS } from '../utils/settings'
 import { saveUserData, readLocalBlob } from '../utils/userDataSync'
-import { subscribeToWebPush, unsubscribeWebPush } from '../utils/pushNotifications'
+import { beginNativePushPermissionRequest, canRequestPushPermission, subscribeToWebPush, unsubscribeWebPush } from '../utils/pushNotifications'
+import { isNativeApp } from '../utils/apiBase'
+import { isSkipTracingAvailable } from '../utils/skipTraceAvailability'
+import { clearLocalAccountCaches, deleteAccount } from '../utils/accountDelete'
+import {
+  beginNativeCameraPermissionRequest,
+  checkNativeCameraPermission,
+  openNativeAppSettings,
+} from '../photos/nativeCameraPermission'
 import { resetSiteCache } from '../utils/resetSiteCache'
 import { cn } from '@/lib/utils'
 import { useAuth } from '@/contexts/AuthContext'
 import { TeamSettingsSection } from './TeamSettingsSection'
 import { GoogleBusinessProfileSection } from './settings/GoogleBusinessProfileSection'
+import { BillingSettingsSection } from './settings/BillingSettingsSection'
 import { LegalFooterLinks } from './legal/LegalFooterLinks'
 
 const MAP_STYLES = [
@@ -245,11 +254,15 @@ export function SettingsPanel({
   settingsTeamSectionOpen = false,
   topLayer = false,
 }) {
-  const { devPersona, switchDevPersona, DEV_PERSONA_A, DEV_PERSONA_B, currentUser, updateDisplayName } = useAuth()
+  const { devPersona, switchDevPersona, DEV_PERSONA_A, DEV_PERSONA_B, currentUser, updateDisplayName, logout } = useAuth()
   const [displayNameDraft, setDisplayNameDraft] = useState('')
   const [savingName, setSavingName] = useState(false)
   const showDevPersonaSwitcher = import.meta.env.DEV && typeof switchDevPersona === 'function'
   const [syncing, setSyncing] = useState(false)
+  const [deletingAccount, setDeletingAccount] = useState(false)
+  const [cameraPermission, setCameraPermission] = useState(null)
+  const [cameraBusy, setCameraBusy] = useState(false)
+  const skipTracingAvailable = isSkipTracingAvailable()
 
   useEffect(() => {
     if (isOpen) {
@@ -257,6 +270,55 @@ export function SettingsPanel({
       setDisplayNameDraft((s.profile?.displayName || currentUser?.displayName || '').trim())
     }
   }, [isOpen, settings, currentUser?.displayName])
+
+  useEffect(() => {
+    if (!isOpen || !isNativeApp()) {
+      setCameraPermission(null)
+      return undefined
+    }
+    let cancelled = false
+    ;(async () => {
+      const status = await checkNativeCameraPermission()
+      if (!cancelled) setCameraPermission(status)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen])
+
+  const cameraStatusLabel = ({
+    granted: 'Allowed',
+    denied: 'Off — enable in iOS Settings',
+    prompt: 'Not requested yet',
+    unavailable: 'Unavailable',
+  })[cameraPermission] || 'Checking…'
+
+  const handleRequestCameraAccess = useCallback(() => {
+    // Must start the native request in this click turn (iOS user-gesture).
+    const pending = beginNativeCameraPermissionRequest()
+    setCameraBusy(true)
+    ;(async () => {
+      try {
+        const status = await pending
+        setCameraPermission(status)
+        if (status === 'granted') {
+          showToast('Camera access allowed', 'success')
+        } else if (status === 'denied') {
+          showToast('Camera is off — open iOS Settings to enable it', 'warning')
+          await openNativeAppSettings()
+        } else {
+          showToast('Camera permission still pending', 'info')
+        }
+      } finally {
+        setCameraBusy(false)
+      }
+    })()
+  }, [])
+
+  const handleOpenIosSettings = useCallback(async () => {
+    const ok = await openNativeAppSettings()
+    if (!ok) showToast('Could not open iOS Settings', 'error')
+  }, [])
 
   const update = useCallback((partial) => {
     if (onSettingsChange) onSettingsChange(partial)
@@ -286,20 +348,38 @@ export function SettingsPanel({
   const handlePushMasterToggle = useCallback(async (on) => {
     const base = { ...DEFAULT_SETTINGS.notifications, ...(settings?.notifications || {}) }
     if (on) {
-      if (typeof Notification === 'undefined') {
-        showToast('Notifications are not supported in this browser', 'error')
+      if (!canRequestPushPermission()) {
+        showToast('Notifications are not supported on this device', 'error')
         return
       }
-      const perm = await Notification.requestPermission()
-      if (perm !== 'granted') {
-        showToast('Notification permission denied', 'error')
-        return
+      const pending = isNativeApp() ? beginNativePushPermissionRequest() : null
+      if (pending) {
+        const status = await pending
+        if (status !== 'granted') {
+          showToast('Notification permission denied', 'error')
+          return
+        }
+      } else {
+        if (typeof Notification === 'undefined') {
+          showToast('Notifications are not supported in this browser', 'error')
+          return
+        }
+        const perm = await Notification.requestPermission()
+        if (perm !== 'granted') {
+          showToast('Notification permission denied', 'error')
+          return
+        }
       }
       if (getToken) {
         try {
-          const ok = await subscribeToWebPush(getToken)
+          const ok = await subscribeToWebPush(getToken, pending)
           if (!ok) {
-            showToast('Could not enable server push. Sign in and ensure VAPID keys are set.', 'warning')
+            showToast(
+              isNativeApp()
+                ? 'Could not enable push. Check notification permission and try again.'
+                : 'Could not enable server push. Sign in and ensure VAPID keys are set.',
+              'warning'
+            )
             return
           }
         } catch (err) {
@@ -317,7 +397,7 @@ export function SettingsPanel({
 
   const handleClearData = useCallback(async () => {
     const confirmed = await showConfirm(
-      'This will clear all locally cached data (pipeline, notes, templates, skip traces). Your lists and paths stored on the server are not affected. Continue?',
+      'This will clear all locally cached data (pipeline, notes, templates). Your lists and paths stored on the server are not affected. Continue?',
       'Clear Local Data'
     )
     if (!confirmed) return
@@ -337,10 +417,11 @@ export function SettingsPanel({
     await resetSiteCache()
   }, [])
 
-  const handleResetSkipTraces = useCallback(async () => {
+  const handleClearLookedUpContacts = useCallback(async () => {
+    if (!skipTracingAvailable) return
     const confirmed = await showConfirm(
-      'Delete all skip-traced contact info (phones, emails, caller IDs) for every parcel you\'ve traced, on this device AND on the server? This lets you re-run skip trace on those parcels. Your lists, notes, and pipeline are unaffected.',
-      'Reset Skip Traces'
+      'Delete looked-up phone numbers and emails for every parcel on this device and the server? Your lists, notes, and pipeline are unaffected.',
+      'Clear looked-up contacts'
     )
     if (!confirmed) return
 
@@ -355,16 +436,51 @@ export function SettingsPanel({
           skipTracedList: null,
           skipTraceJobs: []
         })
-        showToast('Skip traces cleared locally and on the server', 'success')
+        showToast('Looked-up contacts cleared', 'success')
       } catch (e) {
         showToast(`Local cleared, but server wipe failed: ${e.message || 'unknown error'}`, 'warning')
       }
     } else {
-      showToast('Skip traces cleared locally (sign in to wipe server copy too)', 'warning')
+      showToast('Looked-up contacts cleared locally (sign in to wipe server copy too)', 'warning')
     }
 
     setTimeout(() => window.location.reload(), 500)
-  }, [getToken])
+  }, [getToken, skipTracingAvailable])
+
+  const handleDeleteAccount = useCallback(async () => {
+    if (!currentUser || !getToken) {
+      showToast('Sign in to delete your account', 'error')
+      return
+    }
+    const confirmed = await showConfirm(
+      'This permanently deletes your KnockScout account, personal CRM data stored for your user, and signs you out. Shared team resources owned by others are not deleted. This cannot be undone.',
+      'Delete Account'
+    )
+    if (!confirmed) return
+
+    const typed = typeof window !== 'undefined'
+      ? window.prompt('Type DELETE to permanently delete your account:')
+      : null
+    if (String(typed || '').trim().toUpperCase() !== 'DELETE') {
+      showToast('Account deletion cancelled', 'info')
+      return
+    }
+
+    setDeletingAccount(true)
+    try {
+      await deleteAccount(getToken, { confirm: 'DELETE' })
+      clearLocalAccountCaches()
+      onClose?.()
+      try {
+        await (onLogout || logout)?.()
+      } catch { /* auth user may already be gone */ }
+      showToast('Your account has been deleted', 'success')
+    } catch (e) {
+      showToast(e.message || 'Failed to delete account', 'error')
+    } finally {
+      setDeletingAccount(false)
+    }
+  }, [currentUser, getToken, logout, onClose, onLogout])
 
   const handleSyncNow = useCallback(async () => {
     if (!getToken) {
@@ -428,6 +544,10 @@ export function SettingsPanel({
                 </div>
               </SettingRow>
             </Section>
+          )}
+
+          {currentUser && getToken && (
+            <BillingSettingsSection getToken={getToken} panelOpen={isOpen} />
           )}
 
           {currentUser && (
@@ -549,6 +669,43 @@ export function SettingsPanel({
             </SettingRow>
           </Section>
 
+          {/* ---- Camera (native) ---- */}
+          {isNativeApp() && (
+            <Section panelOpen={isOpen} icon={Camera} title="Camera" defaultOpen>
+              <p className="text-xs opacity-50 -mt-1 mb-2">
+                iOS only shows Camera under Settings → KnockScout after the app asks for access once.
+              </p>
+              <SettingRow
+                label="Camera access"
+                description={cameraStatusLabel}
+                stacked
+              >
+                <div className="flex flex-col gap-2 w-full">
+                  {cameraPermission !== 'granted' && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="w-full"
+                      disabled={cameraBusy}
+                      onClick={handleRequestCameraAccess}
+                    >
+                      {cameraPermission === 'denied' ? 'Request again / Open Settings' : 'Allow Camera Access'}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="w-full"
+                    onClick={handleOpenIosSettings}
+                  >
+                    Open iOS Settings
+                  </Button>
+                </div>
+              </SettingRow>
+            </Section>
+          )}
+
           {/* ---- Notifications ---- */}
           <Section panelOpen={isOpen} icon={Bell} title="Notifications" dataTour="settings-notifications-section">
             <p className="text-xs opacity-50 -mt-1 mb-2">
@@ -566,25 +723,25 @@ export function SettingsPanel({
               <>
                 <SettingRow
                   label="Shares"
-                  description={'“List shared with you”, “Path shared with you”, and “Shared with team”'}
+                  description="Lists, pipelines, and paths shared with you or your team"
                 >
                   <Toggle checked={n.itemShared !== false} onChange={(v) => update({ notifications: { ...n, itemShared: v } })} disabled={!getToken} />
                 </SettingRow>
                 <SettingRow
                   label="Deal stage changes"
-                  description={'“Deal moved” / “Deals moved” when a deal changes stage in a shared pipe'}
+                  description="When a deal moves stages in a shared pipeline"
                 >
                   <Toggle checked={n.pipelineLeadStage} onChange={(v) => update({ notifications: { ...n, pipelineLeadStage: v } })} disabled={!getToken} />
                 </SettingRow>
                 <SettingRow
                   label="Forms & quotes"
-                  description={'“Form viewed / submitted” and “Quote viewed / responded / paid”'}
+                  description="Form views/submits and quote views, replies, and payments"
                 >
                   <Toggle checked={n.formSubmitted} onChange={(v) => update({ notifications: { ...n, formSubmitted: v } })} disabled={!getToken} />
                 </SettingRow>
                 <SettingRow
                   label="Added to a team"
-                  description={'“Added to team” when someone adds you to a team'}
+                  description="When someone adds you to a team"
                 >
                   <Toggle checked={n.teamAdded} onChange={(v) => update({ notifications: { ...n, teamAdded: v } })} disabled={!getToken} />
                 </SettingRow>
@@ -594,7 +751,7 @@ export function SettingsPanel({
             <p className="text-xs font-semibold opacity-70 uppercase tracking-wide mb-1 mt-4">This device</p>
             <SettingRow
               label="Device alerts"
-              description="Local alerts on this browser for skip trace and upcoming tasks"
+              description="Local alerts on this device for upcoming tasks"
             >
               <Toggle
                 checked={n.deviceAlertsEnabled !== false}
@@ -613,20 +770,8 @@ export function SettingsPanel({
             {n.deviceAlertsEnabled !== false && (
               <>
                 <SettingRow
-                  label="Skip trace complete"
-                  description={'“Skip trace complete” when a skip trace finishes with results'}
-                >
-                  <Toggle checked={n.skipTraceComplete} onChange={(v) => update({ notifications: { ...n, skipTraceComplete: v } })} />
-                </SettingRow>
-                <SettingRow
-                  label="Skip trace failed"
-                  description={'“Skip trace failed” when a skip trace errors or can’t finish'}
-                >
-                  <Toggle checked={n.skipTraceFailed !== false} onChange={(v) => update({ notifications: { ...n, skipTraceFailed: v } })} />
-                </SettingRow>
-                <SettingRow
                   label="Task due soon"
-                  description={'“Task due soon” before a scheduled task — also “A task has been assigned to you” when collaboration alerts are on'}
+                  description="Reminders before a scheduled task (assignments use collaboration alerts)"
                 >
                   <Toggle checked={n.taskDeadline} onChange={(v) => update({ notifications: { ...n, taskDeadline: v } })} />
                 </SettingRow>
@@ -655,15 +800,17 @@ export function SettingsPanel({
                 <RefreshCw className={cn("h-3.5 w-3.5", syncing && "animate-spin")} />
                 {syncing ? 'Syncing...' : 'Sync Now'}
               </button>
-              <button
-                type="button"
-                onClick={handleResetSkipTraces}
-                className="settings-data-btn-danger flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg transition-colors"
-                title="Wipe all skip-traced contact info (local + server) so parcels can be re-traced"
-              >
-                <Phone className="h-3.5 w-3.5" />
-                Reset Skip Traces
-              </button>
+              {skipTracingAvailable && (
+                <button
+                  type="button"
+                  onClick={handleClearLookedUpContacts}
+                  className="settings-data-btn-danger flex items-center gap-2 text-sm px-3 py-1.5 rounded-lg transition-colors"
+                  title="Wipe looked-up phone numbers and emails so parcels can be looked up again"
+                >
+                  <Phone className="h-3.5 w-3.5" />
+                  Clear looked-up contacts
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleClearData}
@@ -689,34 +836,43 @@ export function SettingsPanel({
             </p>
           </Section>
 
-          {/* ---- Bottom: tour + sign out (account actions) ---- */}
-          {(onRestartTour || onLogout) && (
-            <div className="mt-4 space-y-2 border-t border-white/15 pt-4">
-              {onRestartTour && (
-                <button
-                  type="button"
-                  onClick={onRestartTour}
-                  className="settings-data-btn w-full flex items-center justify-center gap-2 text-sm px-3 py-2.5 rounded-lg transition-colors"
-                >
-                  <HelpCircle className="h-4 w-4 opacity-70" />
-                  Restart Welcome Tour
-                </button>
-              )}
-              {onLogout && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    onClose?.()
-                    await onLogout()
-                  }}
-                  className="settings-data-btn-danger w-full flex items-center justify-center gap-2 text-sm px-3 py-2.5 rounded-lg transition-colors"
-                >
-                  <LogOut className="h-4 w-4" />
-                  Sign Out
-                </button>
-              )}
-            </div>
-          )}
+          {/* ---- Bottom: tour + sign out + delete account ---- */}
+          <div className="mt-4 space-y-2 border-t border-white/15 pt-4">
+            {onRestartTour && (
+              <button
+                type="button"
+                onClick={onRestartTour}
+                className="settings-data-btn w-full flex items-center justify-center gap-2 text-sm px-3 py-2.5 rounded-lg transition-colors"
+              >
+                <HelpCircle className="h-4 w-4 opacity-70" />
+                Restart Welcome Tour
+              </button>
+            )}
+            {onLogout && (
+              <button
+                type="button"
+                onClick={async () => {
+                  onClose?.()
+                  await onLogout()
+                }}
+                className="settings-data-btn-danger w-full flex items-center justify-center gap-2 text-sm px-3 py-2.5 rounded-lg transition-colors"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out
+              </button>
+            )}
+            {currentUser && (
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                disabled={deletingAccount}
+                className="settings-data-btn-danger w-full flex items-center justify-center gap-2 text-sm px-3 py-2.5 rounded-lg transition-colors disabled:opacity-40"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deletingAccount ? 'Deleting account…' : 'Delete Account'}
+              </button>
+            )}
+          </div>
 
           <LegalFooterLinks className="mt-6 pt-4 border-t border-white/15 text-white/50 [&_a]:text-blue-300 [&_a:hover]:text-blue-200" />
         </div>

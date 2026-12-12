@@ -4,7 +4,7 @@
 import React from 'react'
 import { render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { Dialog, DialogContent } from '../dialog'
+import { Dialog, DialogContent, isGuardedNestedDismissTarget } from '../dialog'
 
 describe('DialogContent overlay layering', () => {
   it('keeps nested topLayer create panels above their own scrim', () => {
@@ -102,5 +102,21 @@ describe('DialogContent overlay layering', () => {
     expect(backdrop.className).toContain('z-[10020]')
     expect(panel.className).toContain('z-[10021]')
     expect(backdrop.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+describe('nested dismiss guards', () => {
+  it('keeps in-app report viewing and photo viewer from dismissing Reports', () => {
+    const overlay = document.createElement('div')
+    overlay.setAttribute('data-native-public-report', '')
+    const photo = document.createElement('button')
+    overlay.appendChild(photo)
+    expect(isGuardedNestedDismissTarget(photo)).toBe(true)
+
+    const viewer = document.createElement('div')
+    viewer.className = 'photo-viewer-overlay'
+    const img = document.createElement('img')
+    viewer.appendChild(img)
+    expect(isGuardedNestedDismissTarget(img)).toBe(true)
   })
 })

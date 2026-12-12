@@ -58,7 +58,7 @@ export function ContactSection({
           </div>
           <div className="space-y-1">
             <div className="text-sm font-medium">No contact info yet</div>
-            <div className="text-xs opacity-60">Add contacts below, or skip trace this parcel to fetch the owner's best-graded phone and email.</div>
+            <div className="text-xs opacity-60">Add contacts below, or look up the owner’s phone and email.</div>
           </div>
           {onSkipTrace && (
             <Button
@@ -69,7 +69,7 @@ export function ContactSection({
               onClick={() => { if (!isSkipTracing) onSkipTrace() }}
             >
               {isSkipTracing ? (
-                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Skip tracing…</>
+                <><Loader2 className="h-4 w-4 mr-2 animate-spin" /> Looking up…</>
               ) : hasSkipTraced ? (
                 <><RefreshCw className="h-4 w-4 mr-2" /> Refresh contact info</>
               ) : (
@@ -107,7 +107,7 @@ export function ContactSection({
             className="parcel-details-edit-btn h-7 px-2 ml-auto"
             disabled={isSkipTracing}
             onClick={() => { if (!isSkipTracing) onSkipTrace() }}
-            title={isSkipTracing ? 'Skip tracing…' : 'Refresh contact info'}
+            title={isSkipTracing ? 'Looking up…' : 'Refresh contact info'}
           >
             {isSkipTracing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
           </Button>
@@ -214,7 +214,7 @@ export function ContactSection({
         )}
         {skipTracedInfo?.skipTracedAt && (
           <div className="flex justify-between py-2 border-b border-white/30 last:border-0">
-            <span className="font-semibold text-gray-700">Skip Traced On:</span>
+            <span className="font-semibold text-gray-700">Looked up:</span>
             <span className="text-gray-900 text-right flex-1 ml-4">{new Date(skipTracedInfo.skipTracedAt).toLocaleDateString()}</span>
           </div>
         )}

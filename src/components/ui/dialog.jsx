@@ -88,11 +88,18 @@ const NESTED_DISMISS_GUARD_SELECTORS = [
   '.mobile-action-bar-menu',
   '.mobile-action-bar-menu-backdrop',
   '[data-tasks-dock-slot]',
+  '[data-native-public-report]',
+  '.photo-viewer-overlay',
+  '.file-preview-overlay',
 ]
+
+export function isGuardedNestedDismissTarget(target) {
+  return NESTED_DISMISS_GUARD_SELECTORS.some((sel) => target?.closest?.(sel))
+}
 
 const preventCloseWhenNestedOverlay = (e, existing) => {
   const target = interactionTarget(e)
-  if (NESTED_DISMISS_GUARD_SELECTORS.some((sel) => target?.closest?.(sel))) {
+  if (isGuardedNestedDismissTarget(target)) {
     e.preventDefault()
   }
   existing?.(e)

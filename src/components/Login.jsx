@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Mail, Lock, LogIn, ArrowRight } from 'lucide-react'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
@@ -13,10 +13,11 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
   const [password, setPassword] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [signInError, setSignInError] = useState('')
+  // Ignore Radix dismiss while Google sheet closes (focus return clears errors otherwise).
+  const googleLockRef = useRef(false)
   const {
     login,
     signInWithGoogle,
-    cancelGoogleHandoff,
     googleHandoffPending,
     currentUser,
     loading: authLoading,
@@ -24,21 +25,20 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
 
   const busy = isLoading || googleHandoffPending
 
-  // Reset loading state when dialog closes (don't clear an in-flight Google handoff —
-  // closing can race with top-level navigation to Google).
   useEffect(() => {
     if (!isOpen) {
       setIsLoading(false)
       setEmail('')
       setPassword('')
       setSignInError('')
+      googleLockRef.current = false
     }
   }, [isOpen])
 
-  // Close dialog when user successfully signs in (auth state updates)
   useEffect(() => {
     if (isOpen && currentUser && !authLoading) {
-      setIsLoading(false) // Reset loading state
+      setIsLoading(false)
+      googleLockRef.current = false
       onClose()
       setEmail('')
       setPassword('')
@@ -55,7 +55,6 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
     setSignInError('')
     try {
       await login(email, password)
-      // Reset loading state - dialog will close via useEffect when currentUser is set
       setIsLoading(false)
     } catch {
       setSignInError(SIGN_IN_ERROR)
@@ -66,18 +65,26 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
   const handleGoogleSignIn = async () => {
     setSignInError('')
     setIsLoading(true)
+    googleLockRef.current = true
     try {
       await signInWithGoogle()
-      // Reset loading state - dialog will close via useEffect when currentUser is set
       setIsLoading(false)
     } catch (error) {
-      // Error is handled in AuthContext
+      setSignInError(error?.message || 'Google sign-in failed.')
       setIsLoading(false)
+    } finally {
+      // Hold the panel open past Google Sign-In sheet focus return.
+      window.setTimeout(() => {
+        googleLockRef.current = false
+      }, 800)
     }
   }
 
   return (
     <Dialog open={isOpen} onOpenChange={(open) => {
+      // Keep the panel open while native Google Sign-In is presenting
+      // (focus loss would close the dialog and wipe the error).
+      if (!open && (googleHandoffPending || isLoading || googleLockRef.current)) return
       if (!open) {
         onClose()
       }
@@ -167,11 +174,6 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
               </>
             )}
           </Button>
-          {signInError && (
-            <p className="text-sm text-red-600 text-center" role="alert">
-              {signInError}
-            </p>
-          )}
         </form>
 
         <div className="flex items-center gap-3 my-4">
@@ -188,6 +190,13 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
           onClick={handleGoogleSignIn}
           disabled={busy}
         >
+          {busy ? (
+            <>
+              <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-current mr-2"></div>
+              Signing in…
+            </>
+          ) : (
+            <>
           <svg className="mr-2 h-5 w-5" viewBox="0 0 24 24">
             <path
               fill="currentColor"
@@ -206,22 +215,15 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
               d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
             />
           </svg>
-          {googleHandoffPending ? 'Continuing to Google…' : 'Sign in with Google'}
+          Sign in with Google
+            </>
+          )}
         </Button>
         </div>
-
-        {googleHandoffPending && (
-          <div className="mt-3 space-y-3 text-center text-sm text-gray-600">
-            <p className="font-medium text-gray-800">Continuing to Google…</p>
-            <p className="text-gray-600">Choose your account, then we&apos;ll bring you back here signed in.</p>
-            <button
-              type="button"
-              onClick={cancelGoogleHandoff}
-              className="login-link-btn block mx-auto text-blue-600 hover:text-blue-800 hover:underline font-medium"
-            >
-              Cancel
-            </button>
-          </div>
+        {signInError && (
+          <p className="mt-3 text-sm text-red-600 text-center" role="alert">
+            {signInError}
+          </p>
         )}
 
         <LegalFooterLinks className="mt-4" />

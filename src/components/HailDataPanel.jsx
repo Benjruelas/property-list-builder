@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogDescription } from './ui/dia
 import { resolveParcelCenter } from '../utils/parcelGeometry'
 import { formatEventTimeLocal } from '../utils/nexradOverlay'
 import { groupHailEventsByDate } from '../utils/hailEvents'
+import { resolveApiUrl } from '../utils/apiBase'
 
 const hailDataCache = new Map()
 const HAIL_CACHE_TTL_MS = 30 * 60 * 1000
@@ -172,7 +173,12 @@ export function HailDataPanel({ isOpen, onClose, parcelData, onSelectEvent }) {
   const coordKey = lat != null && lng != null ? `${lat},${lng}` : null
 
   const loadHail = useCallback(async () => {
-    if (!lat || !lng) return
+    if (lat == null || lng == null || Number.isNaN(lat) || Number.isNaN(lng)) {
+      setHailData(null)
+      setError('No map coordinates for this property')
+      setLoading(false)
+      return
+    }
     const cacheKey = `${lat},${lng}`
     const cached = hailDataCache.get(cacheKey)
     const cacheFresh = cached && Date.now() - cached.fetchedAt < HAIL_CACHE_TTL_MS
@@ -186,25 +192,35 @@ export function HailDataPanel({ isOpen, onClose, parcelData, onSelectEvent }) {
     }
 
     try {
-      const res = await fetch(`/api/hail-events?lat=${lat}&lng=${lng}&radius_miles=10&from_year=2010`)
-      if (!res.ok) throw new Error(`Hail API: ${res.status}`)
+      const url = resolveApiUrl(
+        `/api/hail-events?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}&radius_miles=10&from_year=2010`,
+      )
+      const res = await fetch(url)
+      if (!res.ok) {
+        let detail = `Hail API: ${res.status}`
+        try {
+          const body = await res.json()
+          if (body?.error) detail = body.error
+        } catch { /* ignore */ }
+        throw new Error(detail)
+      }
       const data = await res.json()
       hailDataCache.set(cacheKey, { data, fetchedAt: Date.now() })
       setHailData(data)
       setError(null)
     } catch (e) {
-      if (!cacheFresh) setError(e.message)
+      if (!cacheFresh) setError(e.message || 'Failed to load hail data')
     } finally {
       setLoading(false)
     }
   }, [lat, lng])
 
   useEffect(() => {
-    if (!isOpen || !lat || !lng) return
+    if (!isOpen) return
     setHailData(null)
     setError(null)
     loadHail()
-  }, [isOpen, coordKey, loadHail, lat, lng])
+  }, [isOpen, coordKey, loadHail])
 
   const hailByYear = useMemo(() => {
     if (!hailData?.events?.length) return []
@@ -292,7 +308,10 @@ export function HailDataPanel({ isOpen, onClose, parcelData, onSelectEvent }) {
 
               <div className="text-xs hail-data-muted text-center mt-4 space-y-1">
                 <div>
-                  NOAA Storm Prediction Center · Within {hailData.radius_miles} miles · Since {Math.min(...(hailData.summary?.years_with_hail || [new Date().getFullYear()]))}
+                  NOAA Storm Prediction Center · Within {hailData.radius_miles} miles
+                  {Array.isArray(hailData.summary?.years_with_hail) && hailData.summary.years_with_hail.length > 0
+                    ? ` · Since ${Math.min(...hailData.summary.years_with_hail)}`
+                    : ' · Since 2010'}
                 </div>
                 <div>Same-day rows are separate nearby hail reports, not duplicate storms.</div>
               </div>

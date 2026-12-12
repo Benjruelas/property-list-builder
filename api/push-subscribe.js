@@ -1,9 +1,10 @@
 import { requireAuth } from './_lib/apiAuth.js'
 
 /**
- * Register / unregister Web Push subscriptions (KV). Supports multiple devices per user.
- * POST { subscription: PushSubscription JSON }
- * DELETE — remove all subscriptions for current user
+ * Register / unregister push endpoints (KV). Supports:
+ * - Web Push: POST { subscription: PushSubscription JSON }
+ * - Native APNs/FCM: POST { platform: 'ios'|'android', token: string }
+ * DELETE — remove all (or one native token when body includes platform+token)
  */
 
 let kv = null
@@ -33,6 +34,11 @@ function endpointId(subscription) {
   return ep ? ep.slice(-48) : `sub_${Date.now()}`
 }
 
+function nativeTokenId(platform, token) {
+  const t = String(token || '').replace(/\s/g, '')
+  return `${platform}:${t.slice(-48) || Date.now()}`
+}
+
 async function loadSubscriptions(uid) {
   try {
     const raw = await kv.get(`push_subs:${uid}`)
@@ -43,7 +49,7 @@ async function loadSubscriptions(uid) {
     if (legacy) {
       const sub = typeof legacy === 'string' ? JSON.parse(legacy) : legacy
       if (sub?.endpoint) {
-        return [{ id: endpointId(sub), subscription: sub, updatedAt: new Date().toISOString() }]
+        return [{ id: endpointId(sub), platform: 'web', subscription: sub, updatedAt: new Date().toISOString() }]
       }
     }
   } catch {
@@ -56,11 +62,30 @@ async function saveSubscriptions(uid, entries) {
   await kv.set(`push_subs:${uid}`, entries).catch(() =>
     kv.set(`push_subs:${uid}`, JSON.stringify(entries))
   )
-  if (entries.length === 1) {
-    await kv.set(`push_sub:${uid}`, JSON.stringify(entries[0].subscription))
-  } else if (entries.length === 0) {
+  const webOnly = entries.filter((e) => e.subscription?.endpoint)
+  if (webOnly.length === 1) {
+    await kv.set(`push_sub:${uid}`, JSON.stringify(webOnly[0].subscription))
+  } else if (webOnly.length === 0) {
     await kv.del(`push_sub:${uid}`)
   }
+}
+
+function indexPushSubscriber(uid) {
+  return (async () => {
+    try {
+      if (typeof kv.sAdd === 'function') await kv.sAdd('push_subscribers', uid)
+      else if (typeof kv.sadd === 'function') await kv.sadd('push_subscribers', uid)
+    } catch { /* ignore */ }
+  })()
+}
+
+function unindexPushSubscriber(uid) {
+  return (async () => {
+    try {
+      if (typeof kv.sRem === 'function') await kv.sRem('push_subscribers', uid)
+      else if (typeof kv.srem === 'function') await kv.srem('push_subscribers', uid)
+    } catch { /* ignore */ }
+  })()
 }
 
 export default async function handler(req, res) {
@@ -86,10 +111,6 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'POST') {
-      const { subscription } = body
-      if (!subscription || !subscription.endpoint) {
-        return res.status(400).json({ error: 'subscription required' })
-      }
       const email = (user.email || '').toLowerCase().trim()
       if (!email) {
         return res.status(400).json({ error: 'Account email required for push' })
@@ -105,28 +126,72 @@ export default async function handler(req, res) {
       }
 
       const now = new Date().toISOString()
-      const id = endpointId(subscription)
       const entries = await loadSubscriptions(user.uid)
-      const idx = entries.findIndex((e) => e.id === id || e.subscription?.endpoint === subscription.endpoint)
-      const entry = { id, subscription, updatedAt: now }
-      if (idx >= 0) entries[idx] = entry
-      else entries.push(entry)
+      const platform = String(body.platform || '').toLowerCase()
+      const nativeToken = String(body.token || '').replace(/\s/g, '')
 
-      const maxDevices = 5
+      let entry
+      if ((platform === 'ios' || platform === 'android') && nativeToken) {
+        const id = nativeTokenId(platform, nativeToken)
+        entry = {
+          id,
+          platform,
+          token: nativeToken,
+          updatedAt: now,
+        }
+        const idx = entries.findIndex((e) => e.id === id || (e.platform === platform && e.token === nativeToken))
+        if (idx >= 0) entries[idx] = entry
+        else entries.push(entry)
+      } else {
+        const { subscription } = body
+        if (!subscription || !subscription.endpoint) {
+          return res.status(400).json({ error: 'subscription or platform+token required' })
+        }
+        const id = endpointId(subscription)
+        entry = { id, platform: 'web', subscription, updatedAt: now }
+        const idx = entries.findIndex((e) => e.id === id || e.subscription?.endpoint === subscription.endpoint)
+        if (idx >= 0) entries[idx] = entry
+        else entries.push(entry)
+      }
+
+      const maxDevices = 8
       entries.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
       while (entries.length > maxDevices) entries.pop()
 
       await saveSubscriptions(user.uid, entries)
       await kv.set(`push_by_email:${email}`, user.uid)
       await kv.set(`push_uid:${user.uid}`, email)
-      // Maintain an index set so the reminders cron can iterate push-enabled
-      // users without a blocking KEYS scan.
-      try { if (typeof kv.sAdd === 'function') await kv.sAdd('push_subscribers', user.uid); else if (typeof kv.sadd === 'function') await kv.sadd('push_subscribers', user.uid) } catch { /* ignore */ }
+      await indexPushSubscriber(user.uid)
 
       return res.status(200).json({ ok: true, deviceCount: entries.length })
     }
 
     if (req.method === 'DELETE') {
+      const platform = String(body.platform || '').toLowerCase()
+      const nativeToken = String(body.token || '').replace(/\s/g, '')
+
+      if ((platform === 'ios' || platform === 'android') && nativeToken) {
+        const entries = await loadSubscriptions(user.uid)
+        const next = entries.filter((e) => !(
+          (e.platform === platform && e.token === nativeToken)
+          || e.id === nativeTokenId(platform, nativeToken)
+        ))
+        if (next.length === entries.length) {
+          // Token not found — still ok
+        }
+        if (next.length === 0) {
+          const email = await kv.get(`push_uid:${user.uid}`)
+          await kv.del(`push_subs:${user.uid}`)
+          await kv.del(`push_sub:${user.uid}`)
+          await kv.del(`push_uid:${user.uid}`)
+          if (email) await kv.del(`push_by_email:${email}`)
+          await unindexPushSubscriber(user.uid)
+        } else {
+          await saveSubscriptions(user.uid, next)
+        }
+        return res.status(200).json({ ok: true, deviceCount: next.length })
+      }
+
       const email = await kv.get(`push_uid:${user.uid}`)
       await kv.del(`push_subs:${user.uid}`)
       await kv.del(`push_sub:${user.uid}`)
@@ -134,7 +199,7 @@ export default async function handler(req, res) {
       if (email) {
         await kv.del(`push_by_email:${email}`)
       }
-      try { if (typeof kv.sRem === 'function') await kv.sRem('push_subscribers', user.uid); else if (typeof kv.srem === 'function') await kv.srem('push_subscribers', user.uid) } catch { /* ignore */ }
+      await unindexPushSubscriber(user.uid)
       return res.status(200).json({ ok: true })
     }
 

@@ -29,7 +29,7 @@ export const getSkipTracedList = () => {
     if (!stored) {
       return {
         id: 'skip_traced_list',
-        name: 'Skiptraced Parcels',
+        name: 'Parcels with contacts',
         parcels: [],
         listItems: []
       }
@@ -39,7 +39,7 @@ export const getSkipTracedList = () => {
     console.error('Error getting skip traced list:', error)
     return {
       id: 'skip_traced_list',
-      name: 'Skiptraced Parcels',
+      name: 'Parcels with contacts',
       parcels: [],
       listItems: []
     }

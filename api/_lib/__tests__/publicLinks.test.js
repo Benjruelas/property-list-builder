@@ -4,6 +4,8 @@ import {
   buildQuotePublicUrl,
   buildReportPublicUrl,
   buildQuotePublicPath,
+  resolvePublicAppOrigin,
+  DEFAULT_PUBLIC_WEB_ORIGIN,
 } from '../publicLinks.js'
 
 describe('publicLinks', () => {
@@ -20,5 +22,14 @@ describe('publicLinks', () => {
 
   it('builds quote paths with payment query params', () => {
     expect(buildQuotePublicPath('Ab3xK9mP2r', { payment: 'success' })).toBe('/q/Ab3xK9mP2r?payment=success')
+  })
+
+  it('resolvePublicAppOrigin ignores Capacitor and localhost', () => {
+    expect(resolvePublicAppOrigin({
+      headers: { origin: 'capacitor://localhost', host: 'localhost' },
+    })).toBe(DEFAULT_PUBLIC_WEB_ORIGIN)
+    expect(resolvePublicAppOrigin({
+      headers: { 'x-forwarded-proto': 'https', 'x-forwarded-host': 'knockscout.app' },
+    })).toBe('https://knockscout.app')
   })
 })

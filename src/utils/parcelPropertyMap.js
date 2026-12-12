@@ -203,6 +203,19 @@ export function tileHasOwnerName(properties = {}) {
   return !!String(properties.OWNER_NAME || properties.OWNER || properties.OWNERNME1 || '').trim()
 }
 
+/**
+ * Reduced nationwide tiles often include situs + value but omit owner, mailing,
+ * year built, beds, etc. Enrich whenever any of those assessor fields are missing.
+ */
+export function tileNeedsAssessorEnrichment(properties = {}) {
+  if (!tileHasOwnerName(properties)) return true
+  const mail = properties.MAIL_ADDR || properties.MAILING_ADDR || properties.PSTLADRESS
+  if (!String(mail || '').trim()) return true
+  const year = properties.YEAR_BUILT || properties.YEARBLT
+  if (year == null || year === '') return true
+  return false
+}
+
 export function formatAssessorCurrency(value) {
   if (value == null || value === '') return ''
   const num = parseFloat(String(value).replace(/[$,]/g, ''))

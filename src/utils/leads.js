@@ -22,12 +22,13 @@ export {
 } from './leadContact'
 
 import { getApiBase } from './apiBase'
-import { mutateOrQueue, newTempId } from './offlineMutate'
+import { mutateOrQueue, newTempId, flushOutbox } from './offlineMutate'
 import { IMPORT_BATCH_SIZE } from './leadCsvImport'
 import { nextImportBatchSize, withImportRetry } from './importRateLimit'
 
 const LOCAL_LEADS_KEY = 'user_leads_local'
 const LOCAL_LEADS_UID_KEY = 'user_leads_local_uid'
+const DELETED_LEADS_KEY = 'user_leads_deleted_ids'
 const MAX_LEAD_ACTIVITY = 200
 let leadsListEtag = null
 
@@ -45,11 +46,69 @@ export function clearLocalLeadsCache() {
   try {
     localStorage.removeItem(LOCAL_LEADS_KEY)
     localStorage.removeItem(LOCAL_LEADS_UID_KEY)
+    const uid = currentLeadsUid
+    if (uid) localStorage.removeItem(`${DELETED_LEADS_KEY}:${uid}`)
+    localStorage.removeItem(DELETED_LEADS_KEY)
   } catch {
     /* ignore */
   }
   currentLeadsUid = null
   resetLeadsListEtag()
+}
+
+function deletedLeadsKey(uid = currentLeadsUid) {
+  return uid ? `${DELETED_LEADS_KEY}:${uid}` : DELETED_LEADS_KEY
+}
+
+/** Persist deleted lead ids so shard ghosts cannot reappear after refresh. */
+export function loadDeletedLeadIds(uid = currentLeadsUid) {
+  try {
+    const stored = localStorage.getItem(deletedLeadsKey(uid))
+    if (!stored) return new Set()
+    const parsed = JSON.parse(stored)
+    if (!Array.isArray(parsed)) return new Set()
+    return new Set(parsed.map((id) => String(id)).filter(Boolean))
+  } catch {
+    return new Set()
+  }
+}
+
+export function rememberDeletedLeadId(leadId, uid = currentLeadsUid) {
+  if (leadId == null || leadId === '') return loadDeletedLeadIds(uid)
+  const next = loadDeletedLeadIds(uid)
+  next.add(String(leadId))
+  try {
+    localStorage.setItem(deletedLeadsKey(uid), JSON.stringify([...next]))
+  } catch {
+    /* ignore */
+  }
+  return next
+}
+
+/** Drop tombstones once the server list no longer contains those ids. */
+export function pruneDeletedLeadIds(deletedIds, serverLeadIds, uid = currentLeadsUid) {
+  if (!(deletedIds instanceof Set) || deletedIds.size === 0) return deletedIds || new Set()
+  const server = serverLeadIds instanceof Set
+    ? serverLeadIds
+    : new Set((serverLeadIds || []).map((id) => String(id)))
+  let changed = false
+  const next = new Set()
+  for (const id of deletedIds) {
+    if (server.has(id)) {
+      // Still present on server (ghost) — keep excluding + retry delete.
+      next.add(id)
+    } else {
+      changed = true
+    }
+  }
+  if (changed) {
+    try {
+      localStorage.setItem(deletedLeadsKey(uid), JSON.stringify([...next]))
+    } catch {
+      /* ignore */
+    }
+  }
+  return next
 }
 
 function localLeadsUidMatches(uid) {
@@ -620,20 +679,34 @@ export async function updateLead(getToken, leadId, updates) {
 export async function deleteLead(getToken, leadId) {
   const token = await getToken()
   if (!token) {
+    rememberDeletedLeadId(leadId)
     saveLocalLeads(loadLocalLeads().filter((l) => l.id !== leadId))
-    return
+    return { queued: false }
   }
-  // Optimistic remove; outbox will sync the DELETE.
+  // Optimistic remove + tombstone so refresh/rehydrate cannot resurrect before ACK.
   resetLeadsListEtag()
+  rememberDeletedLeadId(leadId)
   saveLocalLeads(loadLocalLeads().filter((l) => l.id !== leadId))
-  const result = await mutateOrQueue({
-    endpoint: '/leads',
-    method: 'DELETE',
-    body: { leadId },
-    getToken,
-    resource: 'leads',
-  })
-  if (result.queued) return
+  try {
+    const result = await mutateOrQueue({
+      endpoint: '/leads',
+      method: 'DELETE',
+      body: { leadId },
+      getToken,
+      resource: 'leads',
+    })
+    if (result.queued) {
+      // Best-effort flush so a reinstall does not lose the DELETE sitting in IDB.
+      await flushOutbox(getToken).catch(() => {})
+      return { queued: true }
+    }
+    return { queued: false, data: result.data }
+  } catch (err) {
+    // Already gone on the server (e.g. prior delete cleared monolith but left a
+    // shard ghost that a later cleanup removed). Local cache is already filtered.
+    if (err?.status === 404) return { queued: false }
+    throw err
+  }
 }
 
 function parcelIdCandidateSet(parcelOrId) {
