@@ -56,6 +56,11 @@ const MANAGER_ONLY_PATCH_KEYS = [
   'parcelId',
 ]
 
+/** Solo accounts have no team membership. Activity logging must not read membership.id. */
+export function activityTeamIds(membership) {
+  return membership?.id ? [membership.id] : null
+}
+
 /** Shared viewers may only toggle completion (no other fields). */
 export function sharedViewerMayPatch(body) {
   if (!body || body.completed === undefined) return false

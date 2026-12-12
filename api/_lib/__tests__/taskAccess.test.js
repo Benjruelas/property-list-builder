@@ -4,6 +4,7 @@ import {
   canManageTask,
   canDeleteTask,
   sharedViewerMayPatch,
+  activityTeamIds,
 } from '../taskAccess.js'
 
 describe('taskAccess', () => {
@@ -62,6 +63,13 @@ describe('taskAccess', () => {
     expect(sharedViewerMayPatch({ taskId: 'task-1' })).toBe(false)
     expect(sharedViewerMayPatch({ taskId: 'task-1', completed: true, title: 'nope' })).toBe(false)
     expect(sharedViewerMayPatch({ taskId: 'task-1', notes: 'nope' })).toBe(false)
+  })
+
+  it('does not read a team id when a solo user completes a task', () => {
+    expect(activityTeamIds(null)).toBeNull()
+    expect(activityTeamIds(undefined)).toBeNull()
+    expect(activityTeamIds({})).toBeNull()
+    expect(activityTeamIds({ id: 'team-1' })).toEqual(['team-1'])
   })
 
   it('allows assignees and shared viewers to delete tasks', () => {
