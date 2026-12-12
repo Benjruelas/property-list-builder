@@ -9,6 +9,7 @@ export function ForgotPassword({ isOpen, onClose, onSwitchToLogin }) {
   const [email, setEmail] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [emailSent, setEmailSent] = useState(false)
+  const [sentMessage, setSentMessage] = useState('')
   const { resetPassword } = useAuth()
 
   const handleSubmit = async (e) => {
@@ -19,7 +20,8 @@ export function ForgotPassword({ isOpen, onClose, onSwitchToLogin }) {
 
     setIsLoading(true)
     try {
-      await resetPassword(email)
+      const result = await resetPassword(email)
+      setSentMessage(result?.message || 'If an account exists for this email, a reset link has been sent.')
       setEmailSent(true)
     } catch (error) {
       // Error is handled in AuthContext
@@ -42,8 +44,8 @@ export function ForgotPassword({ isOpen, onClose, onSwitchToLogin }) {
             Reset Password
           </DialogTitle>
           <DialogDescription>
-            {emailSent 
-              ? 'Check your email for password reset instructions'
+            {emailSent
+              ? sentMessage
               : 'Enter your email address and we\'ll send you a link to reset your password'}
           </DialogDescription>
         </DialogHeader>
@@ -52,7 +54,7 @@ export function ForgotPassword({ isOpen, onClose, onSwitchToLogin }) {
           <div className="space-y-4">
             <div className="rounded-lg border border-white/20 p-4">
               <p className="text-sm text-white/90 leading-relaxed">
-                Password reset email sent! Please check your inbox and follow the instructions to reset your password.
+                {sentMessage}
               </p>
             </div>
             {onSwitchToLogin && (
