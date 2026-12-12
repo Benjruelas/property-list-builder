@@ -32,7 +32,6 @@ import { flags } from './_lib/flags.js'
 import {
   DATAVER_LEADS,
   getUserDataVersion,
-  parseIfNoneMatch,
 } from './_lib/dataVersion.js'
 import { projectLeadsForList } from './_lib/leadListProjection.js'
 import { paginateArray } from './_lib/pagination.js'
@@ -162,15 +161,10 @@ export default async function handler(req, res) {
   const query = req.query || {}
 
   try {
-    if (method === 'GET' && flags.VERSIONED_POLL()) {
-      const clientVer = parseIfNoneMatch(req)
-      const serverVer = await getUserDataVersion(DATAVER_LEADS, user.uid)
-      if (clientVer && clientVer === serverVer) {
-        res.setHeader('ETag', `"${serverVer}"`)
-        return res.status(304).end()
-      }
-    }
-
+    // Never answer If-None-Match with 304. Vercel strips
+    // Access-Control-Allow-Origin from 304 responses, and WebKit reports that
+    // conditional GET as "Fetch API cannot load <url> due to access control
+    // checks" even when the caller catches the rejection.
     const [allTeams, userAppSettings] = await Promise.all([
       getAllTeams(),
       loadUserAppSettings(user.uid),
