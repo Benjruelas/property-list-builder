@@ -51,10 +51,21 @@ function readGroup(source, start) {
   throw new Error(`unclosed group in vercel header source: ${source}`)
 }
 
-export function effectiveVercelHeaders(config, pathname) {
+function ruleMatchesRequest(rule, pathname, searchParams) {
+  if (!headerSourceRegex(rule.source).test(pathname)) return false
+  for (const check of rule.has || []) {
+    if (check.type !== 'query') continue
+    if (!searchParams.has(check.key)) return false
+    if (check.value != null && searchParams.get(check.key) !== check.value) return false
+  }
+  return true
+}
+
+export function effectiveVercelHeaders(config, pathname, search = '') {
+  const searchParams = new URLSearchParams(String(search || '').replace(/^\?/, ''))
   const headers = {}
   for (const rule of config.headers || []) {
-    if (!headerSourceRegex(rule.source).test(pathname)) continue
+    if (!ruleMatchesRequest(rule, pathname, searchParams)) continue
     for (const header of rule.headers || []) headers[header.key] = header.value
   }
   return headers
@@ -87,6 +98,25 @@ describe('public document framing headers', () => {
       expect(headers['X-Frame-Options']).toBe('DENY')
       expect(headers['X-Robots-Tag']).toBe('noindex, nofollow')
       expect(headers['X-Content-Type-Options']).toBe('nosniff')
+    }
+  })
+
+  it('frames and noindexes /?form= without framing the app or OAuth on /', () => {
+    const root = effectiveVercelHeaders(config, '/')
+    const home = effectiveVercelHeaders(config, '/index.html')
+    const oauth = effectiveVercelHeaders(config, '/', 'apiKey=firebase&authType=signInViaPopup')
+    const form = effectiveVercelHeaders(config, '/', 'form=tok')
+    const formHtml = effectiveVercelHeaders(config, '/index.html', 'form=tok')
+
+    for (const headers of [root, home, oauth]) {
+      expect(headers['Content-Security-Policy']).not.toContain('frame-ancestors')
+      expect(headers['X-Frame-Options']).toBeUndefined()
+      expect(headers['X-Robots-Tag']).toBeUndefined()
+    }
+    for (const headers of [form, formHtml]) {
+      expect(headers['Content-Security-Policy']).toBe(`${root['Content-Security-Policy']}; frame-ancestors 'none'`)
+      expect(headers['X-Frame-Options']).toBe('DENY')
+      expect(headers['X-Robots-Tag']).toBe('noindex, nofollow')
     }
   })
 })

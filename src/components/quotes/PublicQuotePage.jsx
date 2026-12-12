@@ -475,7 +475,7 @@ export function PublicQuotePage({ token, onClose }) {
               <div className={cn('relative', (isPreview || ownerOverlay) && 'pointer-events-none')}>
                 <button
                   type="button"
-                  disabled={submitting || !legalAccepted}
+                  disabled={submitting || !legalAccepted || !normalizeSignerName(signerName)}
                   className="w-full py-3 px-4 rounded-lg bg-green-600 text-white font-medium text-sm hover:bg-green-700 disabled:opacity-50"
                   onClick={() => handleRespond('accept')}
                 >

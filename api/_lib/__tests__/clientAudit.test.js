@@ -7,7 +7,8 @@ import {
 } from '../quoteAcceptance.js'
 import { quoteDiscountAmount } from '../quoteMath.js'
 import { missingQuoteProfileFields, texasNoticesForQuote } from '../../../shared/complianceNotices.js'
-import { buildQuoteDocumentHtml } from '../publicDocumentHtml.js'
+import { publicBusinessCard } from '../businessProfile.js'
+import { buildQuoteDocumentHtml, buildReportDocumentHtml } from '../publicDocumentHtml.js'
 
 const state = vi.hoisted(() => ({
   invites: [],
@@ -212,6 +213,49 @@ describe('client audit helpers', () => {
       phone: '512-555-0100',
       licenseNumber: 'ROC-9',
     })).toEqual([])
+  })
+
+  it('fills the cancellation notice from the public business card, including an address-only card', () => {
+    const card = publicBusinessCard({
+      legalName: 'QA Roofing LLC',
+      street: '100 Congress',
+      city: 'Austin',
+      state: 'TX',
+      postalCode: '78701',
+      phone: '512-555-0100',
+      licenseNumber: 'ROC-9',
+    })
+    expect(card.address).toBe('100 Congress, Austin, TX 78701')
+    expect(card.street).toBe('100 Congress')
+    const fromCard = texasNoticesForQuote({ profile: card, saleDate: '2026-12-12' })
+      .find((notice) => notice.id === 'cancellation-form').body
+    expect(fromCard).toContain('at 100 Congress, Austin, TX 78701,')
+    expect(fromCard).not.toContain('at TX,')
+
+    const addressOnly = {
+      legalName: card.legalName,
+      businessName: card.businessName,
+      state: card.state,
+      address: card.address,
+      phone: card.phone,
+      licenseNumber: card.licenseNumber,
+      texasNotices: card.texasNotices,
+    }
+    expect(addressOnly.street).toBeUndefined()
+    const fromAddress = texasNoticesForQuote({ profile: addressOnly, saleDate: '2026-12-12' })
+      .find((notice) => notice.id === 'cancellation-form').body
+    expect(fromAddress).toContain('at 100 Congress, Austin, TX 78701,')
+    expect(fromAddress).not.toContain('at TX,')
+
+    const report = buildReportDocumentHtml({
+      report: { title: 'Inspection', sections: [] },
+      lead: { name: 'Pat', address: '1 Oak' },
+      branding: { businessName: 'Team Name', senderName: 'Alex', business: card },
+    })
+    expect(report).toContain('QA Roofing LLC')
+    expect(report).toContain('100 Congress, Austin, TX 78701')
+    expect(report).toContain('512-555-0100')
+    expect(report).toContain('License ROC-9')
   })
 })
 
