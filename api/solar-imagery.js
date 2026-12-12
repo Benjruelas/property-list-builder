@@ -1,5 +1,6 @@
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import sharp from 'sharp'
+import { requireAuth } from './_lib/apiAuth.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 
 const CACHE_TTL_MS = 180 * 24 * 60 * 60 * 1000
@@ -45,6 +46,9 @@ function putToR2(key, body, contentType = 'application/json') {
 }
 
 export default async function handler(req, res) {
+  const user = await requireAuth(req, res)
+  if (!user) return
+
   if (await enforceIpRateLimit(req, res, { name: 'solar-imagery', limit: 300, windowSec: 3600 })) return
 
   const { lat, lng, radius, force } = req.query
