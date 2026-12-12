@@ -192,7 +192,7 @@ import {
   logLeadDealCreated,
 } from './utils/leadActivity'
 import { fetchTagRegistry, upsertTagInRegistry } from './utils/tags'
-import { isAbortLikeError, isAuthSessionSignedOut } from './utils/authSession'
+import { isAbortLikeError, isAuthSessionSignedOut, isTeardownSilenceOpen } from './utils/authSession'
 import { buildDealFromLead, resolvePipelineId, findDealsForLead, buildDealCountByLeadId, findDealInPipelines, resolveInitialDealStatus, sanitizeDealStatuses } from './utils/deals'
 import { buildLeadParcelColors } from './utils/leadMapFeatures'
 import { createTasksForDeal } from './utils/dealTasks'
@@ -1716,19 +1716,20 @@ function App() {
     }).filter((leadId) => !deletedLeadIdsRef.current.has(leadId))
     if (!leadIds.length) return
 
-    await Promise.all(leadIds.map(async (leadId) => {
-      if (isAuthSessionSignedOut()) return
+    await Promise.allSettled(leadIds.map(async (leadId) => {
+      if (isAuthSessionSignedOut() || isTeardownSilenceOpen()) return
       if (hydratingLeadIdsRef.current.has(leadId)) return
       if (deletedLeadIdsRef.current.has(leadId)) return
       hydratingLeadIdsRef.current.add(leadId)
       try {
         const full = await fetchLeadById(getToken, leadId)
-        if (isAuthSessionSignedOut() || !full?.id || deletedLeadIdsRef.current.has(leadId)) return
+        if (isAuthSessionSignedOut() || isTeardownSilenceOpen() || !full?.id || deletedLeadIdsRef.current.has(leadId)) return
         setLeads((prev) => upsertLeadInLocalStore(prev, full, mergeLeadDetailRespectingFreshness))
         setPhotoModeLead((prev) => (
           prev?.id === full.id ? mergeLeadDetailRespectingFreshness(prev, full) : prev
         ))
       } catch (error) {
+        if (isAbortLikeError(error) || isAuthSessionSignedOut() || isTeardownSilenceOpen()) return
         console.warn('Lead photo hydrate failed:', leadId, error?.message)
       } finally {
         hydratingLeadIdsRef.current.delete(leadId)

@@ -1,23 +1,29 @@
 /**
  * Signed-in session guard for /api fetches.
- * Sign-out does not abort in-flight requests. Mobile WebKit reports each
- * aborted credentialed fetch as an uncaught "access control checks" error
- * (one /api/tags per sign-out, plus every in-flight /api/leads?leadId=).
- * New requests return 401 without touching the network. In-flight responses
- * are discarded when the session generation changes. A rejection handler is
- * attached synchronously, and WebKit's extra rejection is silenced.
+ * Sign-out and page teardown do not abort in-flight requests. Mobile WebKit
+ * reports each cancelled credentialed fetch as an uncaught "access control
+ * checks" error (one /api/tags per sign-out, plus every in-flight
+ * /api/leads?leadId=). Reload and a sign-out that races the next sign-in
+ * callback open a short silence window. New requests after sign-out return
+ * 401 without touching the network. In-flight responses are discarded when
+ * the session generation changes. A rejection handler is attached
+ * synchronously, and WebKit's extra rejection is silenced.
  */
 
 const IGNORE_AFTER_SIGNOUT_MS = 5000
 
 let sessionController = new AbortController()
 let ignoreAuthErrorsUntil = 0
+let teardownSilenceUntil = 0
 let sessionGeneration = 0
 let signedOut = false
 let installed = false
 let guardInstalled = false
 let guardHandler = null
 let guardTarget = null
+let pageTeardownInstalled = false
+let pageTeardownHandler = null
+let pageTeardownTarget = null
 
 export function authSessionGeneration() {
   return sessionGeneration
@@ -52,18 +58,33 @@ function signOutWindowOpen(now = Date.now()) {
   return signedOut || now <= ignoreAuthErrorsUntil
 }
 
-/** Console text WebKit prints when a credentialed fetch is aborted. */
-export function isWebKitFetchConsoleNoise(value) {
-  if (!signOutWindowOpen()) return false
+/** Reload and a sign-out that races the next sign-in callback. */
+export function isTeardownSilenceOpen(now = Date.now()) {
+  return now <= teardownSilenceUntil
+}
+
+function noteTeardownSilence(now = Date.now()) {
+  const until = now + IGNORE_AFTER_SIGNOUT_MS
+  if (until > teardownSilenceUntil) teardownSilenceUntil = until
+}
+
+function webKitFetchNoiseMessage(value) {
   const message = typeof value === 'string' ? value : String(value?.message || '')
   return /access control checks|load failed|failed to fetch|networkerror when attempting to fetch/i.test(message)
 }
 
-/** Rejections that must not surface once this session has ended. */
+/** Console text WebKit prints when a credentialed fetch is aborted. */
+export function isWebKitFetchConsoleNoise(value) {
+  if (!signOutWindowOpen() && !isTeardownSilenceOpen()) return false
+  return webKitFetchNoiseMessage(value)
+}
+
+/** Rejections that must not surface once this session has ended or the page is tearing down. */
 export function shouldSilenceSessionRejection(error) {
+  if (isTeardownSilenceOpen() && (error == null || isAbortLikeError(error))) return true
   if (!signOutWindowOpen()) return false
   if (error == null) return true
-  if (isAbortLikeError(error) || isWebKitFetchConsoleNoise(error)) return true
+  if (isAbortLikeError(error) || webKitFetchNoiseMessage(error)) return true
   const name = String(error?.name || '')
   return name === 'TypeError' || name === 'AbortError' || name === 'NetworkError' || name === 'DOMException'
 }
@@ -134,6 +155,17 @@ export function endAuthSession() {
   signedOut = true
   sessionGeneration += 1
   ignoreAuthErrorsUntil = Date.now() + IGNORE_AFTER_SIGNOUT_MS
+  noteTeardownSilence()
+}
+
+/**
+ * A reload cancels in-flight /api/leads?leadId= requests. WebKit reports each
+ * one as an uncaught "access control checks" error. Opening the teardown
+ * window does not abort them and does not mark the user signed out, so a
+ * restored page can keep calling the API.
+ */
+export function notePageTeardown() {
+  noteTeardownSilence()
 }
 
 /** A signed-in user is active again. API errors after this are real. */
@@ -179,6 +211,7 @@ export function installAuthSessionFetch(target = globalThis) {
   wrapped.__authSession = true
   wrapped.__original = original
   target.fetch = wrapped
+  installPageTeardownSilence(target)
   installAuthSessionGuard(target)
   installSignOutConsoleFilter(target)
 }
@@ -193,7 +226,17 @@ function installAuthSessionGuard(target) {
     event.preventDefault?.()
     event.stopImmediatePropagation?.()
   }
-  windowObj.addEventListener('unhandledrejection', guardHandler)
+  windowObj.addEventListener('unhandledrejection', guardHandler, true)
+}
+
+function installPageTeardownSilence(target) {
+  const windowObj = target?.window || (typeof window !== 'undefined' ? window : null)
+  if (!windowObj || pageTeardownInstalled || typeof windowObj.addEventListener !== 'function') return
+  pageTeardownInstalled = true
+  pageTeardownTarget = windowObj
+  pageTeardownHandler = () => { notePageTeardown() }
+  windowObj.addEventListener('pagehide', pageTeardownHandler)
+  windowObj.addEventListener('beforeunload', pageTeardownHandler)
 }
 
 function installSignOutConsoleFilter(target) {
@@ -218,10 +261,17 @@ function restoreSignOutConsoleFilter(target) {
 export function uninstallAuthSessionFetch(target = globalThis) {
   const current = target?.fetch
   if (current?.__original) target.fetch = current.__original
-  if (guardTarget && guardHandler) guardTarget.removeEventListener('unhandledrejection', guardHandler)
+  if (guardTarget && guardHandler) guardTarget.removeEventListener('unhandledrejection', guardHandler, true)
   guardHandler = null
   guardTarget = null
   guardInstalled = false
+  if (pageTeardownTarget && pageTeardownHandler) {
+    pageTeardownTarget.removeEventListener('pagehide', pageTeardownHandler)
+    pageTeardownTarget.removeEventListener('beforeunload', pageTeardownHandler)
+  }
+  pageTeardownHandler = null
+  pageTeardownTarget = null
+  pageTeardownInstalled = false
   restoreSignOutConsoleFilter(target)
   installed = false
 }
@@ -230,9 +280,11 @@ export function uninstallAuthSessionFetch(target = globalThis) {
 export function resetAuthSessionForTests(target = globalThis) {
   uninstallAuthSessionFetch(target)
   ignoreAuthErrorsUntil = 0
+  teardownSilenceUntil = 0
   signedOut = false
   sessionGeneration = 0
   guardInstalled = false
+  pageTeardownInstalled = false
   if (!sessionController.signal.aborted) sessionController.abort()
   sessionController = new AbortController()
 }

@@ -206,4 +206,69 @@ describe('auth session fetch', () => {
     target.console.error('database unavailable')
     expect(errors).toEqual(['database unavailable'])
   })
+
+  it('silences in-flight lead fetches when the page reloads', async () => {
+    let rejectFetch
+    const target = fakeWindowTarget(() => new Promise((_resolve, reject) => {
+      rejectFetch = reject
+    }))
+    installAuthSessionFetch(target)
+    const pending = target.fetch('/api/leads?leadId=lead-9')
+    target.listeners.pagehide()
+    const event = rejectionEvent('/api/leads?leadId=lead-9')
+    target.listeners.unhandledrejection(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(event.stopped).toBe(true)
+    rejectFetch(event.reason)
+    const res = await pending
+    expect(res.status).toBe(401)
+  })
+
+  it('still swallows a lead access-control rejection if sign-in resumes before it settles', async () => {
+    let rejectFetch
+    const target = fakeWindowTarget(() => new Promise((_resolve, reject) => {
+      rejectFetch = reject
+    }))
+    installAuthSessionFetch(target)
+    const pending = target.fetch('/api/leads?leadId=lead-2')
+    endAuthSession()
+    resumeAuthSession()
+    const event = rejectionEvent('/api/leads?leadId=lead-2')
+    target.listeners.unhandledrejection(event)
+    expect(event.defaultPrevented).toBe(true)
+    rejectFetch(event.reason)
+    const res = await pending
+    expect(res.status).toBe(401)
+  })
+
+  it('still reports a real API failure after a reload signal', async () => {
+    const target = fakeWindowTarget(async () => {
+      throw new Error('database unavailable')
+    })
+    installAuthSessionFetch(target)
+    target.listeners.pagehide()
+    await expect(target.fetch('/api/leads?leadId=lead-3')).rejects.toThrow(/database unavailable/)
+  })
 })
+
+function fakeWindowTarget(fetchImpl) {
+  const target = {
+    fetch: fetchImpl,
+    listeners: {},
+    console: { error() {} },
+  }
+  target.window = {
+    addEventListener(name, handler) { target.listeners[name] = handler },
+    removeEventListener() {},
+  }
+  return target
+}
+
+function rejectionEvent(path) {
+  const event = {
+    reason: new TypeError(`Fetch API cannot load ${path} due to access control checks.`),
+    preventDefault() { event.defaultPrevented = true },
+    stopImmediatePropagation() { event.stopped = true },
+  }
+  return event
+}
