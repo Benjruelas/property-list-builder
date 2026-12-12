@@ -127,6 +127,20 @@ export function applyGlobalMarkup(lineItems, markupPercent) {
   )
 }
 
+/**
+ * Public quote payloads omit cost and the override flag. Keep a priced line's
+ * sell price when the page recomputes totals for optional add-ons.
+ */
+export function lineForPublicTotals(item) {
+  if (!item) return item
+  const unitPrice = parseQuoteAmount(item.unitPrice)
+  const amount = parseQuoteAmount(item.amount)
+  if (!(item.priceOverridden || unitPrice > 0 || amount > 0)) return item
+  const quantity = Math.max(parseQuoteAmount(item.quantity) || 1, 0) || 1
+  const resolved = unitPrice > 0 ? unitPrice : Math.round((amount / quantity) * 100) / 100
+  return { ...item, priceOverridden: true, unitPrice: resolved }
+}
+
 export function computeQuoteTotals(lineItems, taxRate = 0, { selectedOptionalIds = null } = {}) {
   const items = normalizeQuoteLineItems(lineItems)
   const included = items.filter((item) => isLineIncluded(item, selectedOptionalIds))
