@@ -1,5 +1,6 @@
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import sharp from 'sharp'
+import { requireAuth } from './_lib/apiAuth.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 
 const CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000
@@ -157,6 +158,9 @@ async function compositeRoofImage(m, lat, lng, zoom) {
 }
 
 export default async function handler(req, res) {
+  const user = await requireAuth(req, res)
+  if (!user) return
+
   if (await enforceIpRateLimit(req, res, { name: 'sentinel-imagery', limit: 200, windowSec: 3600 })) return
 
   const { lat, lng, from_year, to_year } = req.query
