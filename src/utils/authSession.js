@@ -27,6 +27,8 @@ let pageTeardownTarget = null
 let pageErrorInstalled = false
 let pageErrorHandler = null
 let pageErrorTarget = null
+const inFlightApi = new Set()
+const IN_FLIGHT_DRAIN_MS = 2500
 
 export function authSessionGeneration() {
   return sessionGeneration
@@ -168,6 +170,27 @@ export function endAuthSession() {
 }
 
 /**
+ * Wait for wrapped /api fetches that started before sign-out. Firebase
+ * sign-out cancels them, and WebKit reports that cancel as a page error.
+ * New requests after endAuthSession never hit the network.
+ */
+export async function settleInFlightApiFetches(timeoutMs = IN_FLIGHT_DRAIN_MS) {
+  const pending = [...inFlightApi].map((entry) => entry.promise).filter(Boolean)
+  if (!pending.length) return
+  let timer
+  try {
+    await Promise.race([
+      Promise.allSettled(pending),
+      new Promise((resolve) => {
+        timer = setTimeout(resolve, timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
  * A reload cancels in-flight /api/leads?leadId= requests. WebKit reports each
  * one as an uncaught "access control checks" error. Opening the teardown
  * window does not abort them and does not mark the user signed out, so a
@@ -207,15 +230,25 @@ export function installAuthSessionFetch(target = globalThis) {
     if (!request || typeof request.then !== 'function') return request
     // Attach the rejection handler synchronously. An async function's await
     // is too late for WebKit: the in-flight abort rejection is already uncaught.
-    return request.then(
-      (response) => (signedOut || generation !== sessionGeneration ? signedOutResponse() : response),
+    // Track this same promise so sign-out can wait for it without a second
+    // catch that would hide a real error before the session ends.
+    const entry = { promise: null }
+    inFlightApi.add(entry)
+    const finish = () => { inFlightApi.delete(entry) }
+    entry.promise = request.then(
+      (response) => {
+        finish()
+        return signedOut || generation !== sessionGeneration ? signedOutResponse() : response
+      },
       (error) => {
+        finish()
         if (signedOut || generation !== sessionGeneration || shouldSilenceSessionRejection(error)) {
           return signedOutResponse()
         }
         throw error
       },
     )
+    return entry.promise
   }
   wrapped.__authSession = true
   wrapped.__original = original
@@ -315,6 +348,7 @@ export function resetAuthSessionForTests(target = globalThis) {
   guardInstalled = false
   pageTeardownInstalled = false
   pageErrorInstalled = false
+  inFlightApi.clear()
   if (!sessionController.signal.aborted) sessionController.abort()
   sessionController = new AbortController()
 }

@@ -23,7 +23,7 @@ import {
 } from '../utils/googleHandoff'
 import { nativeGoogleSignIn, nativeGoogleSignOut } from '../utils/nativeGoogleSignIn'
 import { applyFirebaseSessionAndReload } from '../utils/applyFirebaseSession'
-import { endAuthSession, resumeAuthSession } from '../utils/authSession'
+import { endAuthSession, resumeAuthSession, settleInFlightApiFetches } from '../utils/authSession'
 
 const AuthContext = createContext({})
 
@@ -328,6 +328,7 @@ export const AuthProvider = ({ children }) => {
     try {
       endAuthSession()
       cancelGoogleHandoff()
+      await settleInFlightApiFetches()
       if (isNativeApp()) {
         await nativeGoogleSignOut()
       }

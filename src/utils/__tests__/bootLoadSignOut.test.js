@@ -4,7 +4,8 @@ import { fetchTagRegistry } from '../tags.js'
 import { fetchLists } from '../lists.js'
 import { fetchPaths } from '../paths.js'
 import { fetchTemplates } from '../forms.js'
-import { fetchPipelines } from '../pipelines.js'
+import { fetchPipelines, updatePipeline } from '../pipelines.js'
+import { fetchLeads } from '../leads.js'
 import { fetchNotifications } from '../notifications.js'
 import { fetchFeed } from '../feed.js'
 import { fetchTeamContext } from '../teams.js'
@@ -28,6 +29,9 @@ describe('boot loaders on sign-out', () => {
     await expect(fetchPaths(async () => 'token')).resolves.toEqual([])
     await expect(fetchTemplates(async () => 'token')).resolves.toEqual([])
     await expect(fetchPipelines(async () => 'token')).resolves.toEqual([])
+    await expect(fetchLeads(async () => 'token')).resolves.toEqual([])
+    endAuthSession()
+    await expect(updatePipeline(async () => 'token', 'pipe-1', { title: 'Pipes' })).resolves.toBeNull()
     await expect(fetchNotifications(async () => 'token')).resolves.toEqual({ notifications: [], unreadCount: 0 })
     await expect(fetchFeed(async () => 'token')).resolves.toEqual({ items: [], unreadCount: 0, teams: [] })
     await expect(fetchTeamContext(async () => 'token')).resolves.toEqual({

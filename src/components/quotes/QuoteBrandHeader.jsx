@@ -9,14 +9,20 @@ export function QuoteBrandHeader({
   logoBase64,
   senderName,
   senderEmail,
+  address,
+  phone,
+  licenseNumber,
   variant = 'public',
   className,
 }) {
   const name = (senderName || '').trim()
   const email = (senderEmail || '').trim()
   const company = (businessName || '').trim()
+  const street = (address || '').trim()
+  const tel = (phone || '').trim()
+  const license = (licenseNumber || '').trim()
 
-  if (!company && !logoBase64 && !name && !email) return null
+  if (!company && !logoBase64 && !name && !email && !street && !tel && !license) return null
 
   return (
     <header
@@ -36,6 +42,9 @@ export function QuoteBrandHeader({
         ) : null}
         <div className="quote-brand-header__copy">
           {company ? <div className="quote-brand-header__company">{company}</div> : null}
+          {street ? <div className="quote-brand-header__sender">{street}</div> : null}
+          {tel ? <div className="quote-brand-header__sender">{tel}</div> : null}
+          {license ? <div className="quote-brand-header__sender">License {license}</div> : null}
           {(name || email) ? (
             <div className="quote-brand-header__contact">
               {name ? <span className="quote-brand-header__sender">{name}</span> : null}

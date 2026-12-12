@@ -43,6 +43,10 @@ export function publicBusinessCard(profile, branding = {}) {
   return {
     legalName,
     businessName: legalName || branding.businessName || '',
+    street: p.street,
+    city: p.city,
+    state: p.state,
+    postalCode: p.postalCode,
     address: businessAddressLine(p),
     phone: p.phone || branding.companyPhone || '',
     licenseNumber: p.licenseNumber,
@@ -53,7 +57,6 @@ export function publicBusinessCard(profile, branding = {}) {
     paymentTerms: p.paymentTerms,
     depositTerms: p.depositTerms,
     logoBase64: p.logoBase64 || branding.logoBase64 || '',
-    state: p.state,
     timeZone: p.timeZone,
     texasNotices: p.texasNotices,
     language: p.language,

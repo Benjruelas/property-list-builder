@@ -8,6 +8,17 @@ export function parseQuoteAmount(value) {
   return Number.isFinite(n) ? n : 0
 }
 
+/** Same shape the API stores: Q-YYYYMMDD- plus the last six id characters. */
+export function formatQuoteNumber(quote) {
+  const stored = String(quote?.quoteNumber || '').trim()
+  if (stored) return stored
+  const created = String(quote?.createdAt || quote?.issueDate || '')
+  const id = String(quote?.id || '')
+  const day = created.slice(0, 10).replace(/-/g, '')
+  if (!/^\d{8}$/.test(day) || !id) return ''
+  return `Q-${day}-${id.replace(/\W/g, '').slice(-6).toUpperCase()}`
+}
+
 export function formatQuoteMoney(amount) {
   return new Intl.NumberFormat(undefined, {
     style: 'currency',

@@ -6,7 +6,7 @@ import {
   serverAcceptanceConsent,
 } from '../quoteAcceptance.js'
 import { quoteDiscountAmount } from '../quoteMath.js'
-import { texasNoticesForQuote } from '../../../shared/complianceNotices.js'
+import { missingQuoteProfileFields, texasNoticesForQuote } from '../../../shared/complianceNotices.js'
 import { buildQuoteDocumentHtml } from '../publicDocumentHtml.js'
 
 const state = vi.hoisted(() => ({
@@ -112,7 +112,10 @@ describe('client audit helpers', () => {
     expect(consent.acceptedAt.startsWith('1999')).toBe(false)
     expect(serverAcceptanceConsent(null)).toBeNull()
     expect(normalizeSignerName('Jane Client')).toBe('Jane Client')
-    expect(normalizeSignerName('Jane')).toBeNull()
+    expect(normalizeSignerName('QA Client R6')).toBe('QA Client R6')
+    expect(normalizeSignerName('Jane')).toBe('Jane')
+    expect(normalizeSignerName('12')).toBeNull()
+    expect(normalizeSignerName('A')).toBeNull()
   })
 
   it('reopens an accepted quote when commercial fields change and keeps the snapshot', () => {
@@ -141,6 +144,17 @@ describe('client audit helpers', () => {
     })
     expect(tx.map((notice) => notice.id)).toContain('cancellation')
     expect(tx.map((notice) => notice.id)).toContain('deductible')
+    const form = tx.find((notice) => notice.id === 'cancellation-form')
+    expect(form.body).toContain('1 Main, Austin, TX 78701')
+    expect(form.body).toContain('the third business day after the date of this transaction')
+    expect(form.body).not.toContain('[date]')
+    const accepted = texasNoticesForQuote({
+      profile: { state: 'TX', legalName: 'QA Roofing LLC', street: '100 Congress', city: 'Austin', postalCode: '78701' },
+      saleDate: '2026-12-11',
+      acceptedAt: '2026-12-11T18:00:00Z',
+      accepted: true,
+    })
+    expect(accepted.find((notice) => notice.id === 'cancellation-form').body).toContain('NOT LATER THAN MIDNIGHT OF 2026-12-16')
     expect(texasNoticesForQuote({ profile: { state: 'CA' }, insuranceJob: true, total: 1500 })).toEqual([])
   })
 
@@ -161,6 +175,43 @@ describe('client audit helpers', () => {
     expect(html).toContain('Summit Roofing')
     expect(html).toContain('Optional – not included')
     expect(html).not.toContain('$40.00')
+  })
+
+  it('prints address, phone, and license, and warns when the profile is incomplete', () => {
+    const html = buildQuoteDocumentHtml({
+      quote: {
+        title: 'Roof',
+        status: 'sent',
+        taxRate: 0,
+        discountAmount: 25,
+        lineItems: [{ id: 'a', name: 'Tear-off', amount: 250, quantity: 1, unitPrice: 250, priceOverridden: true }],
+      },
+      branding: {
+        businessName: 'QA Roofing LLC',
+        business: {
+          legalName: 'QA Roofing LLC',
+          address: '100 Congress, Austin, TX 78701',
+          phone: '512-555-0100',
+          licenseNumber: 'ROC-9',
+        },
+      },
+    })
+    expect(html).toContain('100 Congress, Austin, TX 78701')
+    expect(html).toContain('512-555-0100')
+    expect(html).toContain('License ROC-9')
+    expect(html).toContain('225.00')
+    expect(missingQuoteProfileFields({ state: 'TX', legalName: 'QA Roofing LLC' })).toEqual([
+      'street', 'city', 'ZIP code', 'phone', 'license number',
+    ])
+    expect(missingQuoteProfileFields({
+      legalName: 'QA Roofing LLC',
+      street: '100 Congress',
+      city: 'Austin',
+      state: 'TX',
+      postalCode: '78701',
+      phone: '512-555-0100',
+      licenseNumber: 'ROC-9',
+    })).toEqual([])
   })
 })
 

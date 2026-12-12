@@ -88,6 +88,8 @@ async function publicQuotePayload(quote, invite, { selectedOptionalIds = [], tok
     insuranceJob: !!display.insuranceJob,
     total: locked ? (display.acceptedTotal ?? totals.total) : totals.total,
     saleDate: display.issueDate || display.createdAt,
+    acceptedAt: quote.acceptance?.acceptedAt || '',
+    accepted: locked,
   })
   const terms = [display.terms, business?.warranty, business?.paymentTerms, business?.depositTerms]
     .map((part) => String(part || '').trim())
@@ -279,6 +281,8 @@ export default async function handler(req, res) {
             insuranceJob: !!quote.insuranceJob,
             total: quote.acceptedTotal ?? quote.total,
             saleDate: quote.issueDate,
+            acceptedAt: quote.acceptance?.acceptedAt || '',
+            accepted: ['accepted', 'paid'].includes(quote.status),
           }),
         })
         res.setHeader('Content-Type', 'application/pdf')

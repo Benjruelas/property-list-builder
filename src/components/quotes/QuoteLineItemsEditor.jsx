@@ -174,13 +174,19 @@ export function QuoteLineItemsEditor({
   showProfit = true,
   selectedOptionalIds = null,
   showAmounts = true,
+  discountAmount = 0,
+  discountPercent = 0,
 }) {
   const effectiveShowProfit = showProfit && showAmounts
   const [editingId, setEditingId] = useState(null)
   const [menuOpenId, setMenuOpenId] = useState(null)
   const menuTriggerRef = useRef(null)
 
-  const totals = computeQuoteTotals(lineItems, taxRate, { selectedOptionalIds })
+  const totals = computeQuoteTotals(lineItems, taxRate, {
+    selectedOptionalIds,
+    discountAmount,
+    discountPercent,
+  })
   const profit = effectiveShowProfit ? computeQuoteProfitSummary(totals.lineItems, { selectedOptionalIds }) : null
 
   const emitChange = (items, rate = taxRate) => {
@@ -328,6 +334,12 @@ export function QuoteLineItemsEditor({
           <span className="shrink-0">Subtotal</span>
           <span className="tabular-nums shrink-0">{formatQuoteMoney(totals.subtotal)}</span>
         </div>
+        {totals.discount > 0 ? (
+          <div className="flex justify-between items-center gap-2 min-w-0 opacity-80">
+            <span className="shrink-0">Discount</span>
+            <span className="tabular-nums shrink-0">−{formatQuoteMoney(totals.discount)}</span>
+          </div>
+        ) : null}
         {canEdit ? (
           <div className="flex justify-between items-center gap-2">
             <span className="opacity-80">Tax %</span>

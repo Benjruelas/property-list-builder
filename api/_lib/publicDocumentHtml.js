@@ -436,7 +436,10 @@ function brandHeaderHtml(branding) {
   const sender = (branding.senderName || '').trim()
   const email = (branding.senderEmail || '').trim()
   const logo = branding.logoBase64 || ''
-  if (!company && !logo && !sender && !email) return ''
+  const address = (branding.address || '').trim()
+  const phone = (branding.phone || '').trim()
+  const license = (branding.licenseNumber || '').trim()
+  if (!company && !logo && !sender && !email && !address && !phone && !license) return ''
 
   return `
     <header class="quote-brand-header" data-pdf-block>
@@ -444,9 +447,9 @@ function brandHeaderHtml(branding) {
         ${logo ? `<img class="quote-brand-header__logo" src="${escapeHtml(logo)}" alt="" />` : ''}
         <div class="quote-brand-header__copy">
           ${company ? `<div class="quote-brand-header__company">${escapeHtml(company)}</div>` : ''}
-          ${branding.address ? `<div class="quote-brand-header__sender">${escapeHtml(branding.address)}</div>` : ''}
-          ${branding.phone ? `<div class="quote-brand-header__sender">${escapeHtml(branding.phone)}</div>` : ''}
-          ${branding.licenseNumber ? `<div class="quote-brand-header__sender">License ${escapeHtml(branding.licenseNumber)}</div>` : ''}
+          ${address ? `<div class="quote-brand-header__sender">${escapeHtml(address)}</div>` : ''}
+          ${phone ? `<div class="quote-brand-header__sender">${escapeHtml(phone)}</div>` : ''}
+          ${license ? `<div class="quote-brand-header__sender">License ${escapeHtml(license)}</div>` : ''}
           ${sender ? `<div class="quote-brand-header__sender">${escapeHtml(sender)}</div>` : ''}
           ${email ? `<div class="quote-brand-header__email">${escapeHtml(email)}</div>` : ''}
         </div>
