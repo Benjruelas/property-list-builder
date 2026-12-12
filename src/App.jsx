@@ -133,7 +133,7 @@ import { resolvePanelDockSlot } from './navigation/panelDockSlot'
 import { HailStormOverlay, HailStormBasemapDim, HailStormDismissPill, HailStormMapMarkers } from './components/HailStormOverlay'
 import { useHailStormTimeline } from './hooks/useHailStormTimeline'
 import { hailStormViewBounds, STORM_VIEW_MAX_ZOOM } from './utils/nexradOverlay'
-import { PermissionPrompt, hasCompletedPermissionOnboarding } from './components/PermissionPrompt'
+import { PermissionPrompt, hasCompletedPermissionOnboarding, markPermissionOnboardingComplete } from './components/PermissionPrompt'
 import { NotificationPrompt, hasCompletedNotificationOnboarding } from './components/NotificationPrompt'
 import { useNotificationInbox } from './components/NotificationInbox'
 import { useTeamDataSync } from './hooks/useTeamDataSync'
@@ -466,6 +466,7 @@ function App() {
     }
   }, [logout, nav])
   const [permissionsReady, setPermissionsReady] = useState(() => hasCompletedPermissionOnboarding())
+  const [locationGranted, setLocationGranted] = useState(false)
   const [notificationsReady, setNotificationsReady] = useState(() => hasCompletedNotificationOnboarding())
   const [locationPermission, setLocationPermission] = useState(null)
   const locationPermissionRef = useRef(locationPermission)
@@ -948,6 +949,20 @@ function App() {
       clearInterval(id)
     }
   }, [permissionsReady, currentUser, getToken])
+
+  // A fresh install can already have location granted. Don't show the card again
+  // after sign-in, and write the flag so a WebView reload does not bring it back.
+  useEffect(() => {
+    if (!currentUser || permissionsReady) return undefined
+    let cancelled = false
+    checkLocationPermission().then((state) => {
+      if (cancelled || state !== LOCATION_PERMISSION.GRANTED) return
+      markPermissionOnboardingComplete()
+      setLocationGranted(true)
+      setPermissionsReady(true)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [currentUser, permissionsReady])
 
   // Returning visits inspect permission without invoking browser/OS UI.
   // When the check reports "prompt" but access was previously attained (common
@@ -4346,6 +4361,7 @@ function App() {
         currentUser,
         permissionsReady,
         bootSplashVisible,
+        locationGranted,
       }) && (
         <PermissionPrompt onComplete={({ orientationGranted, locationState, position }) => {
           if (position) {
