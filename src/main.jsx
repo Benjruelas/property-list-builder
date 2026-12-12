@@ -10,6 +10,7 @@ import { applyUiThemeFromStorage } from './utils/uiTheme'
 import { isPublicDocumentPath, preparePublicDocumentShell } from './utils/publicDocumentShell'
 import { AuthProvider } from './contexts/AuthContext'
 import { initErrorTracking } from './utils/errorTracking'
+import { installAuthSessionFetch } from './utils/authSession'
 import { isIosStandalone } from './utils/isIosStandalone'
 import { isNativeApp } from './utils/apiBase'
 import { initNativeShell } from './utils/nativeShell'
@@ -17,6 +18,7 @@ import { firebaseStartupError } from './config/firebase'
 import { renderFirebaseStartupError } from './config/firebaseEnv'
 
 initErrorTracking()
+installAuthSessionFetch()
 if (typeof window !== 'undefined' && isPublicDocumentPath(window.location.pathname, window.location.search)) {
   preparePublicDocumentShell()
 } else {

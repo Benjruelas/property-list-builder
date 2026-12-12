@@ -22,6 +22,7 @@ export {
 } from './leadContact'
 
 import { getApiBase } from './apiBase'
+import { isAbortLikeError, isIgnoredAuthSessionError } from './authSession'
 import { mutateOrQueue, newTempId, flushOutbox } from './offlineMutate'
 import { IMPORT_BATCH_SIZE } from './leadCsvImport'
 import { nextImportBatchSize, withImportRetry } from './importRateLimit'
@@ -442,10 +443,17 @@ export async function fetchLeads(getToken, { view = 'list' } = {}) {
 export async function fetchLeadById(getToken, leadId) {
   const token = await getToken()
   if (!token || !leadId) return null
-  const res = await fetch(`${getApiBase()}/leads?leadId=${encodeURIComponent(leadId)}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/leads?leadId=${encodeURIComponent(leadId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch (error) {
+    if (isAbortLikeError(error) || isIgnoredAuthSessionError(error)) return null
+    throw error
+  }
+  if (res.status === 401) return null
   if (!res.ok) throw new Error('Failed to fetch lead')
   const data = await res.json()
   return data.lead || null

@@ -23,6 +23,7 @@ import {
 } from '../utils/googleHandoff'
 import { nativeGoogleSignIn, nativeGoogleSignOut } from '../utils/nativeGoogleSignIn'
 import { applyFirebaseSessionAndReload } from '../utils/applyFirebaseSession'
+import { endAuthSession } from '../utils/authSession'
 
 const AuthContext = createContext({})
 
@@ -104,6 +105,7 @@ export const AuthProvider = ({ children }) => {
   const [googleHandoffPending, setGoogleHandoffPending] = useState(false)
   const [googleHandoffSafariUrl, setGoogleHandoffSafariUrl] = useState('')
   const handoffAbortRef = useRef(null)
+  const signedInRef = useRef(isDev || Boolean(auth.currentUser))
 
   const cancelGoogleHandoff = useCallback(() => {
     handoffAbortRef.current?.abort()
@@ -324,6 +326,7 @@ export const AuthProvider = ({ children }) => {
 
   const logout = async () => {
     try {
+      endAuthSession()
       cancelGoogleHandoff()
       if (isNativeApp()) {
         await nativeGoogleSignOut()
@@ -386,10 +389,14 @@ export const AuthProvider = ({ children }) => {
       setCurrentUser(auth.currentUser)
 
       unsubscribe = onAuthStateChanged(auth, (user) => {
+        if (!user && signedInRef.current) endAuthSession()
+        signedInRef.current = Boolean(user)
         setCurrentUser(user)
         setLoading(false)
       }, (error) => {
         console.error('Auth state change error:', error)
+        if (signedInRef.current) endAuthSession()
+        signedInRef.current = false
         setCurrentUser(null)
         setLoading(false)
       })
