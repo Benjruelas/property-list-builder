@@ -10,6 +10,11 @@ import {
   applyResourceVisibilityPatch,
 } from './_lib/resourceContext.js'
 import { getAllDealTemplates, saveAllDealTemplates } from './_lib/dealTemplateStore.js'
+import {
+  keepStoredDealFinances,
+  stripDealAmounts,
+  viewerCanSeeDealAmounts,
+} from './_lib/dealAmountVisibility.js'
 
 function normalizeDealTasks(tasks) {
   if (!Array.isArray(tasks)) return []
@@ -70,7 +75,10 @@ export default async function handler(req, res) {
     if (method === 'GET') {
       const [all, allTeams] = await Promise.all([getAllDealTemplates(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
-      const templates = filterVisibleResources(all, user, ctx)
+      const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
+      const templates = filterVisibleResources(all, user, ctx).map((template) => (
+        seeDealAmounts ? template : stripDealAmounts(template)
+      ))
       return res.status(200).json({ templates })
     }
 
@@ -78,11 +86,16 @@ export default async function handler(req, res) {
       if (!body.name || !String(body.name).trim()) {
         return res.status(400).json({ error: 'Template name is required' })
       }
-      const template = buildTemplateFromBody(body, user)
+      const allTeams = await getAllTeams()
+      const ctx = buildAccessContext(allTeams, user)
+      const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
+      const template = seeDealAmounts
+        ? buildTemplateFromBody(body, user)
+        : stripDealAmounts(buildTemplateFromBody(body, user))
       const all = await getAllDealTemplates()
       all.push(template)
       await saveAllDealTemplates(all)
-      return res.status(201).json({ template })
+      return res.status(201).json({ template: seeDealAmounts ? template : stripDealAmounts(template) })
     }
 
     if (method === 'PATCH') {
@@ -100,7 +113,9 @@ export default async function handler(req, res) {
         return res.status(403).json({ error: 'You do not have access to edit this template' })
       }
 
-      const updated = buildTemplateFromBody(body, user, existing)
+      const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
+      const built = buildTemplateFromBody(body, user, existing)
+      const updated = seeDealAmounts ? built : keepStoredDealFinances(built, existing)
 
       if (canChangeVisibility(access) && (body.visibility !== undefined || body.sharedMemberUids !== undefined)) {
         try {
@@ -116,7 +131,9 @@ export default async function handler(req, res) {
 
       all[idx] = updated
       await saveAllDealTemplates(all)
-      return res.status(200).json({ template: updated })
+      return res.status(200).json({
+        template: seeDealAmounts ? updated : stripDealAmounts(updated),
+      })
     }
 
     if (method === 'DELETE') {
