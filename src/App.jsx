@@ -1574,16 +1574,17 @@ function App() {
   }, [pipelinesLoading, pipelines.length])
 
   const refreshTags = useCallback(async () => {
-    tagsRequestRef.current?.abort()
-    if (!currentUser || isAuthSessionSignedOut()) {
-      if (!currentUser) setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
+    if (isAuthSessionSignedOut()) return
+    if (!currentUser) {
+      setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
       return
     }
+    tagsRequestRef.current?.abort()
     const controller = new AbortController()
     tagsRequestRef.current = controller
     try {
       const registry = await fetchTagRegistry(getToken, { signal: controller.signal })
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || isAuthSessionSignedOut()) return
       setTagRegistry(registry)
     } catch (error) {
       if (error?.name === 'AbortError' || controller.signal.aborted || isAbortLikeError(error) || isAuthSessionSignedOut()) return
@@ -1604,7 +1605,7 @@ function App() {
     let mergedLeads = null
     try {
       const next = await fetchLeads(getToken)
-      if (requestId !== refreshLeadsGenerationRef.current) return
+      if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
       if (next?.notModified) {
         await hydrateSharedLeadPhotosRef.current?.()
         return
@@ -1664,7 +1665,7 @@ function App() {
       hydratingLeadIdsRef.current.add(leadId)
       try {
         const full = await fetchLeadById(getToken, leadId)
-        if (!full?.id || deletedLeadIdsRef.current.has(leadId)) return
+        if (isAuthSessionSignedOut() || !full?.id || deletedLeadIdsRef.current.has(leadId)) return
         setLeads((prev) => upsertLeadInLocalStore(prev, full, mergeLeadDetailRespectingFreshness))
         setPhotoModeLead((prev) => (
           prev?.id === full.id ? mergeLeadDetailRespectingFreshness(prev, full) : prev
@@ -1718,7 +1719,7 @@ function App() {
     const migrationKey = localPipelineMigrationKey(currentUser.uid)
     try {
       const next = await fetchPipelines(getToken)
-      if (requestId !== refreshPipelinesGenerationRef.current) return
+      if (isAuthSessionSignedOut() || requestId !== refreshPipelinesGenerationRef.current) return
       if (next?.notModified) return
       if (next.length > 0) {
         setPipelines(next)
@@ -1799,7 +1800,7 @@ function App() {
       setActivePipelineId(null)
     } finally {
       if (showSpinner) setPipelinesLoading(false)
-      refreshTags()
+      if (!isAuthSessionSignedOut()) refreshTags()
     }
   }, [currentUser, getToken, pickActivePipelineId, refreshTags])
 
@@ -1830,12 +1831,6 @@ function App() {
     if (!lead?.id || !leadNeedsPhotoHydrate(lead)) return
     hydrateSharedLeadPhotos({ priorityLeadIds: [lead.id], limit: 1 })
   }, [leadsDetailLeadId, currentUser, leads, hydrateSharedLeadPhotos])
-
-  useEffect(() => {
-    if (currentUser) return undefined
-    tagsRequestRef.current?.abort()
-    return undefined
-  }, [currentUser])
 
   useEffect(() => {
     if (currentUser) {

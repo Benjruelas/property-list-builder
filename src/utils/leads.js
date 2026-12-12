@@ -454,7 +454,7 @@ export async function fetchLeadById(getToken, leadId) {
     if (isAbortLikeError(error) || isIgnoredAuthSessionError(error) || isAuthSessionSignedOut()) return null
     throw error
   }
-  if (res.status === 401) return null
+  if (res.status === 401 || isAuthSessionSignedOut()) return null
   if (!res.ok) throw new Error('Failed to fetch lead')
   const data = await res.json()
   return data.lead || null

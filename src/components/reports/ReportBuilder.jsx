@@ -211,7 +211,7 @@ export function ReportBuilder({
     let cancelled = false
     fetchLeadById(getToken, lead.id)
       .then((full) => {
-        if (!cancelled && full?.id) onLeadUpdate(full)
+        if (!cancelled && !isAuthSessionSignedOut() && full?.id) onLeadUpdate(full)
       })
       .catch(() => {})
     return () => {

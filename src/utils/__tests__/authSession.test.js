@@ -21,15 +21,22 @@ describe('auth session fetch', () => {
     expect(isAppApiRequest('https://tiles.example/map')).toBe(false)
   })
 
-  it('cancels in-flight API fetches on sign-out and resolves 401', async () => {
-    globalThis.fetch = (_url, init) => new Promise((_resolve, reject) => {
-      init.signal.addEventListener('abort', () => {
-        reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }))
-      })
-    })
+  it('discards an in-flight API response on sign-out without aborting it', async () => {
+    let aborted = false
+    let resolveFetch
+    globalThis.fetch = (_url, init) => {
+      init?.signal?.addEventListener?.('abort', () => { aborted = true })
+      return new Promise((resolve) => { resolveFetch = resolve })
+    }
     installAuthSessionFetch()
     const pending = globalThis.fetch('/api/leads?leadId=lead-1')
     endAuthSession()
+    await Promise.resolve()
+    expect(aborted).toBe(false)
+    resolveFetch(new Response('{"lead":{"id":"lead-1"}}', {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
     const res = await pending
     expect(res.status).toBe(401)
     expect(isIgnoredAuthSessionError(Object.assign(new Error('access control checks'), { name: 'TypeError' }))).toBe(true)
@@ -113,18 +120,46 @@ describe('auth session fetch', () => {
 
   it('prevents an unhandled WebKit rejection once the session is signed out', () => {
     const event = {
-      reason: new TypeError('Load failed'),
+      reason: new TypeError('Fetch API cannot load /api/tags due to access control checks.'),
       preventDefault() { event.defaultPrevented = true },
+      stopImmediatePropagation() { event.stopped = true },
     }
     const target = {
       fetch: async () => new Response(null, { status: 200 }),
       window: {
         addEventListener(_name, handler) { target.handler = handler },
+        removeEventListener() {},
       },
     }
     installAuthSessionFetch(target)
     endAuthSession()
     target.handler(event)
     expect(event.defaultPrevented).toBe(true)
+    expect(event.stopped).toBe(true)
+  })
+
+  it('swallows the WebKit console error during sign-out and keeps other errors', () => {
+    const errors = []
+    const target = {
+      fetch: async () => new Response(null, { status: 200 }),
+      console: {
+        error: (...args) => errors.push(args.map(String).join(' ')),
+      },
+      window: {
+        addEventListener() {},
+        removeEventListener() {},
+      },
+    }
+    installAuthSessionFetch(target)
+    target.console.error('Fetch API cannot load /api/leads?leadId=1 due to access control checks.')
+    expect(errors).toEqual([
+      'Fetch API cannot load /api/leads?leadId=1 due to access control checks.',
+    ])
+    errors.length = 0
+    endAuthSession()
+    target.console.error('Fetch API cannot load /api/tags due to access control checks.')
+    target.console.error('TypeError: Load failed')
+    target.console.error('database unavailable')
+    expect(errors).toEqual(['database unavailable'])
   })
 })
