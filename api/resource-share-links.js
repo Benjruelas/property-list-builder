@@ -14,7 +14,7 @@ import {
 } from './_lib/resourceShareInvites.js'
 import { buildResourceSharePublicUrl } from './_lib/publicLinks.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
-import { canChangeVisibility, getResourceAccess, buildAccessContext } from './_lib/resourceContext.js'
+import { canChangeVisibility, getResourceAccess, buildAccessContext, externalShareLinkBlock } from './_lib/resourceContext.js'
 import { getAllTeams } from './_lib/teams.js'
 import { findPipelineById } from './_lib/pipelineRepo.js'
 import { getAllPipelines } from './_lib/pipelineStoreFull.js'
@@ -71,6 +71,7 @@ export default async function handler(req, res) {
     let pipelineId = null
     let ownerId = user.uid
     let ownerEmail = (user.email || '').toLowerCase()
+    let shareResource = null
 
     if (type === 'lead') {
       const leadId = String(body.leadId || body.id || '').trim()
@@ -81,6 +82,7 @@ export default async function handler(req, res) {
       resourceId = lead.id
       ownerId = lead.ownerId || user.uid
       ownerEmail = (lead.ownerEmail || user.email || '').toLowerCase()
+      shareResource = lead
     } else {
       const dealId = String(body.dealId || body.id || '').trim()
       const pipeId = String(body.pipelineId || '').trim() || null
@@ -95,7 +97,11 @@ export default async function handler(req, res) {
       pipelineId = pipeline.id
       ownerId = pipeline.ownerId || user.uid
       ownerEmail = (pipeline.ownerEmail || user.email || '').toLowerCase()
+      shareResource = pipeline
     }
+
+    const shareBlock = externalShareLinkBlock(await getAllTeams(), user, shareResource)
+    if (shareBlock) return res.status(403).json({ error: shareBlock })
 
     const origin = resolveOrigin(req)
     const allInvites = await getAllResourceShareInvites()

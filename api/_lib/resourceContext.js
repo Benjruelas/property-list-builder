@@ -47,6 +47,30 @@ export function assertExternalSharingAllowed(team, body) {
   }
 }
 
+function teamBlocksExternalShareLinks(team) {
+  return !!(team && team.allowExternalSharing !== true)
+}
+
+/**
+ * Public /s/ share links are external sharing. Block creation and email when
+ * the actor's team, or the resource's team, has turned that setting off.
+ * @returns {string | null} error message when the link must not be minted or sent
+ */
+export function externalShareLinkBlock(allTeams, user, resource) {
+  const teams = Array.isArray(allTeams) ? allTeams : []
+  const actorTeam = userHasTeamMembership(teams, user?.uid)
+  if (teamBlocksExternalShareLinks(actorTeam)) {
+    return 'External sharing is disabled for this team'
+  }
+  const teamId = resource?.teamId || null
+  if (!teamId || teamId === actorTeam?.id) return null
+  const resourceTeam = teams.find((team) => team && team.id === teamId) || null
+  if (teamBlocksExternalShareLinks(resourceTeam)) {
+    return 'External sharing is disabled for this team'
+  }
+  return null
+}
+
 export function applyResourceVisibilityPatch(existing, body, ctx) {
   assertExternalSharingAllowed(ctx.team, body)
   return applyVisibilityPatch(existing, body, ctx.team?.id || null)
