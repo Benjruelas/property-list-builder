@@ -422,6 +422,12 @@ export default async function handler(req, res) {
       const removed = candidate
       await deleteLeadContentFromStorage(removed)
       await deleteLeadFromStore(leadId, { knownLead: candidate })
+      try {
+        const { cascadeDeleteLeadDocuments } = await import('./_lib/leadDocumentCascade.js')
+        await cascadeDeleteLeadDocuments(removed.id)
+      } catch (e) {
+        console.warn('lead document cascade', e.message)
+      }
 
       const label = actorLabel(user)
       const name = leadDisplayName(removed)
