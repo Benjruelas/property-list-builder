@@ -1,6 +1,6 @@
 import { isDevBypassToken } from './_lib/devBypassUsers.js'
 import { getAllTeams } from './_lib/teams.js'
-import { getAllLists, saveAllLists } from './_lib/listStore.js'
+import { getAllLists, mutateLists } from './_lib/listStore.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { authenticate } from './_lib/auth.js'
 import { beginIdempotent, finishIdempotent } from './_lib/idempotency.js'
@@ -17,6 +17,7 @@ import {
 import { loadTagRegistry, mergeEntityTags } from './_lib/tagHelpers.js'
 import { paginateArray } from './_lib/pagination.js'
 import { normalizeParcel, parcelsToAdd } from './_lib/listParcels.js'
+import { appendList, mergeListUpdate, removeList } from './_lib/listWrite.js'
 
 /**
  * Vercel Serverless Function - property lists. Firebase Bearer auth.
@@ -63,7 +64,7 @@ export default async function handler(req, res) {
       }
       const idem = await beginIdempotent(req, res, 'lists')
       if (idem.replay) return
-      const [all, allTeams] = await Promise.all([getAllLists(), getAllTeams()])
+      const allTeams = await getAllTeams()
       const ctx = buildAccessContext(allTeams, user)
 
       const tagRegistry = (body.tagIds !== undefined || body.tagMeta !== undefined)
@@ -129,8 +130,7 @@ export default async function handler(req, res) {
         }
       }
 
-      all.push(newList)
-      await saveAllLists(all)
+      await mutateLists((current) => appendList(current, newList))
 
       try {
         const { runResourceShareNotifications } = await import('./_lib/shareNotifications.js')
@@ -276,7 +276,7 @@ export default async function handler(req, res) {
 
       list.updatedAt = new Date().toISOString()
       all[idx] = list
-      await saveAllLists(all)
+      await mutateLists((current) => mergeListUpdate(current, list, { newParcels, removeParcels }))
 
       if (isOwner) {
         try {
@@ -359,8 +359,7 @@ export default async function handler(req, res) {
       if (!canDelete(access)) {
         return res.status(403).json({ error: 'Only the list owner can delete this list' })
       }
-      all.splice(idx, 1)
-      await saveAllLists(all)
+      await mutateLists((current) => removeList(current, listId))
       const deletedBody = { message: 'List deleted' }
       await finishIdempotent(idem.key, 200, deletedBody)
       return res.status(200).json(deletedBody)
