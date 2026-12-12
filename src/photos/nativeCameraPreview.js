@@ -19,15 +19,21 @@ let activeFacing = 'rear'
 /** Bumps on every start so a leftover stop/restore cannot black out a new feed. */
 let sessionGen = 0
 
-async function loadPlugin() {
-  if (CameraPreview) return CameraPreview
-  if (!isNativeApp()) return null
+/**
+ * Load the community preview plugin. Never return the plugin from this async
+ * function: the iOS proxy implements then() by throwing, and an async return
+ * adopts that thenable ("CameraPreview.then() is not implemented on ios").
+ * Callers use the module-level CameraPreview ref after this resolves.
+ */
+async function ensureCommunityPreview() {
+  if (CameraPreview) return true
+  if (!isNativeApp()) return false
   try {
     const mod = await import('@capacitor-community/camera-preview')
-    CameraPreview = mod.CameraPreview
-    return CameraPreview
+    CameraPreview = mod?.CameraPreview || null
+    return Boolean(CameraPreview)
   } catch {
-    return null
+    return false
   }
 }
 
@@ -129,8 +135,8 @@ export async function startNativeCameraPreview(opts = {}) {
     try {
       if (usedAppCamera) await AppCamera.stopPreview({ restoreOpaque: false })
       else {
-        const prev = CameraPreview || (await loadPlugin())
-        if (prev) await prev.stop()
+        await ensureCommunityPreview()
+        if (CameraPreview) await CameraPreview.stop()
       }
     } catch {
       /* already stopped */
@@ -162,7 +168,8 @@ export async function startNativeCameraPreview(opts = {}) {
     /* Older binary — fall through to community CameraPreview. */
   }
 
-  const plugin = await loadPlugin()
+  await ensureCommunityPreview()
+  const plugin = CameraPreview
   if (!plugin) {
     if (gen === sessionGen) {
       setNativeCameraChromeActive(false)
@@ -240,7 +247,8 @@ export async function stopNativeCameraPreview(opts = {}) {
   }
 
   const runNativeStop = async () => {
-    const plugin = CameraPreview || (await loadPlugin())
+    await ensureCommunityPreview()
+    const plugin = CameraPreview
 
     // Never call native stop/restore after a newer start owns the session —
     // plugin.stop() always paints the WebView black and will kill a live feed.
@@ -311,9 +319,9 @@ export async function captureNativeStill(opts = {}) {
     const result = await AppCamera.capture({ quality })
     return toDataUrl(result?.value)
   }
-  const plugin = CameraPreview || (await loadPlugin())
-  if (!plugin) return null
-  const result = await plugin.capture({ quality })
+  await ensureCommunityPreview()
+  if (!CameraPreview) return null
+  const result = await CameraPreview.capture({ quality })
   return toDataUrl(result?.value)
 }
 
@@ -324,9 +332,9 @@ export async function flipNativeCamera() {
     activeFacing = activeFacing === 'rear' ? 'front' : 'rear'
     return true
   }
-  const plugin = CameraPreview || (await loadPlugin())
-  if (!plugin) return false
-  await plugin.flip()
+  await ensureCommunityPreview()
+  if (!CameraPreview) return false
+  await CameraPreview.flip()
   activeFacing = activeFacing === 'rear' ? 'front' : 'rear'
   return true
 }
@@ -341,9 +349,9 @@ export async function setNativeFlashMode(mode) {
       await AppCamera.setFlashMode({ flashMode: mode })
       return true
     }
-    const plugin = CameraPreview || (await loadPlugin())
-    if (!plugin) return false
-    await plugin.setFlashMode({ flashMode: mode })
+    await ensureCommunityPreview()
+    if (!CameraPreview) return false
+    await CameraPreview.setFlashMode({ flashMode: mode })
     return true
   } catch {
     return false
@@ -363,9 +371,9 @@ export async function setNativeZoom(factor) {
       await AppCamera.setZoom({ factor: value })
       return true
     }
-    const plugin = CameraPreview || (await loadPlugin())
-    if (!plugin) return false
-    await plugin.setZoom({ factor: value })
+    await ensureCommunityPreview()
+    if (!CameraPreview) return false
+    await CameraPreview.setZoom({ factor: value })
     return true
   } catch {
     return false
