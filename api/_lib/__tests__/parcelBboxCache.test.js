@@ -1,8 +1,22 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { loadOccupancyChunks } from '../parcelBboxCache.js'
 import { bboxObjectKey } from '../parcelCachePolicy.js'
 import { readVersionedObject } from '../r2ObjectCache.js'
-import { applyBboxCache, applyTileCache, TILE_CDN_SECONDS, TILE_SWR_SECONDS } from '../parcelCachePolicy.js'
+import {
+  applyBboxCache,
+  applyTileCache,
+  BBOX_BROWSER_SECONDS,
+  BBOX_CACHE_VERSION,
+  BBOX_CDN_SECONDS,
+  BBOX_SWR_SECONDS,
+  R2_BBOX_TTL_MS,
+  R2_TILE_TTL_MS,
+  TILE_BROWSER_SECONDS,
+  TILE_CACHE_VERSION,
+  TILE_CDN_SECONDS,
+  TILE_SWR_SECONDS,
+} from '../parcelCachePolicy.js'
 
 describe('parcel chunk cache', () => {
   it('calls the provider once per chunk and then serves R2', async () => {
@@ -59,18 +73,38 @@ describe('parcel chunk cache', () => {
     expect(store.get('tiles/landrecords/v4/14/1/2.pbf').toString()).toBe('pbf')
   })
 
-  it('marks tile and bbox responses public for the CDN', () => {
+  it('keeps production lifetimes and uses the version keys as the purge', () => {
+    const day = 24 * 60 * 60
+    expect(TILE_CACHE_VERSION).toBe('v4')
+    expect(BBOX_CACHE_VERSION).toBe('v1')
+    expect(TILE_BROWSER_SECONDS).toBe(7 * day)
+    expect(TILE_CDN_SECONDS).toBe(30 * day)
+    expect(TILE_SWR_SECONDS).toBe(7 * day)
+    expect(R2_TILE_TTL_MS).toBe(365 * day * 1000)
+    expect(BBOX_BROWSER_SECONDS).toBe(1 * day)
+    expect(BBOX_CDN_SECONDS).toBe(7 * day)
+    expect(BBOX_SWR_SECONDS).toBe(1 * day)
+    expect(R2_BBOX_TTL_MS).toBe(30 * day * 1000)
+
     const headers = {}
     const res = { setHeader: (key, value) => { headers[key] = value } }
     applyTileCache(res)
-    expect(headers['Cache-Control']).toBe('public, max-age=86400')
-    expect(headers['Vercel-CDN-Cache-Control']).toContain(`s-maxage=${TILE_CDN_SECONDS}`)
-    expect(headers['Vercel-CDN-Cache-Control']).toContain(`stale-while-revalidate=${TILE_SWR_SECONDS}`)
+    expect(headers['Cache-Control']).toBe(`public, max-age=${TILE_BROWSER_SECONDS}`)
+    expect(headers['Vercel-CDN-Cache-Control']).toBe(
+      `public, s-maxage=${TILE_CDN_SECONDS}, stale-while-revalidate=${TILE_SWR_SECONDS}`,
+    )
     expect(headers['CDN-Cache-Control']).toBe(headers['Vercel-CDN-Cache-Control'])
     const bbox = {}
     applyBboxCache({ setHeader: (key, value) => { bbox[key] = value } })
-    expect(bbox['Cache-Control']).toBe('public, max-age=21600')
-    expect(bbox['Vercel-CDN-Cache-Control']).toContain('s-maxage=86400')
-    expect(bbox['Vercel-CDN-Cache-Control']).toContain('stale-while-revalidate=21600')
+    expect(bbox['Cache-Control']).toBe(`public, max-age=${BBOX_BROWSER_SECONDS}`)
+    expect(bbox['Vercel-CDN-Cache-Control']).toBe(
+      `public, s-maxage=${BBOX_CDN_SECONDS}, stale-while-revalidate=${BBOX_SWR_SECONDS}`,
+    )
+
+    const sw = readFileSync(new URL('../../../src/sw.js', import.meta.url), 'utf8')
+    expect(sw).toContain('maxAgeSeconds: TILE_CDN_SECONDS')
+    expect(sw).toContain('maxAgeSeconds: BBOX_CDN_SECONDS')
+    expect(TILE_CDN_SECONDS).toBeGreaterThanOrEqual(TILE_BROWSER_SECONDS)
+    expect(BBOX_CDN_SECONDS).toBeGreaterThanOrEqual(BBOX_BROWSER_SECONDS)
   })
 })

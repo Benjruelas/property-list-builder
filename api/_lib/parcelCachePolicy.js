@@ -5,25 +5,30 @@
  * store them. Browser max-age is shorter than the CDN so a reload can recheck
  * Vercel without a new provider call. R2 is the long-term copy behind that.
  *
- * Vector tiles are assessor geometry and barely change, so the CDN keeps them
- * for 7 days and will serve a stale copy for another day while one refresh
- * reads R2. Occupancy (mailing / homestead) is corrected more often, so the
- * CDN keeps a chunk for 1 day and serves it stale for 6 hours.
+ * Vector tiles are assessor geometry and rarely change, so the CDN keeps them
+ * for 30 days and will serve a stale copy for another 7 days while one refresh
+ * reads R2. Occupancy (owner and mailing, which change when a property sells)
+ * stays for 7 days on the CDN and one more day stale.
+ *
+ * Bump TILE_CACHE_VERSION or BBOX_CACHE_VERSION to refresh everything.
  */
 
 export const TILE_PROVIDER = 'landrecords'
 export const TILE_CACHE_VERSION = 'v4'
 export const BBOX_CACHE_VERSION = 'v1'
 
-export const TILE_BROWSER_SECONDS = 24 * 60 * 60
-export const TILE_CDN_SECONDS = 7 * 24 * 60 * 60
-export const TILE_SWR_SECONDS = 24 * 60 * 60
-export const R2_TILE_TTL_MS = 90 * 24 * 60 * 60 * 1000
+const DAY_SECONDS = 24 * 60 * 60
+const DAY_MS = DAY_SECONDS * 1000
 
-export const BBOX_BROWSER_SECONDS = 6 * 60 * 60
-export const BBOX_CDN_SECONDS = 24 * 60 * 60
-export const BBOX_SWR_SECONDS = 6 * 60 * 60
-export const R2_BBOX_TTL_MS = 7 * 24 * 60 * 60 * 1000
+export const TILE_BROWSER_SECONDS = 7 * DAY_SECONDS
+export const TILE_CDN_SECONDS = 30 * DAY_SECONDS
+export const TILE_SWR_SECONDS = 7 * DAY_SECONDS
+export const R2_TILE_TTL_MS = 365 * DAY_MS
+
+export const BBOX_BROWSER_SECONDS = 1 * DAY_SECONDS
+export const BBOX_CDN_SECONDS = 7 * DAY_SECONDS
+export const BBOX_SWR_SECONDS = 1 * DAY_SECONDS
+export const R2_BBOX_TTL_MS = 30 * DAY_MS
 
 export const TRANSIENT_CACHE_CONTROL = 'private, no-store'
 

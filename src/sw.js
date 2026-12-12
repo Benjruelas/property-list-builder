@@ -18,6 +18,7 @@ import { registerRoute } from 'workbox-routing'
 import { CacheFirst, NetworkFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
+import { BBOX_CDN_SECONDS, TILE_CDN_SECONDS } from '../api/_lib/parcelCachePolicy.js'
 
 precache(self.__WB_MANIFEST || [])
 cleanupOutdatedCaches()
@@ -160,7 +161,8 @@ registerRoute(
       new CacheableResponsePlugin({ statuses: [200, 204, 410] }),
       new ExpirationPlugin({
         maxEntries: 2500,
-        maxAgeSeconds: 7 * 24 * 60 * 60,
+        // Same fresh lifetime as the tile CDN. Shorter would refetch tiles the edge still holds.
+        maxAgeSeconds: TILE_CDN_SECONDS,
         purgeOnQuotaError: true,
       }),
     ],
@@ -179,7 +181,8 @@ registerRoute(
       new CacheableResponsePlugin({ statuses: [200] }),
       new ExpirationPlugin({
         maxEntries: 400,
-        maxAgeSeconds: 6 * 60 * 60,
+        // Same fresh lifetime as the occupancy CDN. Shorter would refetch chunks the edge still holds.
+        maxAgeSeconds: BBOX_CDN_SECONDS,
         purgeOnQuotaError: true,
       }),
     ],
