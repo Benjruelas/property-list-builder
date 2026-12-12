@@ -54,6 +54,22 @@ describe('auth session fetch', () => {
     expect(isIgnoredAuthSessionError(Object.assign(new Error('access control checks'), { name: 'TypeError' }))).toBe(true)
   })
 
+  it('strips conditional validators so the browser cache cannot revalidate', async () => {
+    let seen
+    globalThis.fetch = async (input, init) => {
+      seen = { input, init }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    installAuthSessionFetch()
+    await globalThis.fetch('/api/pipelines', {
+      headers: { Authorization: 'Bearer token', 'If-None-Match': '"4"', 'X-Data-Version': '4' },
+    })
+    const headers = new Headers(seen.init.headers)
+    expect(headers.get('If-None-Match')).toBeNull()
+    expect(headers.get('X-Data-Version')).toBe('4')
+    expect(seen.init.cache).toBe('no-store')
+  })
+
   it('turns a WebKit access-control failure during sign-out into 401', async () => {
     globalThis.fetch = async () => {
       throw new TypeError('Fetch API cannot load /api/leads?leadId=1 due to access control checks.')

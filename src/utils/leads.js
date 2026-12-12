@@ -31,10 +31,10 @@ const LOCAL_LEADS_KEY = 'user_leads_local'
 const LOCAL_LEADS_UID_KEY = 'user_leads_local_uid'
 const DELETED_LEADS_KEY = 'user_leads_deleted_ids'
 const MAX_LEAD_ACTIVITY = 200
-let leadsListEtag = null
+let leadsListVersion = null
 
 export function resetLeadsListEtag() {
-  leadsListEtag = null
+  leadsListVersion = null
 }
 
 let currentLeadsUid = null
@@ -425,13 +425,14 @@ export async function fetchLeads(getToken, { view = 'list' } = {}) {
   const token = await getToken()
   if (!token) return loadLocalLeads()
   const headers = { Authorization: `Bearer ${token}` }
-  if (leadsListEtag) headers['If-None-Match'] = leadsListEtag
+  if (leadsListVersion) headers['X-Data-Version'] = leadsListVersion
   const query = view ? `?view=${encodeURIComponent(view)}` : ''
   let res
   try {
     res = await fetch(`${getApiBase()}/leads${query}`, {
       method: 'GET',
       headers,
+      cache: 'no-store',
     })
   } catch (error) {
     if (shouldIgnoreBootLoadError(error)) return loadLocalLeads()
@@ -440,9 +441,10 @@ export async function fetchLeads(getToken, { view = 'list' } = {}) {
   if (shouldIgnoreBootLoadError()) return loadLocalLeads()
   if (res.status === 304) return { notModified: true }
   if (!res.ok) throw new Error('Failed to fetch leads')
-  const etag = res.headers.get('ETag')
-  if (etag) leadsListEtag = etag.replace(/^W\//, '').replace(/"/g, '')
+  const version = res.headers.get('X-Data-Version')
+  if (version) leadsListVersion = version.trim()
   const data = await res.json()
+  if (data?.notModified) return { notModified: true }
   const leads = data.leads || []
   return leads
 }

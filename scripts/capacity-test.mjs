@@ -34,7 +34,7 @@ async function main() {
   console.log('health', health.status, health.body)
 
   const tasks = Array.from({ length: CONCURRENCY }, (_, i) =>
-    timed('/leads', { headers: { 'If-None-Match': `"gate-${i}"` } }),
+    timed('/leads', { headers: { 'X-Data-Version': `gate-${i}` }, cache: 'no-store' }),
   )
   const results = await Promise.all(tasks)
   const errors = results.filter((r) => r.status >= 500).length
