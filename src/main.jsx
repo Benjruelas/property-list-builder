@@ -13,6 +13,8 @@ import { initErrorTracking } from './utils/errorTracking'
 import { isIosStandalone } from './utils/isIosStandalone'
 import { isNativeApp } from './utils/apiBase'
 import { initNativeShell } from './utils/nativeShell'
+import { firebaseStartupError } from './config/firebase'
+import { renderFirebaseStartupError } from './config/firebaseEnv'
 
 initErrorTracking()
 if (typeof window !== 'undefined' && isPublicDocumentPath(window.location.pathname, window.location.search)) {
@@ -60,7 +62,9 @@ if ('serviceWorker' in navigator && import.meta.env.PROD && !isNativeApp()) {
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(
+if (firebaseStartupError) {
+  renderFirebaseStartupError(document, firebaseStartupError)
+} else ReactDOM.createRoot(document.getElementById('root')).render(
   // StrictMode double-invokes effects in every build (including Capacitor). That
   // races native camera start/stop and leaves a transparent overlay on the map.
   import.meta.env.DEV ? (
