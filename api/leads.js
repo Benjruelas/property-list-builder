@@ -26,6 +26,7 @@ import {
 import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { getLeadsForUser } from './_lib/leadRepo.js'
 import { deleteLeadContentFromStorage } from './_lib/leadCleanup.js'
+import { sameParcelId } from './_lib/leadAddresses.js'
 import { withRepairedLeadOwnership } from './_lib/leadOwnership.js'
 import { flags } from './_lib/flags.js'
 import {
@@ -232,8 +233,8 @@ export default async function handler(req, res) {
       }
 
       const all = await getAllLeads()
-      if (lead.parcelId && all.some((l) => l.parcelId === lead.parcelId)) {
-        const conflict = all.find((l) => l.parcelId === lead.parcelId)
+      if (lead.parcelId && all.some((l) => sameParcelId(l.parcelId, lead.parcelId))) {
+        const conflict = all.find((l) => sameParcelId(l.parcelId, lead.parcelId))
         const canSee = conflict && getResourceAccess(conflict, user, ctx) !== null
         if (canSee || conflict?.ownerId === user.uid) {
           return res.status(409).json({ error: 'A lead already exists for this parcel' })
@@ -337,8 +338,8 @@ export default async function handler(req, res) {
         lead.sharedWith = existing.sharedWith || []
       }
 
-      if (lead.parcelId && all.some((l, i) => i !== idx && l.parcelId === lead.parcelId)) {
-        const conflict = all.find((l, i) => i !== idx && l.parcelId === lead.parcelId)
+      if (lead.parcelId && all.some((l, i) => i !== idx && sameParcelId(l.parcelId, lead.parcelId))) {
+        const conflict = all.find((l, i) => i !== idx && sameParcelId(l.parcelId, lead.parcelId))
         if (conflict && (getResourceAccess(conflict, user, ctx) !== null || conflict.ownerId === user.uid)) {
           return res.status(409).json({ error: 'A lead already exists for this parcel' })
         }
