@@ -182,7 +182,7 @@ export function collectResourceAccessUids(resource, ctx, { excludeUid = null } =
 
 function resourceHasCollaborators(resource, ctx) {
   const r = normalizeResourceVisibility(resource, ctx?.team?.id)
-  if (r.visibility === VISIBILITY.TEAM) return true
+  if (r.visibility === VISIBILITY.TEAM && r.teamId) return true
   if (r.visibility === VISIBILITY.MEMBERS && (r.sharedMemberUids || []).length > 0) return true
   if ((r.teamShares || []).length > 0) return true
   return false

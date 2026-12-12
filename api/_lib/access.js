@@ -87,8 +87,20 @@ function userInSharedMembers(resource, uid) {
   return ids.includes(uid)
 }
 
+function nonEmptyId(id) {
+  if (id == null) return ''
+  const value = String(id).trim()
+  return value
+}
+
+function sameNonEmptyId(a, b) {
+  const left = nonEmptyId(a)
+  const right = nonEmptyId(b)
+  return left !== '' && left === right
+}
+
 function isMemberOfTeam(team, uid) {
-  if (!team || !uid) return false
+  if (!team || !uid || !nonEmptyId(team.id)) return false
   return (
     team.ownerId === uid ||
     (Array.isArray(team.members) && team.members.some((m) => m.uid === uid))
@@ -104,18 +116,11 @@ function resourceSharedWithUser(resource, user, team, teamsIndex = {}) {
     return true
   }
 
-  const resourceTeam = r.teamId ? teamsIndex[r.teamId] : null
-  if (r.visibility === VISIBILITY.TEAM && resourceTeam && isMemberOfTeam(resourceTeam, user.uid)) {
-    return true
-  }
-
-  if (team && r.teamId === team.id) {
-    if (r.visibility === VISIBILITY.TEAM) return true
-    if (r.visibility === VISIBILITY.MEMBERS) return userInSharedMembers(r, user.uid)
-  }
-
-  if (r.visibility === VISIBILITY.TEAM && Array.isArray(r.teamShares) && r.teamShares.length > 0) {
-    return legacyResolveAccess(r, user, teamsIndex) === 'collaborator'
+  if (r.visibility === VISIBILITY.TEAM) {
+    if (!nonEmptyId(r.teamId)) return false
+    const resourceTeam = teamsIndex[r.teamId]
+      || (team && sameNonEmptyId(team.id, r.teamId) ? team : null)
+    return !!(resourceTeam && isMemberOfTeam(resourceTeam, user.uid))
   }
 
   return false
@@ -137,7 +142,7 @@ export function resolveResourceAccess(resource, user, { team = null, teamsIndex 
 
   const memberRole = team ? getTeamMemberRole(team, user.uid) : null
   const isAdmin = memberRole === 'admin'
-  const onSameTeam = team && r.teamId === team.id && memberRole
+  const onSameTeam = !!(team && sameNonEmptyId(r.teamId, team.id) && memberRole)
 
   if (onSameTeam && isAdmin) {
     if (r.visibility === VISIBILITY.PRIVATE) return 'admin_view'

@@ -43,6 +43,14 @@ describe('taskAccess', () => {
     expect(taskVisibleToUser(task, outsider, null)).toBe(false)
   })
 
+  it('does not show a team task when the roster does not include the user', () => {
+    const task = { ...baseTask, visibility: 'team', sharedMemberUids: [], assignedUids: [] }
+    const roster = { id: 'team-1', ownerId: 'owner-1', members: [{ uid: 'owner-1', role: 'admin' }] }
+    expect(taskVisibleToUser(task, teammate, roster)).toBe(false)
+    expect(taskVisibleToUser(task, owner, roster)).toBe(true)
+    expect(taskVisibleToUser({ ...task, teamId: undefined }, outsider, { id: undefined })).toBe(false)
+  })
+
   it('shows member-shared tasks only to listed teammates', () => {
     expect(taskVisibleToUser(baseTask, sharedMember, team)).toBe(true)
     expect(taskVisibleToUser(baseTask, teammate, team)).toBe(false)
