@@ -6,6 +6,7 @@ import {
   installAuthSessionFetch,
   isAppApiRequest,
   isIgnoredAuthSessionError,
+  isPublicApiRequest,
   resetAuthSessionForTests,
   resumeAuthSession,
 } from '../authSession.js'
@@ -19,6 +20,16 @@ describe('auth session fetch', () => {
     expect(isAppApiRequest('/api/leads?leadId=1')).toBe(true)
     expect(isAppApiRequest('https://knockscout.app/api/leads?leadId=1')).toBe(true)
     expect(isAppApiRequest('https://tiles.example/map')).toBe(false)
+  })
+
+  it('allowlists unauthenticated endpoints', () => {
+    expect(isPublicApiRequest('/api/auth-password-reset-request')).toBe(true)
+    expect(isPublicApiRequest('https://knockscout.app/api/public-quote?token=abc')).toBe(true)
+    expect(isPublicApiRequest('/api/public-report-photo?token=abc')).toBe(true)
+    expect(isPublicApiRequest('/api/health')).toBe(true)
+    expect(isPublicApiRequest('/api/auth-google-native')).toBe(true)
+    expect(isPublicApiRequest('/api/leads')).toBe(false)
+    expect(isPublicApiRequest('/api/public-quote-extra')).toBe(false)
   })
 
   it('discards an in-flight API response on sign-out without aborting it', async () => {
@@ -106,6 +117,39 @@ describe('auth session fetch', () => {
     rejectFetch(new Error('database unavailable'))
     const res = await pending
     expect(res.status).toBe(401)
+  })
+
+  it('sends forgot-password and public quotes after sign-out, and clears the guard on sign-in', async () => {
+    const calls = []
+    globalThis.fetch = async (url) => {
+      calls.push(String(url))
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    installAuthSessionFetch()
+    endAuthSession()
+
+    const reset = await globalThis.fetch('/api/auth-password-reset-request', { method: 'POST' })
+    const quote = await globalThis.fetch('https://knockscout.app/api/public-quote?token=abc')
+    const health = await globalThis.fetch('/api/health')
+    const leads = await globalThis.fetch('/api/leads')
+
+    expect(reset.status).toBe(200)
+    expect(quote.status).toBe(200)
+    expect(health.status).toBe(200)
+    expect(leads.status).toBe(401)
+    expect(calls).toEqual([
+      '/api/auth-password-reset-request',
+      'https://knockscout.app/api/public-quote?token=abc',
+      '/api/health',
+    ])
+
+    resumeAuthSession()
+    const afterSignIn = await globalThis.fetch('/api/leads')
+    expect(afterSignIn.status).toBe(200)
+    expect(calls).toContain('/api/leads')
   })
 
   it('reports real API failures again after the next sign-in', async () => {

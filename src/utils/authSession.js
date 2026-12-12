@@ -81,16 +81,48 @@ function requestUrl(input) {
   return ''
 }
 
-export function isAppApiRequest(input) {
+function requestPathname(input) {
   const raw = requestUrl(input)
-  if (!raw) return false
-  if (raw.startsWith('/api/') || raw === '/api') return true
+  if (!raw) return ''
   try {
-    const parsed = new URL(raw, 'http://local.invalid')
-    return parsed.pathname === '/api' || parsed.pathname.startsWith('/api/')
+    return new URL(raw, 'http://local.invalid').pathname
   } catch {
-    return raw.includes('/api/')
+    const query = raw.indexOf('?')
+    return query === -1 ? raw : raw.slice(0, query)
   }
+}
+
+export function isAppApiRequest(input) {
+  const pathname = requestPathname(input)
+  if (pathname === '/api' || pathname.startsWith('/api/')) return true
+  const raw = requestUrl(input)
+  return raw.includes('/api/')
+}
+
+/**
+ * Routes that succeed without a Firebase session. The sign-out guard must not
+ * answer these with a synthetic 401, or forgot-password, public quotes, and
+ * the next Google sign-in fail until the app is relaunched.
+ */
+const PUBLIC_API_PATHS = new Set([
+  '/api/auth-password-reset-request',
+  '/api/auth-google-handoff',
+  '/api/auth-google-native',
+  '/api/auth-google-oauth-callback',
+  '/api/firebase-auth-proxy',
+  '/api/firebase-init',
+  '/api/public-quote',
+  '/api/public-form',
+  '/api/public-report',
+  '/api/public-report-photo',
+  '/api/health',
+  '/api/share-landing',
+  '/api/share-card',
+  '/api/google-business-callback',
+])
+
+export function isPublicApiRequest(input) {
+  return PUBLIC_API_PATHS.has(requestPathname(input))
 }
 
 /**
@@ -119,7 +151,7 @@ export function installAuthSessionFetch(target = globalThis) {
   installed = true
   const original = fetchImpl.bind(target)
   const wrapped = (input, init = {}) => {
-    if (!isAppApiRequest(input)) return original(input, init)
+    if (!isAppApiRequest(input) || isPublicApiRequest(input)) return original(input, init)
     const generation = sessionGeneration
     if (signedOut) return Promise.resolve(signedOutResponse())
     let request
