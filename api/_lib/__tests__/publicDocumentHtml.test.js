@@ -83,7 +83,8 @@ describe('publicDocumentHtml', () => {
     expect(html).toContain('Valid until 2026-08-01')
     // Pending quotes show all lines like the HTML page (not required-only).
     expect(html).toContain('$1,200.00')
-    expect(html).toContain('$400.00')
+    expect(html).toContain('Optional – not included')
+    expect(html).not.toContain('$400.00')
     // Required-only total (optional not selected yet).
     expect(html).toMatch(/Total[\s\S]*\$1,296\.00/)
     expect(html).toContain('size: 544px 860px')

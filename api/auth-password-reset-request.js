@@ -16,6 +16,7 @@ import {
 import { createHash } from 'crypto'
 import {
   PASSWORD_RESET_AMBIGUOUS_MESSAGE,
+  isUnknownPasswordResetAccount,
   passwordResetDeliveryError,
 } from './_lib/passwordResetDelivery.js'
 
@@ -90,15 +91,15 @@ export default async function handler(req, res) {
       message: PASSWORD_RESET_AMBIGUOUS_MESSAGE,
     })
   } catch (err) {
-    const code = err?.code || err?.errorInfo?.code || ''
-
-    if (code === 'auth/user-not-found') {
+    if (isUnknownPasswordResetAccount(err)) {
       console.info('password reset no user', { emailHash: emailHash(email) })
       return res.status(200).json({
         success: true,
         message: PASSWORD_RESET_AMBIGUOUS_MESSAGE,
       })
     }
+
+    const code = err?.code || err?.errorInfo?.code || ''
 
     if (code === 'auth/invalid-email') {
       return res.status(400).json({ error: 'Invalid email address.' })

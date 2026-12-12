@@ -8,6 +8,7 @@ import {
   supersedePendingReportInvites,
   findActiveReportInviteByToken,
   findActiveLinkOnlyReportInvite,
+  revokeReportInvitesForReport,
 } from './_lib/reportInvites.js'
 import { buildReportPublicUrl, resolvePublicAppOrigin } from './_lib/publicLinks.js'
 import { getPhotoReportById, updatePhotoReportAtIndex } from './_lib/reportStore.js'
@@ -111,6 +112,11 @@ export default async function handler(req, res) {
     const { report, index, all } = await getPhotoReportById(reportId)
     if (!report || !(await canAccessReport(user, report))) {
       return res.status(404).json({ error: 'Report not found' })
+    }
+
+    if (body.revoke) {
+      const revoked = await revokeReportInvitesForReport(report.id)
+      return res.status(200).json({ revoked })
     }
 
     const sendAs = await resolveSendAsSender({ actingUser: user, senderUid })

@@ -16,21 +16,25 @@ import {
   publicQuoteLineItem,
   resolveAcceptedLineIds,
 } from './_lib/quoteMath.js'
-import { logTeamActivity, actorLabel } from './_lib/activityLog.js'
+import { logTeamActivity } from './_lib/activityLog.js'
 import { resolvePublicDocumentBranding } from './_lib/senderBranding.js'
 import { buildQuotePdfBuffer, safeQuotePdfFilename } from './_lib/buildQuotePdf.js'
 import { buildQuotePublicPath } from './_lib/publicLinks.js'
+import { ESIGN_DISCLOSURE, texasNoticesForQuote } from '../shared/complianceNotices.js'
+import {
+  acceptanceStamp,
+  buildAcceptanceRecord,
+  buildAcceptedSnapshot,
+  normalizeSignerName,
+  quoteForClientRender,
+  quoteValidUntilExpired,
+  requestClientMeta,
+  serverAcceptanceConsent,
+} from './_lib/quoteAcceptance.js'
+import { getAllTeams, loadTeamsForUser } from './_lib/teams.js'
 
 const stripeKey = process.env.STRIPE_SECRET_KEY
 const stripe = stripeKey ? new Stripe(stripeKey) : null
-
-function sanitizeLegalConsent(consent) {
-  if (!consent || typeof consent !== 'object') return null
-  const acceptedAt = typeof consent.acceptedAt === 'string' ? consent.acceptedAt.trim() : ''
-  const version = typeof consent.version === 'string' ? consent.version.trim().slice(0, 64) : ''
-  if (!acceptedAt || !version) return null
-  return { acceptedAt, version }
-}
 
 function resolveOrigin(req) {
   const proto = req.headers['x-forwarded-proto'] || 'https'
@@ -39,17 +43,31 @@ function resolveOrigin(req) {
   return req.headers.origin || 'https://localhost'
 }
 
-async function publicQuotePayload(quote, invite, { selectedOptionalIds = [], token = '' } = {}) {
-  const optionalIds = (quote.lineItems || []).filter((l) => l.isOptional).map((l) => l.id)
-  const totals = computeQuoteTotals(quote.lineItems || [], quote.taxRate || 0, {
-    selectedOptionalIds: quote.status === 'accepted' || quote.status === 'paid'
-      ? (quote.acceptedLineIds || []).filter((id) => optionalIds.includes(id))
-      : selectedOptionalIds,
-  })
-  const requiredOnly = computeQuoteTotals(quote.lineItems || [], quote.taxRate || 0, {
-    selectedOptionalIds: [],
-  })
+async function ownerTeamIds(ownerId) {
+  try {
+    const teams = loadTeamsForUser(await getAllTeams(), ownerId)
+    return teams.map((team) => team.id).filter(Boolean)
+  } catch {
+    return []
+  }
+}
 
+async function publicQuotePayload(quote, invite, { selectedOptionalIds = [], token = '' } = {}) {
+  const display = quoteForClientRender(quote)
+  const optionalIds = (display.lineItems || []).filter((l) => l.isOptional).map((l) => l.id)
+  const locked = display.status === 'accepted' || display.status === 'paid'
+  const totals = computeQuoteTotals(display.lineItems || [], display.taxRate || 0, {
+    selectedOptionalIds: locked
+      ? (display.acceptedLineIds || []).filter((id) => optionalIds.includes(id))
+      : selectedOptionalIds,
+    discountAmount: display.discountAmount,
+    discountPercent: display.discountPercent,
+  })
+  const requiredOnly = computeQuoteTotals(display.lineItems || [], display.taxRate || 0, {
+    selectedOptionalIds: [],
+    discountAmount: display.discountAmount,
+    discountPercent: display.discountPercent,
+  })
   let branding = null
   try {
     branding = await resolvePublicDocumentBranding({
@@ -63,34 +81,69 @@ async function publicQuotePayload(quote, invite, { selectedOptionalIds = [], tok
     branding = null
   }
 
+  const business = branding?.business || null
+  const expired = !locked && quoteValidUntilExpired(display.validUntil, brandingTimeZone(branding))
+  const notices = texasNoticesForQuote({
+    profile: business,
+    insuranceJob: !!display.insuranceJob,
+    total: locked ? (display.acceptedTotal ?? totals.total) : totals.total,
+    saleDate: display.issueDate || display.createdAt,
+  })
+  const terms = [display.terms, business?.warranty, business?.paymentTerms, business?.depositTerms]
+    .map((part) => String(part || '').trim())
+    .filter(Boolean)
+    .join('\n\n')
+
   return {
-    title: quote.title,
+    title: display.title,
+    quoteNumber: display.quoteNumber || '',
+    issueDate: display.issueDate || '',
+    revision: display.revision || 1,
+    revisionNotice: display.status === 'sent' || display.status === 'viewed' ? (display.revisionNotice || '') : '',
+    expired,
     clientName: quote.clientName,
     recipientEmail: invite.recipientEmail,
     message: invite.message || '',
-    lineItems: (quote.lineItems || []).map(publicQuoteLineItem).filter(Boolean),
+    lineItems: (display.lineItems || []).map(publicQuoteLineItem).filter(Boolean),
     subtotal: totals.subtotal,
+    discount: totals.discount || 0,
+    discountAmount: display.discountAmount || 0,
+    discountPercent: display.discountPercent || 0,
     taxRate: totals.taxRate,
     taxAmount: totals.taxAmount,
-    total: quote.acceptedTotal ?? totals.total,
+    total: locked ? (display.acceptedTotal ?? totals.total) : totals.total,
     requiredSubtotal: requiredOnly.subtotal,
     requiredTotal: requiredOnly.total,
     optionalLineIds: optionalIds,
-    validUntil: quote.validUntil,
-    terms: quote.terms || '',
+    validUntil: display.validUntil,
+    terms,
     status: quote.status,
     paymentEnabled: !!quote.paymentEnabled,
     stripeConfigured: !!stripeKey,
     clientResponse: quote.clientResponse || null,
+    acceptance: quote.acceptance
+      ? {
+          signerName: quote.acceptance.signerName,
+          acceptedAt: quote.acceptance.acceptedAt,
+          statement: acceptanceStamp(quote.acceptance),
+        }
+      : null,
     paidAt: quote.paidAt || null,
-    acceptedLineIds: quote.acceptedLineIds || null,
+    acceptedLineIds: display.acceptedLineIds || null,
     viewCount: quote.viewTracking?.viewCount || 0,
     preview: invite.preview === true,
     pdfDownloadUrl: invite.preview !== true && token
       ? `/api/public-quote?token=${encodeURIComponent(token)}&download=1`
       : null,
     branding,
+    business,
+    notices,
+    esignDisclosure: ESIGN_DISCLOSURE,
   }
+}
+
+function brandingTimeZone(branding) {
+  return branding?.business?.timeZone || 'America/Chicago'
 }
 
 async function recordQuoteView(quote, index, all, invite) {
@@ -113,6 +166,7 @@ async function recordQuoteView(quote, index, all, invite) {
     try {
       const { notifyQuoteViewed } = await import('./_lib/pushUtils.js')
       await notifyQuoteViewed(quote.ownerEmail, {
+        ownerId: quote.ownerId,
         quoteTitle: quote.title,
         clientName: quote.clientName || invite.recipientEmail,
         quoteId: quote.id,
@@ -122,7 +176,7 @@ async function recordQuoteView(quote, index, all, invite) {
     }
     try {
       await logTeamActivity({
-        teamIds: [],
+        teamIds: await ownerTeamIds(quote.ownerId),
         actor: { email: invite.recipientEmail },
         type: 'quote.viewed',
         summary: `${quote.clientName || invite.recipientEmail} viewed quote "${quote.title || 'Quote'}"`,
@@ -203,18 +257,30 @@ export default async function handler(req, res) {
 
         const { quote, invite } = ctx
         let branding = null
-        if (quote.ownerId) {
-          try {
-            branding = await resolveSenderBranding({
-              uid: quote.ownerId,
-              email: quote.ownerEmail || '',
-            })
-          } catch {
-            branding = null
-          }
+        try {
+          branding = await resolvePublicDocumentBranding({
+            ownerId: quote.ownerId,
+            ownerEmail: quote.ownerEmail || '',
+            invite,
+            document: quote,
+            createdByName: quote.createdByName || '',
+          })
+        } catch {
+          branding = null
         }
 
-        const pdfBuf = await buildQuotePdfBuffer({ quote, invite, branding })
+        const pdfBuf = await buildQuotePdfBuffer({
+          quote: quoteForClientRender(quote),
+          invite,
+          branding,
+          acceptance: quote.acceptance || null,
+          notices: texasNoticesForQuote({
+            profile: branding?.business,
+            insuranceJob: !!quote.insuranceJob,
+            total: quote.acceptedTotal ?? quote.total,
+            saleDate: quote.issueDate,
+          }),
+        })
         res.setHeader('Content-Type', 'application/pdf')
         res.setHeader('Content-Disposition', `attachment; filename="${safeQuotePdfFilename(quote.title)}"`)
         return res.status(200).send(pdfBuf)
@@ -247,6 +313,9 @@ export default async function handler(req, res) {
       const now = new Date().toISOString()
 
       if (action === 'checkout') {
+        if (quoteValidUntilExpired(quote.validUntil, brandingTimeZone(null)) && quote.status !== 'accepted' && quote.status !== 'paid') {
+          return res.status(410).json({ error: 'This quote has expired' })
+        }
         if (quote.status !== 'accepted' && quote.status !== 'paid') {
           return res.status(400).json({ error: 'Quote must be accepted before payment' })
         }
@@ -324,9 +393,16 @@ export default async function handler(req, res) {
         ? body.selectedOptionalIds.filter(Boolean).map(String)
         : []
 
-      const acceptConsent = action === 'accept' ? sanitizeLegalConsent(body.consent) : null
+      const acceptConsent = action === 'accept' ? serverAcceptanceConsent(body.consent) : null
       if (action === 'accept' && !acceptConsent) {
         return res.status(400).json({ error: 'Consent is required to accept this quote' })
+      }
+      const signerName = action === 'accept' ? normalizeSignerName(body.signerName) : null
+      if (action === 'accept' && !signerName) {
+        return res.status(400).json({ error: 'Type your full name to accept this quote' })
+      }
+      if (action === 'accept' && quoteValidUntilExpired(quote.validUntil, brandingTimeZone(null))) {
+        return res.status(410).json({ error: 'This quote has expired' })
       }
 
       if (action === 'accept') {
@@ -342,18 +418,35 @@ export default async function handler(req, res) {
         ? resolveAcceptedLineIds(quote.lineItems, selectedOptionalIds)
         : null
       const acceptedTotals = action === 'accept'
-        ? computeQuoteTotals(quote.lineItems, quote.taxRate || 0, { selectedOptionalIds })
+        ? computeQuoteTotals(quote.lineItems, quote.taxRate || 0, {
+          selectedOptionalIds,
+          discountAmount: quote.discountAmount,
+          discountPercent: quote.discountPercent,
+        })
+        : null
+      const snapshot = action === 'accept'
+        ? buildAcceptedSnapshot({ ...quote, ...acceptedTotals, total: acceptedTotals.total }, { selectedOptionalIds })
+        : null
+      const acceptance = action === 'accept'
+        ? buildAcceptanceRecord({
+          signerName,
+          consent: acceptConsent,
+          meta: requestClientMeta(req),
+          snapshot,
+        })
         : null
 
       quote = {
         ...quote,
         status: statusMap[action],
+        revisionNotice: action === 'accept' ? '' : quote.revisionNotice,
         clientResponse: {
           action,
           message,
           respondedAt: now,
+          signerName: signerName || undefined,
           selectedOptionalIds: action === 'accept' ? selectedOptionalIds : undefined,
-          consent: action === 'accept' ? acceptConsent : undefined,
+          consent: action === 'accept' ? { version: acceptConsent.version, acceptedAt: acceptConsent.acceptedAt } : undefined,
         },
         acceptedLineIds: acceptedLineIds || quote.acceptedLineIds,
         acceptedSubtotal: acceptedTotals?.subtotal ?? quote.acceptedSubtotal,
@@ -362,6 +455,8 @@ export default async function handler(req, res) {
         subtotal: acceptedTotals?.subtotal ?? quote.subtotal,
         taxAmount: acceptedTotals?.taxAmount ?? quote.taxAmount,
         total: acceptedTotals?.total ?? quote.total,
+        acceptedSnapshot: snapshot || quote.acceptedSnapshot,
+        acceptance: acceptance || quote.acceptance,
         updatedAt: now,
       }
       quote = await updateQuoteAtIndex(all, index, quote)
@@ -377,6 +472,7 @@ export default async function handler(req, res) {
       try {
         const { notifyQuoteResponded } = await import('./_lib/pushUtils.js')
         await notifyQuoteResponded(quote.ownerEmail, {
+          ownerId: quote.ownerId,
           quoteTitle: quote.title,
           action,
           clientName: quote.clientName || invite.recipientEmail,
@@ -403,7 +499,7 @@ export default async function handler(req, res) {
               ? 'requested edits on'
               : 'updated'
         await logTeamActivity({
-          teamIds: [],
+          teamIds: await ownerTeamIds(quote.ownerId),
           actor: { email: invite.recipientEmail },
           type: typeMap[action],
           summary: `${who} ${actionPhrase} ${quoteLabel}`,
@@ -457,6 +553,7 @@ export async function markQuotePaidFromStripe(metadata, paymentIntentId) {
   try {
     const { notifyQuotePaid } = await import('./_lib/pushUtils.js')
     await notifyQuotePaid(updated.ownerEmail, {
+      ownerId: updated.ownerId,
       quoteTitle: updated.title,
       clientName: updated.clientName,
       amount: updated.acceptedTotal ?? updated.total,
@@ -468,7 +565,7 @@ export async function markQuotePaidFromStripe(metadata, paymentIntentId) {
 
   try {
     await logTeamActivity({
-      teamIds: [],
+      teamIds: await ownerTeamIds(quote.ownerId),
       actor: { email: quote.clientEmail },
       type: 'quote.paid',
       summary: `Quote "${quote.title || 'Quote'}" paid (${quote.clientName || 'client'})`,

@@ -84,7 +84,29 @@
     },
     {
       "source": "/q/:token",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Twitterbot|Slackbot|WhatsApp|LinkedInBot|Discordbot|iMessage).*"
+        }
+      ],
+      "destination": "/api/public-link-preview?kind=quote&token=:token"
+    },
+    {
+      "source": "/q/:token",
       "destination": "/index.html"
+    },
+    {
+      "source": "/r/:token",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": ".*(facebookexternalhit|Facebot|Twitterbot|Slackbot|WhatsApp|LinkedInBot|Discordbot|iMessage).*"
+        }
+      ],
+      "destination": "/api/public-link-preview?kind=report&token=:token"
     },
     {
       "source": "/r/:token",
@@ -99,7 +121,7 @@
       "destination": "/icon-180.png"
     },
     {
-      "source": "/((?!api/|@vite|@react-refresh|@fs/|src/|node_modules/|assets/|brand/|emblem-|manifest\\.webmanifest|favicon|apple-touch-icon|icon-|sw\\.js|workbox-|recover\\.html).*)",
+      "source": "/((?!api/|@vite|@react-refresh|@fs/|src/|node_modules/|assets/|brand/|emblem-|manifest\\.webmanifest|favicon|apple-touch-icon|icon-|sw\\.js|workbox-|recover\\.html|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ],
@@ -177,6 +199,45 @@
           "key": "Cache-Control",
           "value": "no-cache, no-store, must-revalidate"
         }
+      ]
+    },
+    {
+      "source": "/q/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/r/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/s/(.*)",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+        { "key": "Content-Security-Policy", "value": "frame-ancestors 'none'" }
+      ]
+    },
+    {
+      "source": "/api/public-quote",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
+      "source": "/api/public-form",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
+      ]
+    },
+    {
+      "source": "/api/public-report",
+      "headers": [
+        { "key": "X-Robots-Tag", "value": "noindex, nofollow" }
       ]
     },
     {

@@ -16,6 +16,13 @@ import { PublicDocumentLoading } from '../shared/PublicDocumentLoading'
 import { LegalConsentCheckbox } from '../legal/LegalConsentCheckbox'
 import { LegalFooterLinks } from '../legal/LegalFooterLinks'
 import { buildLegalConsentPayload } from '../../legal/legalMeta'
+function friendlyNetworkError(error, fallback) {
+  const msg = String(error?.message || '')
+  if (/failed to fetch|load failed|networkerror|network error/i.test(msg)) {
+    return 'You appear to be offline. Check your connection and try again.'
+  }
+  return msg || fallback
+}
 import { showToast } from '../ui/toast'
 
 function EmbeddedQuoteBar({ onClose, branding }) {
@@ -52,6 +59,7 @@ export function PublicQuotePage({ token, onClose }) {
   const [submitting, setSubmitting] = useState(false)
   const [selectedOptionalIds, setSelectedOptionalIds] = useState([])
   const [legalAccepted, setLegalAccepted] = useState(false)
+  const [signerName, setSignerName] = useState('')
   const [paymentParam] = useState(() =>
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('payment') : null
   )
@@ -68,7 +76,7 @@ export function PublicQuotePage({ token, onClose }) {
         setSelectedOptionalIds([])
       }
     } catch (e) {
-      setError(e.message || 'Unable to load quote')
+      setError(friendlyNetworkError(e, 'Unable to load quote'))
     } finally {
       setLoading(false)
     }
@@ -97,6 +105,8 @@ export function PublicQuotePage({ token, onClose }) {
       : selectedOptionalIds
     return computeQuoteTotals((data.lineItems || []).map(lineForPublicTotals), data.taxRate || 0, {
       selectedOptionalIds: optionalSelection,
+      discountAmount: data.discountAmount,
+      discountPercent: data.discountPercent,
     })
   }, [data, selectedOptionalIds])
 
@@ -109,7 +119,7 @@ export function PublicQuotePage({ token, onClose }) {
     return !['accepted', 'declined', 'paid', 'change_requested'].includes(data.status)
   }, [data])
 
-  const canRespond = isRespondableStatus && !isPreview && !ownerOverlay
+  const canRespond = isRespondableStatus && !isPreview && !ownerOverlay && !data?.expired
 
   const showPayButton =
     data?.status === 'accepted' && data?.paymentEnabled && data?.status !== 'paid' && data?.stripeConfigured
@@ -125,11 +135,16 @@ export function PublicQuotePage({ token, onClose }) {
       showToast('Please accept the terms before accepting this quote.', 'error')
       return
     }
+    if (action === 'accept' && !signerName.trim().includes(' ')) {
+      showToast('Type your first and last name to accept.', 'error')
+      return
+    }
     setSubmitting(true)
     try {
       const res = await respondToPublicQuote(token, {
         action,
         message: message.trim(),
+        signerName: action === 'accept' ? signerName.trim() : undefined,
         selectedOptionalIds: action === 'accept' ? selectedOptionalIds : undefined,
         consent: action === 'accept' ? buildLegalConsentPayload() : undefined,
       })
@@ -138,7 +153,7 @@ export function PublicQuotePage({ token, onClose }) {
         /* user can click pay */
       }
     } catch (e) {
-      setError(e.message || 'Failed to submit response')
+      setError(friendlyNetworkError(e, 'Failed to submit response'))
     } finally {
       setSubmitting(false)
     }
@@ -245,8 +260,25 @@ export function PublicQuotePage({ token, onClose }) {
             Preview only — this is how your client will see the quote. Buttons are shown for reference but cannot be used here.
           </div>
         )}
+        {data.revisionNotice ? (
+          <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-950" role="status">
+            Updated quote — please review this version before you accept.
+          </div>
+        ) : null}
+        {data.expired ? (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950" role="status">
+            This quote has expired.
+          </div>
+        ) : null}
         <header className="mb-6">
           <h1 className="text-2xl font-bold text-gray-900">{data.title || 'Quote'}</h1>
+          {(data.quoteNumber || data.issueDate) && (
+            <p className="text-xs text-gray-500 mt-1">
+              {data.quoteNumber ? `Quote ${data.quoteNumber}` : ''}
+              {data.quoteNumber && data.issueDate ? ' · ' : ''}
+              {data.issueDate ? `Issued ${String(data.issueDate).slice(0, 10)}` : ''}
+            </p>
+          )}
           {data.recipientEmail && (
             <p className="text-sm text-gray-500 mt-1">Prepared for {data.clientName || data.recipientEmail}</p>
           )}
@@ -310,6 +342,12 @@ export function PublicQuotePage({ token, onClose }) {
                 <td colSpan={canRespond && optionalIds.size > 0 ? 2 : 1} className="px-4 py-2 text-gray-600">Subtotal</td>
                 <td className="px-4 py-2 text-right">{formatQuoteMoney(liveTotals?.subtotal ?? data.subtotal)}</td>
               </tr>
+              {(liveTotals?.discount ?? data.discount) > 0 && (
+                <tr>
+                  <td colSpan={canRespond && optionalIds.size > 0 ? 2 : 1} className="px-4 py-2 text-gray-600">Discount</td>
+                  <td className="px-4 py-2 text-right">−{formatQuoteMoney(liveTotals?.discount ?? data.discount)}</td>
+                </tr>
+              )}
               {(liveTotals?.taxAmount ?? data.taxAmount) > 0 && (
                 <tr>
                   <td colSpan={canRespond && optionalIds.size > 0 ? 2 : 1} className="px-4 py-2 text-gray-600">Tax</td>
@@ -344,11 +382,24 @@ export function PublicQuotePage({ token, onClose }) {
         <PublicPdfDownload
           url={data.pdfDownloadUrl}
           fileName={`${data.title || 'Quote'}.pdf`}
+          label={data.status === 'accepted' || data.status === 'paid' ? 'Download signed copy' : 'Download PDF'}
         />
+
+        {Array.isArray(data.notices) && data.notices.map((notice) => (
+          <div key={notice.id} className="mb-4 bg-white rounded-xl border border-gray-200 p-4">
+            <h2 className="text-xs uppercase tracking-wide font-semibold text-gray-500 mb-2">{notice.title}</h2>
+            <p className={cn('text-sm text-gray-700 whitespace-pre-wrap', notice.bold12 && 'text-xs font-bold')}>{notice.body}</p>
+          </div>
+        ))}
 
         {data.clientResponse && (
           <div className="mb-6 p-4 bg-blue-50 border border-blue-100 rounded-lg text-sm">
-            <p className="font-medium capitalize">You {data.clientResponse.action?.replace('_', ' ')}</p>
+            <p className="font-medium">
+              {data.acceptance?.statement
+                || (data.clientResponse.action === 'accept'
+                  ? `You accepted this quote${data.clientResponse.respondedAt ? ` on ${String(data.clientResponse.respondedAt).slice(0, 10)}` : ''}`
+                  : `You ${String(data.clientResponse.action || '').replace('_', ' ')}`)}
+            </p>
             {data.clientResponse.message && <p className="mt-1 text-gray-700">{data.clientResponse.message}</p>}
             {data.clientResponse.selectedOptionalIds?.length > 0 && (
               <p className="mt-1 text-xs text-gray-500">Selected add-ons: {data.clientResponse.selectedOptionalIds.length}</p>
@@ -372,6 +423,21 @@ export function PublicQuotePage({ token, onClose }) {
               tabIndex={isPreview || ownerOverlay ? -1 : undefined}
             />
             {canRespond && (
+              <>
+              <label className="block text-sm text-gray-700">
+                Your full name
+                <input
+                  type="text"
+                  autoComplete="name"
+                  value={signerName}
+                  onChange={(e) => setSignerName(e.target.value)}
+                  placeholder="First and last name"
+                  className="mt-1 w-full min-h-[44px] px-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-900 text-sm"
+                />
+              </label>
+              {data.esignDisclosure ? (
+                <p className="text-xs text-gray-500 whitespace-pre-wrap">{data.esignDisclosure}</p>
+              ) : null}
               <LegalConsentCheckbox
                 id="public-quote-legal-consent"
                 variant="quote"
@@ -380,6 +446,7 @@ export function PublicQuotePage({ token, onClose }) {
                 disabled={submitting || isPreview || ownerOverlay}
                 className="mb-1"
               />
+              </>
             )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <div className={cn('relative', (isPreview || ownerOverlay) && 'pointer-events-none')}>

@@ -125,6 +125,8 @@ export function QuoteEditor({
   const [terms, setTerms] = useState('')
   const [notes, setNotes] = useState('')
   const [validUntil, setValidUntil] = useState(defaultValidUntil(30))
+  const [discountAmount, setDiscountAmount] = useState('')
+  const [insuranceJob, setInsuranceJob] = useState(false)
   const [leadId, setLeadId] = useState('')
   const [leadSearch, setLeadSearch] = useState('')
   const [leadPickerOpen, setLeadPickerOpen] = useState(true)
@@ -151,6 +153,8 @@ export function QuoteEditor({
       setTerms(src.terms || '')
       setNotes(src.notes || '')
       setValidUntil(src.validUntil || defaultValidUntil(src.defaultValidDays || 30))
+      setDiscountAmount(src.discountAmount ? String(src.discountAmount) : '')
+      setInsuranceJob(!!src.insuranceJob)
       setLeadId(src.leadId || '')
       setLeadPickerOpen(!src.leadId)
       setPipelineId(src.pipelineId || '')
@@ -234,6 +238,8 @@ export function QuoteEditor({
       terms,
       notes,
       validUntil,
+      discountAmount: discountAmount === '' ? 0 : Number(discountAmount),
+      insuranceJob,
       globalMarkupPercent: globalMarkupPercent || null,
     }
     if (isTemplate) {
@@ -432,6 +438,21 @@ export function QuoteEditor({
                   </div>
                 )}
               </div>
+              <label className="flex items-center gap-2 text-sm text-white/80">
+                <input type="checkbox" checked={insuranceJob} onChange={(e) => setInsuranceJob(e.target.checked)} />
+                Insurance claim job
+              </label>
+              <label className="block text-sm text-white/80">
+                Discount ($)
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={discountAmount}
+                  onChange={(e) => setDiscountAmount(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-white/15 bg-transparent px-2 py-1.5 text-sm"
+                />
+              </label>
 
               {showLinkToDeal && (
                 <div className="space-y-2 pt-1 border-t border-white/10">

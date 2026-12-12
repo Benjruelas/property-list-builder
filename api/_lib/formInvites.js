@@ -71,7 +71,7 @@ export async function getAllTemplates() {
 export async function appendSubmission(record) {
   if (!kvAvailable || !kv) {
     fallbackSubmissions.push(record)
-    return
+    return true
   }
   try {
     const data = await kv.get(SUBMISSIONS_KV_KEY)
@@ -79,8 +79,10 @@ export async function appendSubmission(record) {
     const all = Array.isArray(parsed) ? parsed : []
     all.push(record)
     await kv.set(SUBMISSIONS_KV_KEY, all).catch(() => kv.set(SUBMISSIONS_KV_KEY, JSON.stringify(all)))
+    return true
   } catch (e) {
     console.warn('submission save failed', e.message)
+    return false
   }
 }
 

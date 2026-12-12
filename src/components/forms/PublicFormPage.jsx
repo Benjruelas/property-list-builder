@@ -4,6 +4,7 @@ import { fetchPublicForm } from '../../utils/forms'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn } from '@/lib/utils'
 import { PublicFormBrandBar } from './PublicFormBrand'
+import { QuoteBrandHeader } from '../quotes/QuoteBrandHeader'
 import { PublicFormSubmittingOverlay } from './PublicFormSubmittingOverlay'
 import { LegalFooterLinks } from '../legal/LegalFooterLinks'
 import { preparePublicDocumentShell } from '@/utils/publicDocumentShell'
@@ -101,6 +102,20 @@ export function PublicFormPage({ token }) {
           {formData.message}
         </div>
       )}
+      {formData?.branding ? (
+        <QuoteBrandHeader
+          className="shrink-0"
+          businessName={formData.branding.business?.legalName || formData.branding.businessName}
+          logoBase64={formData.branding.logoBase64}
+          senderName={formData.branding.senderName}
+          senderEmail={formData.branding.senderEmail || formData.branding.business?.phone}
+        />
+      ) : (
+        <PublicFormBrandBar className="public-form-brand-bar--page shrink-0" />
+      )}
+      <div className="shrink-0 px-4 py-2 border-b border-gray-200 bg-white">
+        <LegalFooterLinks />
+      </div>
       {formData?.recipientEmail && (
         <div className="shrink-0 px-4 py-2 bg-gray-50 border-b border-gray-200 text-xs text-gray-600">
           This form was sent to {formData.recipientEmail}

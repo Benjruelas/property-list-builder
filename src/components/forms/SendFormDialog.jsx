@@ -14,6 +14,7 @@ import { PanelHeader } from '../ui/panel-header'
 import { showToast } from '../ui/toast'
 import { useAuth } from '../../contexts/AuthContext'
 import { createFormInvite, sendForm } from '../../utils/forms'
+import { SMS_CONSENT_TEXT } from '../../../shared/complianceNotices.js'
 import { buildSendPayload } from '../../lib/forms/emailPayload'
 import {
   getLeadEmails,
@@ -140,6 +141,7 @@ export function SendFormDialog({
   const [selectedLead, setSelectedLead] = useState(null)
   const [recipient, setRecipient] = useState('')
   const [phone, setPhone] = useState('')
+  const [smsConsent, setSmsConsent] = useState(false)
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [textBody, setTextBody] = useState('')
@@ -407,6 +409,10 @@ export function SendFormDialog({
     const trimmed = recipient.trim()
     if (!EMAIL_RE.test(trimmed)) {
       showToast('Enter a valid recipient email', 'error')
+      return
+    }
+    if (phone.trim() && !smsConsent) {
+      showToast('Confirm the text-message consent before sending to a phone number', 'error')
       return
     }
     if (!template?.id) return
@@ -754,6 +760,12 @@ export function SendFormDialog({
                     placeholder="Client phone"
                     disabled={sending}
                   />
+                  {phone.trim() ? (
+                    <label className="mt-2 flex items-start gap-2 text-xs text-white/70">
+                      <input type="checkbox" className="mt-0.5" checked={smsConsent} onChange={(e) => setSmsConsent(e.target.checked)} />
+                      <span>{SMS_CONSENT_TEXT}</span>
+                    </label>
+                  ) : null}
 
                   <div>
                     <label className={FIELD_LABEL} htmlFor="form-send-text">Message</label>

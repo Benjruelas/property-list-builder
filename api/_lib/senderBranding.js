@@ -4,6 +4,7 @@
 
 import { getAllTeams, loadTeamsForUser } from './teams.js'
 import { resolveGbpForBranding } from './googleBusinessProfile.js'
+import { profileFromUserBlob, publicBusinessCard } from './businessProfile.js'
 
 let kv = null
 let kvAvailable = false
@@ -104,16 +105,22 @@ export async function resolveSenderBranding(user) {
   const eb = normalizeEmailBranding(team?.emailBranding || {})
   const businessName = eb.businessName || (team?.name || '').trim() || 'KnockScout'
   const googleReviews = await resolveGbpForBranding(user)
+  const business = publicBusinessCard(profileFromUserBlob(data), {
+    businessName,
+    companyPhone: eb.companyPhone,
+    logoBase64: eb.logoBase64,
+  })
 
   return {
     senderName,
     senderEmail: user.email || '',
-    businessName,
-    companyPhone: eb.companyPhone,
+    businessName: business.businessName || businessName,
+    companyPhone: business.phone || eb.companyPhone,
     companyWebsite: eb.companyWebsite,
     companyEmail: eb.companyEmail,
-    logoBase64: eb.logoBase64,
+    logoBase64: business.logoBase64 || eb.logoBase64,
     googleReviews,
+    business,
   }
 }
 
@@ -209,11 +216,13 @@ export async function resolvePublicDocumentBranding({
       logoBase64: branding.logoBase64,
       senderName: sentByName || branding.senderName,
       senderEmail: sentByEmail || branding.senderEmail || ownerEmail || '',
+      companyPhone: branding.companyPhone || '',
       googleReviews: branding.googleReviews || {
         averageRating: 0,
         totalReviewCount: 0,
         featuredReviews: [],
       },
+      business: branding.business || null,
     }
   } catch {
     return null

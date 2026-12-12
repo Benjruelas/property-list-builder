@@ -26,6 +26,7 @@ import { TeamSettingsSection } from './TeamSettingsSection'
 import { GoogleBusinessProfileSection } from './settings/GoogleBusinessProfileSection'
 import { BillingSettingsSection } from './settings/BillingSettingsSection'
 import { LegalFooterLinks } from './legal/LegalFooterLinks'
+import { BusinessProfileFields } from './settings/BusinessProfileFields'
 
 const MAP_STYLES = [
   { value: 'satellite', label: 'Satellite' },
@@ -543,6 +544,7 @@ export function SettingsPanel({
                   </Button>
                 </div>
               </SettingRow>
+              <BusinessProfileFields settings={settings} update={update} />
             </Section>
           )}
 

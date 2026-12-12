@@ -22,7 +22,7 @@ import {
   closeClientPreviewTab,
   openClientPreviewUrl,
 } from '@/utils/clientPreview'
-import { ensureQuoteShareLink, nativeQuoteViewToken, buildQuoteRecipientActivity } from '@/utils/quotes'
+import { ensureQuoteShareLink, nativeQuoteViewToken, buildQuoteRecipientActivity, revokeQuoteLink } from '@/utils/quotes'
 import { NativePublicQuoteOverlay } from './NativePublicQuoteOverlay'
 import { showToast } from '../ui/toast'
 import { cn } from '@/lib/utils'
@@ -135,6 +135,22 @@ export function QuoteDetails({
       showToast(e.message || 'Could not load client preview link', 'error')
     } finally {
       setPreviewLoading(false)
+    }
+  }
+
+  const handleRevokeLink = async () => {
+    const ok = await showConfirm({
+      title: 'Revoke client link?',
+      message: 'The current link will stop working. Send the quote again to create a new one.',
+      confirmLabel: 'Revoke',
+      destructive: true,
+    })
+    if (!ok) return
+    try {
+      await revokeQuoteLink(resolveToken, quote.id)
+      showToast('Client link revoked', 'success')
+    } catch (e) {
+      showToast(e.message || 'Could not revoke the link', 'error')
     }
   }
 
@@ -318,6 +334,11 @@ export function QuoteDetails({
               onClick={handleDelete}
             />
           </div>
+          {quote.publicToken ? (
+            <button type="button" className="mt-2 w-full text-sm text-white/70 underline" onClick={handleRevokeLink}>
+              Revoke client link
+            </button>
+          ) : null}
         </div>
       </DialogContent>
     </Dialog>

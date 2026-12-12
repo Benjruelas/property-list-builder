@@ -7,6 +7,7 @@ import {
   getAllQuoteInvites,
   saveAllQuoteInvites,
   supersedePendingQuoteInvites,
+  revokeQuoteInvitesForQuote,
   hasPriorQuoteInvite,
   findActiveQuoteInviteByToken,
   findActiveLinkOnlyQuoteInvite,
@@ -76,6 +77,13 @@ export default async function handler(req, res) {
     const { quote, index, all } = await getQuoteById(quoteId)
     if (!quote || quote.ownerId !== user.uid) {
       return res.status(404).json({ error: 'Quote not found' })
+    }
+
+    if (body.revoke) {
+      const revoked = await revokeQuoteInvitesForQuote(quote.id)
+      const cleared = { ...quote, publicToken: null, updatedAt: new Date().toISOString() }
+      await updateQuoteAtIndex(all, index, cleared)
+      return res.status(200).json({ revoked, quote: cleared })
     }
 
     const sendAs = await resolveSendAsSender({ actingUser: user, senderUid })
@@ -148,6 +156,9 @@ export default async function handler(req, res) {
           ...reusable,
           recipientEmail: trimmedRecipient,
           recipientPhone: recipientPhone ? String(recipientPhone).slice(0, 40) : (reusable.recipientPhone || null),
+          smsConsent: recipientPhone && body.smsConsent === true
+            ? { acceptedAt: now.toISOString(), version: 'draft-2026-12-12' }
+            : (reusable.smsConsent || null),
           message: safeMessage,
           updatedAt: now.toISOString(),
           expiresAt: null,
@@ -161,6 +172,9 @@ export default async function handler(req, res) {
           ownerEmail: (quote.ownerEmail || user.email || '').toLowerCase(),
           recipientEmail: trimmedRecipient,
           recipientPhone: recipientPhone ? String(recipientPhone).slice(0, 40) : null,
+          smsConsent: recipientPhone && body.smsConsent === true
+            ? { acceptedAt: now.toISOString(), version: 'draft-2026-12-12' }
+            : null,
           message: safeMessage,
           status: 'pending',
           createdAt: now.toISOString(),
@@ -187,7 +201,10 @@ export default async function handler(req, res) {
       publicToken: token,
       clientEmail: trimmedRecipient || quote.clientEmail,
       clientPhone: invite.recipientPhone || quote.clientPhone,
-      status: linkOnly ? quote.status : (quote.status === 'draft' ? 'sent' : quote.status),
+      status: quote.status === 'change_requested'
+        ? 'sent'
+        : (linkOnly ? quote.status : (quote.status === 'draft' ? 'sent' : quote.status)),
+      revisionNotice: quote.status === 'change_requested' ? 'Updated quote' : (quote.revisionNotice || ''),
       sentAt: linkOnly ? quote.sentAt : now.toISOString(),
       updatedAt: now.toISOString(),
       lastSentByUid: senderSnapshot.sentByUid,

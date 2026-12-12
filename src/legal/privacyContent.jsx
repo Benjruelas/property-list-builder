@@ -1,5 +1,4 @@
 import {
-  LEGAL_CONTACT_EMAIL,
   LEGAL_EFFECTIVE_DATE,
   LEGAL_OPERATOR,
   LEGAL_SITE_URL,
@@ -167,8 +166,9 @@ export const PRIVACY_SECTIONS = [
     body: (
       <>
         <p>
-          Public form and quote invite links are generally valid for about 30 days. Photo report
-          links stay valid until the report is deleted. Inactive invite records may be pruned after
+          Form invite links are generally valid for about 30 days. Quote and photo report
+          links stay active until the business revokes the link or deletes the quote or report.
+          Inactive invite records may be pruned after
           about 90 days. Account CRM data, photos, and
           files are retained until the account holder deletes them or requests deletion, subject to
           backups and legal retention needs. Some technical caches (for example, imagery) expire on
@@ -185,8 +185,9 @@ export const PRIVACY_SECTIONS = [
         <p>
           Depending on where you live (including under California and similar U.S. state privacy
           laws), you may have rights to request access to, correction of, or deletion of personal
-          information, and to appeal certain decisions. To make a request, email{' '}
-          <a href={`mailto:${LEGAL_CONTACT_EMAIL}`}>{LEGAL_CONTACT_EMAIL}</a>.
+          information, and to appeal certain decisions. Submit a request with the form at the
+          bottom of this page. knockscout.com does not receive email, so a mailed request to
+          that domain will not arrive.
           We may need to verify your identity and the nature of your relationship to the data (for
           example, account holder vs. form recipient).
         </p>
@@ -273,8 +274,8 @@ export const PRIVACY_SECTIONS = [
     body: (
       <>
         <p>
-          Privacy requests and questions:{' '}
-          <a href={`mailto:${LEGAL_CONTACT_EMAIL}`}>{LEGAL_CONTACT_EMAIL}</a>
+          Privacy requests and questions: use the form at the bottom of this page. The address
+          privacy@knockscout.com does not receive mail.
         </p>
         <p>
           Operator: {LEGAL_OPERATOR}. Website: {' '}

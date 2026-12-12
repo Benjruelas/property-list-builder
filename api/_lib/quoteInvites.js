@@ -65,6 +65,22 @@ export function isInviteExpired(_invite) {
   return false
 }
 
+/** Mark live invites revoked so the public URL stops resolving without deleting history. */
+export async function revokeQuoteInvitesForQuote(quoteId) {
+  const normalized = String(quoteId || '').trim()
+  if (!normalized) return 0
+  const all = await getAllQuoteInvites()
+  const now = new Date().toISOString()
+  let revoked = 0
+  const next = all.map((inv) => {
+    if (String(inv.quoteId || '') !== normalized || inv.status === 'revoked') return inv
+    revoked += 1
+    return { ...inv, status: 'revoked', revokedAt: now, revokedReason: 'owner' }
+  })
+  if (revoked > 0) await saveAllQuoteInvites(next)
+  return revoked
+}
+
 /** Remove every invite for a quote so its public URL stops resolving. */
 export async function deleteQuoteInvitesForQuote(quoteId) {
   const normalized = String(quoteId || '').trim()

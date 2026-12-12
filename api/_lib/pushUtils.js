@@ -771,55 +771,57 @@ export async function notifyLeadShareClaimed({ ownerId, ownerEmail, leadName, cl
   }
 }
 
-export async function notifyQuoteViewed(ownerEmail, { quoteTitle, clientName, quoteId }) {
-  const body = joinParts(clip(quoteTitle) || 'Untitled quote', clip(clientName, 40))
-  await sendWebPushToEmail(
-    ownerEmail,
-    {
-      title: 'Quote viewed',
-      body,
-      tag: `quote-view-${quoteId || Date.now()}`,
-      data: { type: 'quoteViewed', quoteId },
-    },
-    'formSubmitted',
-    {}
-  )
+async function writeOwnerInbox(ownerId, kind, payload) {
+  if (!ownerId) return
+  await appendInAppNotification(ownerId, {
+    type: kind,
+    title: payload.title,
+    body: payload.body,
+    data: payload.data || {},
+    coalesceKey: payload.tag || null,
+  })
 }
 
-export async function notifyQuoteResponded(ownerEmail, { quoteTitle, action, clientName, message, quoteId }) {
+export async function notifyQuoteViewed(ownerEmail, { ownerId, quoteTitle, clientName, quoteId }) {
+  const body = joinParts(clip(quoteTitle) || 'Untitled quote', clip(clientName, 40))
+  const payload = {
+    title: 'Quote viewed',
+    body,
+    tag: `quote-view-${quoteId || Date.now()}`,
+    data: { type: 'quoteViewed', quoteId },
+  }
+  await writeOwnerInbox(ownerId, 'formSubmitted', payload)
+  await sendWebPushToEmail(ownerEmail, payload, 'formSubmitted', {}, { skipInbox: !!ownerId })
+}
+
+export async function notifyQuoteResponded(ownerEmail, { ownerId, quoteTitle, action, clientName, message, quoteId }) {
   const quoteName = clip(quoteTitle) || 'Untitled quote'
   const who = clip(clientName, 40)
   const note = clip(message, 60)
   const body = joinParts(quoteName, who, note)
-  await sendWebPushToEmail(
-    ownerEmail,
-    {
-      title: quoteRespondTitle(action),
-      body,
-      tag: `quote-respond-${quoteId || Date.now()}`,
-      data: { type: 'quoteResponded', quoteId, action },
-    },
-    'formSubmitted',
-    {}
-  )
+  const payload = {
+    title: quoteRespondTitle(action),
+    body,
+    tag: `quote-respond-${quoteId || Date.now()}`,
+    data: { type: 'quoteResponded', quoteId, action },
+  }
+  await writeOwnerInbox(ownerId, 'formSubmitted', payload)
+  await sendWebPushToEmail(ownerEmail, payload, 'formSubmitted', {}, { skipInbox: !!ownerId })
 }
 
-export async function notifyQuotePaid(ownerEmail, { quoteTitle, clientName, amount, quoteId }) {
+export async function notifyQuotePaid(ownerEmail, { ownerId, quoteTitle, clientName, amount, quoteId }) {
   const amt = amount != null && Number.isFinite(Number(amount))
     ? `$${Number(amount).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
     : ''
   const body = joinParts(amt, clip(quoteTitle) || 'Untitled quote', clip(clientName, 40))
-  await sendWebPushToEmail(
-    ownerEmail,
-    {
-      title: 'Quote paid',
-      body,
-      tag: `quote-paid-${quoteId || Date.now()}`,
-      data: { type: 'quotePaid', quoteId },
-    },
-    'formSubmitted',
-    {}
-  )
+  const payload = {
+    title: 'Quote paid',
+    body,
+    tag: `quote-paid-${quoteId || Date.now()}`,
+    data: { type: 'quotePaid', quoteId },
+  }
+  await writeOwnerInbox(ownerId, 'formSubmitted', payload)
+  await sendWebPushToEmail(ownerEmail, payload, 'formSubmitted', {}, { skipInbox: !!ownerId })
 }
 
 function emailForUid(uid, teamsIndex) {

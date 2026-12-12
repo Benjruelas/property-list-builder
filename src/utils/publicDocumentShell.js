@@ -49,6 +49,13 @@ function applyPublicLightPlate() {
 
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.setAttribute('content', PUBLIC_PLATE)
+  let robots = document.querySelector('meta[name="robots"]')
+  if (!robots) {
+    robots = document.createElement('meta')
+    robots.setAttribute('name', 'robots')
+    document.head.appendChild(robots)
+  }
+  robots.setAttribute('content', 'noindex, nofollow')
 }
 
 function clearPublicLightPlate() {

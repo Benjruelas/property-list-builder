@@ -8,7 +8,7 @@ export function resolvePublicAssetUrl(url) {
   return resolveApiUrl(url)
 }
 
-export function PublicPdfDownload({ url, fileName = 'document.pdf', className }) {
+export function PublicPdfDownload({ url, fileName = 'document.pdf', className, label = 'Download PDF' }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
@@ -46,7 +46,7 @@ export function PublicPdfDownload({ url, fileName = 'document.pdf', className })
         className="inline-flex items-center gap-2 px-5 py-3 rounded-lg border border-gray-300 bg-white text-gray-800 font-medium hover:bg-gray-50 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
       >
         {loading ? <Loader2 className="h-5 w-5 animate-spin" /> : <Download className="h-5 w-5" />}
-        {loading ? 'Preparing PDF…' : 'Download PDF'}
+        {loading ? 'Preparing PDF…' : label}
       </button>
       {error ? (
         <p className="mt-2 text-sm text-red-600" role="alert">{error}</p>

@@ -43,6 +43,7 @@ import {
 import { normalizeLeadStatuses } from './_lib/leadStatuses.js'
 import { DEFAULT_DEAL_STATUSES, normalizeDealStatuses } from './_lib/dealStatuses.js'
 import { normalizeCustomFieldDefs } from './_lib/customFields.js'
+import { resolveMemberDisplayName } from './_lib/memberDisplayName.js'
 
 let kv = null
 let kvAvailable = false
@@ -127,11 +128,38 @@ async function stripTeamIdFromAllResources(teamId) {
   }
 }
 
+async function readMemberProfileName(uid) {
+  if (!uid || !kvAvailable || !kv) return ''
+  try {
+    const data = await kv.get(`user_data_${uid}`)
+    const blob = typeof data === 'string' ? JSON.parse(data) : data
+    return String(blob?.appSettings?.profile?.displayName || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+async function readMemberAuthName(uid) {
+  if (!uid) return ''
+  const configured = process.env.FIREBASE_SERVICE_ACCOUNT_JSON
+    || (process.env.FIREBASE_CLIENT_EMAIL && process.env.FIREBASE_PRIVATE_KEY)
+  if (!configured) return ''
+  try {
+    const { getFirebaseAdminAuth } = await import('./_lib/firebaseAdmin.js')
+    const auth = await getFirebaseAdminAuth()
+    const user = await auth.getUser(uid)
+    return String(user?.displayName || '').trim()
+  } catch {
+    return ''
+  }
+}
+
 function normalizeMember(m, team) {
   const role = m.role === 'owner' ? 'admin' : (m.role === 'admin' ? 'admin' : 'member')
   const base = {
     uid: m.uid,
     email: m.email,
+    displayName: String(m.displayName || '').trim(),
     role,
     joinedAt: m.joinedAt || m.addedAt,
     addedBy: m.addedBy,
@@ -142,8 +170,15 @@ function normalizeMember(m, team) {
   return base
 }
 
-function normalizeTeamForWire(team, viewerUid) {
-  const members = (team.members || []).map((m) => normalizeMember(m, team))
+async function normalizeTeamForWire(team, viewerUid, nameCache = new Map()) {
+  const members = await Promise.all((team.members || []).map(async (m) => {
+    const displayName = await resolveMemberDisplayName(m, {
+      readProfile: readMemberProfileName,
+      readAuthName: readMemberAuthName,
+      cache: nameCache,
+    })
+    return normalizeMember({ ...m, displayName }, team)
+  }))
   return {
     id: team.id,
     name: team.name,
@@ -193,7 +228,10 @@ export default async function handler(req, res) {
   try {
     if (method === 'GET') {
       const all = await getAllTeams()
-      const teams = loadTeamsForUser(all, user.uid).map((t) => normalizeTeamForWire(t, user.uid))
+      const nameCache = new Map()
+      const teams = await Promise.all(
+        loadTeamsForUser(all, user.uid).map((t) => normalizeTeamForWire(t, user.uid, nameCache)),
+      )
       const membership = userHasTeamMembership(all, user.uid)
       const pendingInvites = await getInvitesForEmail(user.email)
       const memberRecord = membership
@@ -296,7 +334,7 @@ export default async function handler(req, res) {
       } catch (e) {
         console.warn('clearPersonalGbpIfAny failed', e.message)
       }
-      return res.status(201).json({ team: normalizeTeamForWire(newTeam, user.uid) })
+      return res.status(201).json({ team: await normalizeTeamForWire(newTeam, user.uid) })
     }
 
     if (method === 'PATCH') {
@@ -340,7 +378,7 @@ export default async function handler(req, res) {
         } catch (e) {
           console.warn('clearPersonalGbpIfAny failed', e.message)
         }
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'decline-invite') {
@@ -371,7 +409,7 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'update-settings') {
@@ -431,7 +469,7 @@ export default async function handler(req, res) {
             }
           }))
         }
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'update-member-features') {
@@ -451,7 +489,7 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'invite-member' || action === 'add-member') {
@@ -505,7 +543,7 @@ export default async function handler(req, res) {
         return res.status(200).json({
           invite,
           pendingInvites: pending,
-          team: normalizeTeamForWire(team, user.uid),
+          team: await normalizeTeamForWire(team, user.uid),
           emailSent,
         })
       }
@@ -520,7 +558,7 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'demote-admin') {
@@ -538,7 +576,7 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'remove-member') {
@@ -574,7 +612,7 @@ export default async function handler(req, res) {
         } catch {
           /* ignore */
         }
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'transfer-owner') {
@@ -593,7 +631,7 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({ team: await normalizeTeamForWire(team, user.uid) })
       }
 
       if (!selfMember && !isAdmin) {

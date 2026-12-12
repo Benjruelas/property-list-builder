@@ -7,6 +7,8 @@ import {
   recordInviteView,
   getAllTemplates,
   appendSubmission,
+  getAllSubmissions,
+  saveAllSubmissions,
   isValidEmail,
   escapeHtml,
   sanitizeFilename,
@@ -16,6 +18,8 @@ import { enforceIpRateLimit } from './_lib/rateLimit.js'
 import { optionalAuth } from './_lib/apiAuth.js'
 import { shouldRecordRecipientView } from './_lib/quoteView.js'
 import { decodeSubmittedPdf } from './_lib/pdfBase64.js'
+import { resolvePublicDocumentBranding } from './_lib/senderBranding.js'
+import { serverAcceptanceConsent } from './_lib/quoteAcceptance.js'
 
 /**
  * Vercel Serverless Function - token-gated public form access (no auth).
@@ -93,12 +97,20 @@ async function uploadSubmissionPdf(key, buf) {
   }
 }
 
-function sanitizeLegalConsent(consent) {
-  if (!consent || typeof consent !== 'object') return null
-  const acceptedAt = typeof consent.acceptedAt === 'string' ? consent.acceptedAt.trim() : ''
-  const version = typeof consent.version === 'string' ? consent.version.trim().slice(0, 64) : ''
-  if (!acceptedAt || !version) return null
-  return { acceptedAt, version }
+async function sendCompletionEmail(payload) {
+  if (!process.env.RESEND_API_KEY) return { delivered: false, skipped: true }
+  let lastError = null
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const { error } = await resend.emails.send(payload)
+      if (!error) return { delivered: true, attempts: attempt + 1 }
+      lastError = error
+    } catch (err) {
+      lastError = err
+    }
+  }
+  console.error('Resend submit error:', lastError?.message || lastError)
+  return { delivered: false, error: lastError?.message || 'email failed', attempts: 2 }
 }
 
 function stripSignatureValues(values, fields) {
@@ -213,8 +225,21 @@ export default async function handler(req, res) {
         console.warn('form view tracking', e.message)
       }
 
+      let branding = null
+      try {
+        branding = await resolvePublicDocumentBranding({
+          ownerId: invite.ownerId || template.ownerId,
+          ownerEmail: invite.ownerEmail || template.ownerEmail || '',
+          invite,
+          document: template,
+        })
+      } catch {
+        branding = null
+      }
+
       return res.status(200).json({
         templateName: template.name || 'Form',
+        branding,
         fields: template.fields || [],
         recipientEmail: viewedInvite.recipientEmail,
         message: viewedInvite.message || '',
@@ -239,7 +264,6 @@ export default async function handler(req, res) {
       const decoded = decodeSubmittedPdf(pdfBase64, MAX_PDF_BYTES)
       if (decoded.error) return res.status(decoded.status).json({ error: decoded.error })
       const buf = decoded.buf
-      recentSubmitAttempts.set(normalizedToken, Date.now())
 
       // Validate invite + email gate before marking submitted.
       const { invite: pendingInvite, error: inviteLookupError } = await findInviteByToken(normalizedToken)
@@ -258,14 +282,13 @@ export default async function handler(req, res) {
         })
       }
 
-      const markResult = await markInviteSubmitted(normalizedToken)
-      if (!markResult.ok) {
-        return res.status(inviteErrorStatus(markResult.reason)).json({
-          error: inviteErrorMessage(markResult.reason)
-        })
+      const consentRecord = serverAcceptanceConsent(consent)
+      if (!consentRecord) {
+        return res.status(400).json({ error: 'Consent is required' })
       }
-      const invite = markResult.invite
+      recentSubmitAttempts.set(normalizedToken, Date.now())
 
+      const invite = pendingInvite
       const template = await loadTemplate(invite.templateId)
       const templateName = template?.name || 'Form'
       const filename = `${sanitizeFilename(templateName)}_${Date.now()}.pdf`
@@ -282,24 +305,6 @@ export default async function handler(req, res) {
       const recipients = [...new Set(
         [ownerEmail, senderEmail, recipientEmail, submitterEmailFinal].filter(isValidEmail),
       )]
-
-      if (process.env.RESEND_API_KEY && recipients.length > 0) {
-        const htmlBody = `
-          <p>The form <strong>${escapeHtml(templateName)}</strong> has been completed and submitted.</p>
-          <p>The completed PDF is attached.</p>
-        `
-        const { error } = await resend.emails.send({
-          from: FROM_ADDRESS,
-          to: recipients,
-          subject: `Completed form: ${templateName}`,
-          html: htmlBody,
-          attachments: [{ filename, content: buf }]
-        })
-        if (error) {
-          console.error('Resend submit error:', error)
-          return res.status(500).json({ error: 'Form submitted but email delivery failed', message: error.message })
-        }
-      }
 
       const mergedValues = mergeInviteValues(invite, values)
       const submissionId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
@@ -318,7 +323,7 @@ export default async function handler(req, res) {
         id: submissionId,
         templateId: invite.templateId,
         ownerId: invite.ownerId,
-        submittedAt: invite.submittedAt,
+        submittedAt: new Date().toISOString(),
         recipientEmail: recipientEmail || null,
         recipientPhone: invite.recipientPhone || null,
         leadId: invite.leadId || null,
@@ -329,9 +334,48 @@ export default async function handler(req, res) {
         submitterEmail: submitterEmailFinal || null,
         pdfKey: storedPdfKey,
         values: stripSignatureValues(mergedValues, template?.fields),
-        consent: sanitizeLegalConsent(consent),
+        consent: consentRecord,
+        emailDelivery: { status: 'pending' },
       }
-      appendSubmission(submission).catch(() => {})
+      const saved = await appendSubmission(submission)
+      if (!saved) {
+        recentSubmitAttempts.delete(normalizedToken)
+        return res.status(500).json({ error: 'Could not save the submission. The link is still usable.' })
+      }
+
+      const markResult = await markInviteSubmitted(normalizedToken)
+      if (!markResult.ok) {
+        return res.status(inviteErrorStatus(markResult.reason)).json({
+          error: inviteErrorMessage(markResult.reason),
+        })
+      }
+
+      let emailResult = { delivered: false, skipped: true }
+      if (recipients.length > 0) {
+        emailResult = await sendCompletionEmail({
+          from: FROM_ADDRESS,
+          to: recipients,
+          subject: `Completed form: ${templateName}`,
+          html: `
+          <p>The form <strong>${escapeHtml(templateName)}</strong> has been completed and submitted.</p>
+          <p>The completed PDF is attached.</p>
+        `,
+          attachments: [{ filename, content: buf }],
+        })
+        submission.emailDelivery = emailResult.delivered
+          ? { status: 'sent', attempts: emailResult.attempts }
+          : { status: 'failed', attempts: emailResult.attempts || 0, error: emailResult.error || null }
+        try {
+          const allSubs = await getAllSubmissions()
+          const idx = allSubs.findIndex((row) => row.id === submission.id)
+          if (idx !== -1) {
+            allSubs[idx] = { ...allSubs[idx], emailDelivery: submission.emailDelivery }
+            await saveAllSubmissions(allSubs)
+          }
+        } catch (e) {
+          console.warn('form email status save', e.message)
+        }
+      }
 
       try {
         const { notifyFormSubmitted } = await import('./_lib/pushUtils.js')
@@ -377,7 +421,11 @@ export default async function handler(req, res) {
         console.warn('form submit activity log', e.message)
       }
 
-      return res.status(200).json({ success: true, submissionId: submission.id })
+      return res.status(200).json({
+        success: true,
+        submissionId: submission.id,
+        emailDelivered: !!emailResult.delivered,
+      })
     }
 
     return res.status(405).json({ error: 'Method not allowed' })

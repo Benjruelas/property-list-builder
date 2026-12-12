@@ -26,6 +26,7 @@ import { getSenderDisplayName, getCompanyNameForSends } from '../../utils/profil
 import { findLeadById, displayLeadName } from '@/utils/leads'
 import { getLeadEmails, getLeadPhones } from '@/utils/leadContact'
 import { formatPhoneDisplay } from '@/utils/phoneFormat'
+import { SMS_CONSENT_TEXT } from '../../../shared/complianceNotices.js'
 import { resolveLeadCustomFields } from '@/utils/customFields'
 import { withLeadFieldTags, withLeadFieldTagData } from '@/utils/leadSendTags'
 import { LeadPickerField } from '../pickers/LeadPickerField'
@@ -125,6 +126,7 @@ export function SendQuoteDialog({
   const [selectedLead, setSelectedLead] = useState(null)
   const [recipient, setRecipient] = useState('')
   const [phone, setPhone] = useState('')
+  const [smsConsent, setSmsConsent] = useState(false)
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [textBody, setTextBody] = useState('')
@@ -316,6 +318,10 @@ export function SendQuoteDialog({
       showToast('Enter a valid recipient email', 'error')
       return
     }
+    if (phone.trim() && !smsConsent) {
+      showToast('Confirm the text-message consent before sending to a phone number', 'error')
+      return
+    }
     if (!activeQuote?.id) return
     setSending(true)
     try {
@@ -331,6 +337,7 @@ export function SendQuoteDialog({
         }),
         message: replaceQuoteTags(body, { ...tagData, quoteLink: '{{quoteLink}}' }),
         recipientPhone: phone.trim() || undefined,
+        smsConsent: phone.trim() ? smsConsent : undefined,
       })
       setLastLink(res.quoteLink || res.publicUrl || '')
       setSentTo(trimmed)
@@ -565,6 +572,12 @@ export function SendQuoteDialog({
                     placeholder="Client phone"
                     disabled={sending}
                   />
+                  {phone.trim() ? (
+                    <label className="mt-2 flex items-start gap-2 text-xs text-white/70">
+                      <input type="checkbox" className="mt-0.5" checked={smsConsent} onChange={(e) => setSmsConsent(e.target.checked)} />
+                      <span>{SMS_CONSENT_TEXT}</span>
+                    </label>
+                  ) : null}
 
                   <div>
                     <label className={FIELD_LABEL} htmlFor="quote-send-text">Message</label>

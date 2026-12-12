@@ -444,6 +444,9 @@ function brandHeaderHtml(branding) {
         ${logo ? `<img class="quote-brand-header__logo" src="${escapeHtml(logo)}" alt="" />` : ''}
         <div class="quote-brand-header__copy">
           ${company ? `<div class="quote-brand-header__company">${escapeHtml(company)}</div>` : ''}
+          ${branding.address ? `<div class="quote-brand-header__sender">${escapeHtml(branding.address)}</div>` : ''}
+          ${branding.phone ? `<div class="quote-brand-header__sender">${escapeHtml(branding.phone)}</div>` : ''}
+          ${branding.licenseNumber ? `<div class="quote-brand-header__sender">License ${escapeHtml(branding.licenseNumber)}</div>` : ''}
           ${sender ? `<div class="quote-brand-header__sender">${escapeHtml(sender)}</div>` : ''}
           ${email ? `<div class="quote-brand-header__email">${escapeHtml(email)}</div>` : ''}
         </div>
@@ -522,7 +525,7 @@ function wrapDocument({ title, bodyHtml, pageSize }) {
 /**
  * @param {{ quote: object, invite?: object, branding?: object }} opts
  */
-export function buildQuoteDocumentHtml({ quote, invite, branding }) {
+export function buildQuoteDocumentHtml({ quote, invite, branding, notices = [], acceptance = null }) {
   const optionalIds = new Set((quote.lineItems || []).filter((l) => l.isOptional).map((l) => l.id))
   const locked = ['accepted', 'paid'].includes(quote.status)
   const selectedOptionalIds = locked
@@ -531,6 +534,8 @@ export function buildQuoteDocumentHtml({ quote, invite, branding }) {
 
   const totals = computeQuoteTotals(quote.lineItems || [], quote.taxRate || 0, {
     selectedOptionalIds: locked ? selectedOptionalIds : [],
+    discountAmount: quote.discountAmount,
+    discountPercent: quote.discountPercent,
   })
 
   const includedIds = new Set(
@@ -550,9 +555,12 @@ export function buildQuoteDocumentHtml({ quote, invite, branding }) {
     .filter((item) => includedIds.has(item.id))
     .map((item) => {
       const isOptional = !!item.isOptional
-      const amountCell = item.hidePriceFromClient
-        ? 'Included'
-        : formatMoney(item.amount)
+      const unselectedAddon = isOptional && !locked
+      const amountCell = unselectedAddon
+        ? 'Optional – not included'
+        : item.hidePriceFromClient
+          ? 'Included'
+          : formatMoney(item.amount)
       return `
         <tr>
           <td>
@@ -571,19 +579,34 @@ export function buildQuoteDocumentHtml({ quote, invite, branding }) {
     })
     .join('')
 
+  const business = branding?.business || null
   const pdfBranding = branding
     ? {
         ...branding,
+        businessName: business?.legalName || branding.businessName,
         senderName: quote.createdByName || branding.senderName,
         senderEmail: branding.senderEmail || quote.ownerEmail || '',
+        phone: business?.phone || branding.companyPhone || '',
+        address: business?.address || '',
+        licenseNumber: business?.licenseNumber || '',
+        logoBase64: business?.logoBase64 || branding.logoBase64,
       }
     : null
+  const stamp = acceptance?.signerName
+    ? `Accepted by ${acceptance.signerName} on ${String(acceptance.acceptedAt || '').slice(0, 10)}`
+    : ''
+  const noticeHtml = (notices || []).map((notice) => `
+      <div class="terms-card" data-pdf-block>
+        <h2>${escapeHtml(notice.title || 'Notice')}</h2>
+        <p${notice.bold12 ? ' style="font-size:12pt;font-weight:700;"' : ''}>${nl2br(notice.body || '')}</p>
+      </div>`).join('')
 
   const bodyHtml = `
     ${brandHeaderHtml(pdfBranding)}
     <div class="content">
       <div data-pdf-block>
         <h1 class="doc-title">${escapeHtml(quote.title || 'Quote')}</h1>
+        ${quote.quoteNumber ? `<p class="meta">Quote ${escapeHtml(quote.quoteNumber)}${quote.issueDate ? ` · Issued ${escapeHtml(String(quote.issueDate).slice(0, 10))}` : ''}</p>` : ''}
         ${clientLabel ? `<p class="meta">Prepared for ${escapeHtml(clientLabel)}</p>` : ''}
         ${message ? `<p class="message">${nl2br(message)}</p>` : ''}
       </div>
@@ -602,6 +625,11 @@ export function buildQuoteDocumentHtml({ quote, invite, branding }) {
               <td>Subtotal</td>
               <td class="amount">${escapeHtml(formatMoney(displaySubtotal))}</td>
             </tr>
+            ${totals.discount > 0 ? `
+            <tr>
+              <td>Discount</td>
+              <td class="amount">−${escapeHtml(formatMoney(totals.discount))}</td>
+            </tr>` : ''}
             ${totals.taxRate > 0 || displayTax > 0 ? `
             <tr>
               <td>Tax</td>
@@ -619,11 +647,14 @@ export function buildQuoteDocumentHtml({ quote, invite, branding }) {
         ? `<p class="valid-until" data-pdf-block>Valid until ${escapeHtml(String(quote.validUntil).slice(0, 10))}</p>`
         : ''}
 
+      ${stamp ? `<p class="valid-until" data-pdf-block>${escapeHtml(stamp)}</p>` : ''}
+
       ${quote.terms?.trim() ? `
       <div class="terms-card" data-pdf-block>
         <h2>Terms</h2>
         <p>${nl2br(quote.terms.trim())}</p>
       </div>` : ''}
+      ${noticeHtml}
 
       ${googleReviewsHtml(pdfBranding?.googleReviews || branding?.googleReviews)}
     </div>

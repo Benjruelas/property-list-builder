@@ -13,6 +13,8 @@ import { paginateArray } from './_lib/pagination.js'
 import { deleteQuoteInvitesForQuote } from './_lib/quoteInvites.js'
 import { quoteLeadLinkError } from './_lib/quoteLeadLink.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { applyOwnerCommercialEdit, quoteValidUntilExpired } from './_lib/quoteAcceptance.js'
+import { DEFAULT_BUSINESS_TIMEZONE } from './_lib/businessProfile.js'
 import { quoteVisibleToUser } from './_lib/quoteVisibility.js'
 import { getAllTeams } from './_lib/teams.js'
 import { userHasTeamMembership } from './_lib/access.js'
@@ -41,12 +43,19 @@ function buildQuoteFromBody(body, user, existing = null) {
       item?.priceOverridden ? item : { ...item, markupPercent: rate }
     )
   }
-  const totals = computeQuoteTotals(lineItems, body.taxRate ?? existing?.taxRate ?? 0)
+  const discountAmount = body.discountAmount ?? existing?.discountAmount ?? 0
+  const discountPercent = body.discountPercent ?? existing?.discountPercent ?? 0
+  const totals = computeQuoteTotals(lineItems, body.taxRate ?? existing?.taxRate ?? 0, {
+    discountAmount,
+    discountPercent,
+  })
   const validDays = body.defaultValidDays ?? existing?.defaultValidDays ?? 30
   const profitSummary = computeQuoteProfitSummary(totals.lineItems)
+  const id = existing?.id || `quote_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
+  const createdAt = existing?.createdAt || now
 
   return {
-    id: existing?.id || `quote_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
+    id,
     templateId: body.templateId ?? existing?.templateId ?? null,
     title: String(body.title ?? existing?.title ?? 'Quote').trim().slice(0, 200),
     clientName: String(body.clientName ?? existing?.clientName ?? '').trim().slice(0, 200),
@@ -57,9 +66,20 @@ function buildQuoteFromBody(body, user, existing = null) {
     terms: String(body.terms ?? existing?.terms ?? '').slice(0, 8000),
     notes: String(body.notes ?? existing?.notes ?? '').slice(0, 4000),
     subtotal: totals.subtotal,
+    discountAmount: parseFloat(discountAmount) || 0,
+    discountPercent: parseFloat(discountPercent) || 0,
+    discount: totals.discount,
     taxRate: totals.taxRate,
     taxAmount: totals.taxAmount,
     total: totals.total,
+    insuranceJob: body.insuranceJob !== undefined ? !!body.insuranceJob : !!existing?.insuranceJob,
+    quoteNumber: existing?.quoteNumber || `Q-${createdAt.slice(0, 10).replace(/-/g, '')}-${id.replace(/\W/g, '').slice(-6).toUpperCase()}`,
+    issueDate: existing?.issueDate || createdAt.slice(0, 10),
+    revision: existing?.revision || 1,
+    revisionNotice: existing?.revisionNotice || '',
+    acceptedSnapshot: existing?.acceptedSnapshot ?? null,
+    acceptance: existing?.acceptance ?? null,
+    acceptanceHistory: existing?.acceptanceHistory ?? [],
     profitSummary,
     validUntil: body.validUntil ?? existing?.validUntil ?? defaultValidUntil(validDays),
     status: existing?.status || 'draft',
@@ -80,7 +100,7 @@ function buildQuoteFromBody(body, user, existing = null) {
     paidAt: existing?.paidAt ?? null,
     stripePaymentIntentId: existing?.stripePaymentIntentId ?? null,
     stripeSessionId: existing?.stripeSessionId ?? null,
-    createdAt: existing?.createdAt || now,
+    createdAt,
     updatedAt: now,
     sentAt: existing?.sentAt ?? null,
     publicToken: existing?.publicToken ?? null,
@@ -163,6 +183,9 @@ export default async function handler(req, res) {
 
       const invalid = validateQuoteInput(seed)
       if (invalid) return res.status(400).json({ error: invalid })
+      if (quoteValidUntilExpired(seed.validUntil, DEFAULT_BUSINESS_TIMEZONE)) {
+        return res.status(400).json({ error: 'Valid until date is in the past' })
+      }
 
       const branding = await resolveSenderBranding(user)
       const quote = buildQuoteFromBody({ ...seed, createdByName: branding.senderName }, user)
@@ -192,16 +215,21 @@ export default async function handler(req, res) {
           return undefined
         }
         const existing = fresh[idx]
-        if (existing.status === 'paid' && body.status === undefined) {
-          rejected = 'Paid quotes cannot be edited'
-          return undefined
-        }
         const invalid = validateQuoteInput(body, existing)
         if (invalid) {
           rejected = invalid
           return undefined
         }
-        const nextQuote = buildQuoteFromBody(body, user, existing)
+        if (quoteValidUntilExpired(body.validUntil, DEFAULT_BUSINESS_TIMEZONE)) {
+          rejected = 'Valid until date is in the past'
+          return undefined
+        }
+        const edited = applyOwnerCommercialEdit(existing, buildQuoteFromBody(body, user, existing), body)
+        if (edited.error) {
+          rejected = edited.error
+          return undefined
+        }
+        const nextQuote = edited.quote
         if (body.status !== undefined) {
           nextQuote.status = normalizeQuoteStatus(body.status)
         }

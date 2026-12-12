@@ -65,6 +65,21 @@ export function isReportInviteExpired(_invite) {
   return false
 }
 
+export async function revokeReportInvitesForReport(reportId) {
+  const normalized = String(reportId || '').trim()
+  if (!normalized) return 0
+  const all = await getAllReportInvites()
+  const now = new Date().toISOString()
+  let revoked = 0
+  const next = all.map((inv) => {
+    if (String(inv.reportId || '') !== normalized || inv.status === 'revoked') return inv
+    revoked += 1
+    return { ...inv, status: 'revoked', revokedAt: now, revokedReason: 'owner' }
+  })
+  if (revoked > 0) await saveAllReportInvites(next)
+  return revoked
+}
+
 /** Remove every invite for a report so its public URL stops resolving. */
 export async function deleteReportInvitesForReport(reportId) {
   const normalized = String(reportId || '').trim()

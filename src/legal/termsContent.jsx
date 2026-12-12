@@ -1,5 +1,4 @@
 import {
-  LEGAL_CONTACT_EMAIL,
   LEGAL_EFFECTIVE_DATE,
   LEGAL_OPERATOR,
   LEGAL_SITE_URL,
@@ -298,8 +297,8 @@ export const TERMS_SECTIONS = [
     body: (
       <>
         <p>
-          Questions about these Terms: {' '}
-          <a href={`mailto:${LEGAL_CONTACT_EMAIL}`}>{LEGAL_CONTACT_EMAIL}</a>
+          Questions about these Terms: use the privacy request form on the{' '}
+          <a href="/privacy">Privacy Policy</a> page. privacy@knockscout.com does not receive mail.
         </p>
         <p>
           Operator: {LEGAL_OPERATOR}. Website: {' '}

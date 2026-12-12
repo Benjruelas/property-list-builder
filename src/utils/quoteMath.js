@@ -12,9 +12,17 @@ export function formatQuoteMoney(amount) {
   return new Intl.NumberFormat(undefined, {
     style: 'currency',
     currency: 'USD',
-    minimumFractionDigits: 0,
+    minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(parseQuoteAmount(amount))
+}
+
+export function quoteDiscountAmount(subtotal, { discountAmount = 0, discountPercent = 0 } = {}) {
+  const base = Math.max(0, parseQuoteAmount(subtotal))
+  const pct = Math.min(100, Math.max(0, parseQuoteAmount(discountPercent)))
+  const flat = Math.max(0, parseQuoteAmount(discountAmount))
+  const fromPct = Math.round(base * (pct / 100) * 100) / 100
+  return Math.min(base, Math.round((fromPct + flat) * 100) / 100)
 }
 
 export function profitValueClass(profit) {
@@ -141,14 +149,24 @@ export function lineForPublicTotals(item) {
   return { ...item, priceOverridden: true, unitPrice: resolved }
 }
 
-export function computeQuoteTotals(lineItems, taxRate = 0, { selectedOptionalIds = null } = {}) {
+export function computeQuoteTotals(lineItems, taxRate = 0, { selectedOptionalIds = null, discountAmount = 0, discountPercent = 0 } = {}) {
   const items = normalizeQuoteLineItems(lineItems)
   const included = items.filter((item) => isLineIncluded(item, selectedOptionalIds))
-  const subtotal = included.reduce((sum, item) => sum + parseQuoteAmount(item.amount), 0)
+  const subtotal = Math.round(included.reduce((sum, item) => sum + parseQuoteAmount(item.amount), 0) * 100) / 100
+  const discount = quoteDiscountAmount(subtotal, { discountAmount, discountPercent })
+  const taxable = Math.round((subtotal - discount) * 100) / 100
   const rate = Math.max(0, parseQuoteAmount(taxRate))
-  const taxAmount = Math.round(subtotal * (rate / 100) * 100) / 100
-  const total = Math.round((subtotal + taxAmount) * 100) / 100
-  return { lineItems: items, subtotal, taxRate: rate, taxAmount, total, includedLineIds: included.map((i) => i.id) }
+  const taxAmount = Math.round(taxable * (rate / 100) * 100) / 100
+  const total = Math.round((taxable + taxAmount) * 100) / 100
+  return {
+    lineItems: items,
+    subtotal,
+    discount,
+    taxRate: rate,
+    taxAmount,
+    total,
+    includedLineIds: included.map((i) => i.id),
+  }
 }
 
 export function computeQuoteProfitSummary(lineItems, { selectedOptionalIds = null } = {}) {

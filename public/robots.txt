@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /q/
+Disallow: /r/
+Disallow: /s/

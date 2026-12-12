@@ -156,11 +156,24 @@ export async function deleteQuote(getToken, quoteId) {
   }
 }
 
-export async function sendQuoteEmail(getToken, { quoteId, recipientEmail, subject, message, recipientPhone, generateOnly = false, senderUid = null, token } = {}) {
+export async function revokeQuoteLink(getToken, quoteId) {
   const res = await authFetch(getToken, '/quotes-send', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ quoteId, recipientEmail, subject, message, recipientPhone, generateOnly, senderUid, token }),
+    body: JSON.stringify({ quoteId, revoke: true }),
+  })
+  if (!res.ok) {
+    const err = await parseJsonSafe(res)
+    throw new Error(err.error || 'Failed to revoke quote link')
+  }
+  return parseJsonSafe(res)
+}
+
+export async function sendQuoteEmail(getToken, { quoteId, recipientEmail, subject, message, recipientPhone, generateOnly = false, senderUid = null, token, smsConsent } = {}) {
+  const res = await authFetch(getToken, '/quotes-send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ quoteId, recipientEmail, subject, message, recipientPhone, generateOnly, senderUid, token, smsConsent }),
   })
   if (!res.ok) {
     const err = await parseJsonSafe(res)
@@ -185,11 +198,11 @@ export async function fetchPublicQuote(token, { getToken } = {}) {
   return data
 }
 
-export async function respondToPublicQuote(token, { action, message, selectedOptionalIds, consent }) {
+export async function respondToPublicQuote(token, { action, message, selectedOptionalIds, consent, signerName }) {
   const res = await fetch(`${getApiBase()}/public-quote`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, action, message, selectedOptionalIds, consent }),
+    body: JSON.stringify({ token, action, message, selectedOptionalIds, consent, signerName }),
   })
   const data = await parseJsonSafe(res)
   if (!res.ok) throw Object.assign(new Error(data.error || 'Failed to submit response'), { status: res.status, data })
