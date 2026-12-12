@@ -20,6 +20,14 @@ describe('auth and lead field ids', () => {
     expect(login + signup + forgot).not.toContain('id="email"')
   })
 
+  it('shows the reset confirmation in the body only', () => {
+    const forgot = source('ForgotPassword.jsx')
+    const view = forgot.slice(forgot.indexOf('return ('))
+    expect(view.match(/\{sentMessage\}/g)).toHaveLength(1)
+    expect(view).toContain("Password reset request finished.")
+    expect(view).not.toContain('emailSent\n              ? sentMessage')
+  })
+
   it('labels the create-lead name fields', () => {
     const dialog = source('CreateLeadDialog.jsx')
     expect(dialog).toContain('htmlFor="lead-first-name"')

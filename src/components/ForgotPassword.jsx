@@ -43,9 +43,9 @@ export function ForgotPassword({ isOpen, onClose, onSwitchToLogin }) {
           <DialogTitle className="text-2xl font-bold">
             Reset Password
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className={emailSent ? 'sr-only' : undefined}>
             {emailSent
-              ? sentMessage
+              ? 'Password reset request finished.'
               : 'Enter your email address and we\'ll send you a link to reset your password'}
           </DialogDescription>
         </DialogHeader>
