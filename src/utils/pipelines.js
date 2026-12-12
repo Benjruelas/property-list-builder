@@ -112,6 +112,7 @@ export function pipelinePickerLabel(pipeline, { pipelines = [], teams = [], curr
 }
 
 import { getApiBase } from './apiBase'
+import { shouldIgnoreBootLoadError } from './authSession'
 
 /**
  * Owner or collaborator may add/move deals on a pipeline (matches server canEdit).
@@ -146,13 +147,20 @@ export function resetPipelinesListEtag() {
 
 export async function fetchPipelines(getToken) {
   const token = await getToken()
-  if (!token) return []
+  if (!token || shouldIgnoreBootLoadError()) return []
   const headers = { Authorization: `Bearer ${token}` }
   if (pipelinesListEtag) headers['If-None-Match'] = pipelinesListEtag
-  const res = await fetch(`${getApiBase()}/pipelines`, {
-    method: 'GET',
-    headers,
-  })
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/pipelines`, {
+      method: 'GET',
+      headers,
+    })
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return []
+    throw error
+  }
+  if (shouldIgnoreBootLoadError()) return []
   if (res.status === 304) return { notModified: true }
   if (!res.ok) throw new Error('Failed to fetch pipelines')
   const etag = res.headers.get('ETag')

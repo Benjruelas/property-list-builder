@@ -6,6 +6,7 @@
 import { fetchAuthenticatedBlob } from './filePreview'
 
 import { getApiBase } from './apiBase'
+import { shouldIgnoreBootLoadError } from './authSession'
 
 async function parseJsonSafe(res) {
   try {
@@ -17,11 +18,18 @@ async function parseJsonSafe(res) {
 
 export async function fetchTemplates(getToken) {
   const token = await getToken()
-  if (!token) return []
-  const res = await fetch(`${getApiBase()}/forms`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` }
-  })
+  if (!token || shouldIgnoreBootLoadError()) return []
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/forms`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` }
+    })
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return []
+    throw error
+  }
+  if (shouldIgnoreBootLoadError()) return []
   if (!res.ok) throw new Error('Failed to fetch form templates')
   const data = await parseJsonSafe(res)
   return data.templates || []

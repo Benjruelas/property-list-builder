@@ -171,13 +171,40 @@ describe('auth session fetch', () => {
     const target = {
       fetch: async () => new Response(null, { status: 200 }),
       window: {
-        addEventListener(_name, handler) { target.handler = handler },
+        addEventListener(name, handler) {
+          target.listeners = target.listeners || {}
+          target.listeners[name] = handler
+        },
         removeEventListener() {},
       },
     }
     installAuthSessionFetch(target)
     endAuthSession()
-    target.handler(event)
+    target.listeners.unhandledrejection(event)
+    expect(event.defaultPrevented).toBe(true)
+    expect(event.stopped).toBe(true)
+  })
+
+  it('prevents the WebKit pageerror for /api/tags during sign-out', () => {
+    const event = {
+      message: 'Fetch API cannot load /api/tags due to access control checks.',
+      error: new TypeError('Fetch API cannot load /api/tags due to access control checks.'),
+      preventDefault() { event.defaultPrevented = true },
+      stopImmediatePropagation() { event.stopped = true },
+    }
+    const target = {
+      fetch: async () => new Response(null, { status: 200 }),
+      window: {
+        addEventListener(name, handler) {
+          target.listeners = target.listeners || {}
+          target.listeners[name] = handler
+        },
+        removeEventListener() {},
+      },
+    }
+    installAuthSessionFetch(target)
+    endAuthSession()
+    target.listeners.error(event)
     expect(event.defaultPrevented).toBe(true)
     expect(event.stopped).toBe(true)
   })

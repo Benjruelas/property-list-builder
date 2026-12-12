@@ -192,7 +192,7 @@ import {
   logLeadDealCreated,
 } from './utils/leadActivity'
 import { fetchTagRegistry, upsertTagInRegistry } from './utils/tags'
-import { isAbortLikeError, isAuthSessionSignedOut, isTeardownSilenceOpen } from './utils/authSession'
+import { isAuthSessionSignedOut, shouldIgnoreBootLoadError } from './utils/authSession'
 import { buildDealFromLead, resolvePipelineId, findDealsForLead, buildDealCountByLeadId, findDealInPipelines, resolveInitialDealStatus, sanitizeDealStatuses } from './utils/deals'
 import { buildLeadParcelColors } from './utils/leadMapFeatures'
 import { createTasksForDeal } from './utils/dealTasks'
@@ -530,7 +530,7 @@ function App() {
   const leadsRef = useRef(leads)
   const leadPickerCreateCallbackRef = useRef(null)
   const [tagRegistry, setTagRegistry] = useState({ leads: [], deals: [], paths: [], lists: [] })
-  const tagsRequestRef = useRef(null)
+  const refreshTagsGenerationRef = useRef(0)
   const [editLead, setEditLead] = useState(null)
   const [pipelines, setPipelines] = useState([])
   const [pipelinesLoading, setPipelinesLoading] = useState(false)
@@ -1241,6 +1241,7 @@ function App() {
       const next = await fetchLists(getToken)
       setLists(next)
     } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading lists:', error)
     }
   }, [currentUser, getToken])
@@ -1276,6 +1277,7 @@ function App() {
       const next = await fetchPaths(getToken)
       setPaths(next)
     } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading paths:', error)
     }
   }, [currentUser, getToken])
@@ -1293,6 +1295,7 @@ function App() {
       setTeamMembership(ctx.membership)
       setPendingTeamInvites(ctx.pendingInvites || [])
     } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading teams:', error)
     }
   }, [currentUser, getToken])
@@ -1632,20 +1635,18 @@ function App() {
   }, [pipelinesLoading, pipelines.length])
 
   const refreshTags = useCallback(async () => {
-    if (isAuthSessionSignedOut()) return
+    if (shouldIgnoreBootLoadError()) return
     if (!currentUser) {
       setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
       return
     }
-    tagsRequestRef.current?.abort()
-    const controller = new AbortController()
-    tagsRequestRef.current = controller
+    const requestId = ++refreshTagsGenerationRef.current
     try {
-      const registry = await fetchTagRegistry(getToken, { signal: controller.signal })
-      if (controller.signal.aborted || isAuthSessionSignedOut()) return
+      const registry = await fetchTagRegistry(getToken)
+      if (requestId !== refreshTagsGenerationRef.current || shouldIgnoreBootLoadError()) return
       setTagRegistry(registry)
     } catch (error) {
-      if (error?.name === 'AbortError' || controller.signal.aborted || isAbortLikeError(error) || isAuthSessionSignedOut()) return
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading tags:', error)
     }
   }, [currentUser, getToken])
@@ -1692,7 +1693,7 @@ function App() {
       if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
       await hydrateSharedLeadPhotosRef.current?.({ leadsSnapshot: mergedLeads })
     } catch (error) {
-      if (!isAbortLikeError(error) && !isAuthSessionSignedOut()) {
+      if (!shouldIgnoreBootLoadError(error)) {
         console.error('Error loading leads:', error)
       }
     } finally {
@@ -1717,19 +1718,19 @@ function App() {
     if (!leadIds.length) return
 
     await Promise.allSettled(leadIds.map(async (leadId) => {
-      if (isAuthSessionSignedOut() || isTeardownSilenceOpen()) return
+      if (shouldIgnoreBootLoadError()) return
       if (hydratingLeadIdsRef.current.has(leadId)) return
       if (deletedLeadIdsRef.current.has(leadId)) return
       hydratingLeadIdsRef.current.add(leadId)
       try {
         const full = await fetchLeadById(getToken, leadId)
-        if (isAuthSessionSignedOut() || isTeardownSilenceOpen() || !full?.id || deletedLeadIdsRef.current.has(leadId)) return
+        if (shouldIgnoreBootLoadError() || !full?.id || deletedLeadIdsRef.current.has(leadId)) return
         setLeads((prev) => upsertLeadInLocalStore(prev, full, mergeLeadDetailRespectingFreshness))
         setPhotoModeLead((prev) => (
           prev?.id === full.id ? mergeLeadDetailRespectingFreshness(prev, full) : prev
         ))
       } catch (error) {
-        if (isAbortLikeError(error) || isAuthSessionSignedOut() || isTeardownSilenceOpen()) return
+        if (shouldIgnoreBootLoadError(error)) return
         console.warn('Lead photo hydrate failed:', leadId, error?.message)
       } finally {
         hydratingLeadIdsRef.current.delete(leadId)
@@ -1853,7 +1854,7 @@ function App() {
         setActivePipelineId(null)
       }
     } catch (error) {
-      if (isAbortLikeError(error) || isAuthSessionSignedOut()) return
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading pipelines:', error)
       setPipelines([])
       setActivePipelineId(null)
