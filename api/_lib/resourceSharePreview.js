@@ -89,15 +89,6 @@ export function buildDealSharePreview(deal, lead) {
   }
 }
 
-function formatPhonePreview(value) {
-  let digits = String(value || '').replace(/\D/g, '')
-  if (digits.length === 11 && digits.startsWith('1')) digits = digits.slice(1)
-  if (digits.length === 10) {
-    return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
-  }
-  return String(value || '').trim()
-}
-
 function formatAddressPreview(value) {
   let s = String(value || '').trim()
   if (!s) return ''
@@ -119,8 +110,5 @@ export function previewDescription(preview) {
   }
   const address = formatAddressPreview(preview.address)
   if (address) parts.push(address)
-  const phone = formatPhonePreview(preview.phone)
-  if (phone) parts.push(phone)
-  if (preview.email) parts.push(String(preview.email).trim())
   return parts.join(' · ') || 'Shared on KnockScout'
 }
