@@ -7,9 +7,10 @@ describe('lead delete cascade', () => {
       { id: 'q1', leadId: 'lead-1' },
       { id: 'q2', leadId: 'lead-2' },
       { id: 'r1', leadId: 'lead-1' },
+      { id: 'form-invite', leadId: 'lead-1' },
     ]
     const { kept, removed } = splitRowsByLead(rows, 'lead-1')
-    expect(removed.map((row) => row.id)).toEqual(['q1', 'r1'])
+    expect(removed.map((row) => row.id)).toEqual(['q1', 'r1', 'form-invite'])
     expect(kept.map((row) => row.id)).toEqual(['q2'])
   })
 })
