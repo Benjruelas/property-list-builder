@@ -101,7 +101,7 @@ import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEA
 import { useBilling } from './hooks/useBilling'
 import { subscribeToWebPush } from './utils/pushNotifications'
 import { setNativePushActionHandler } from './utils/nativePush'
-import { isNativeApp } from './utils/apiBase'
+import { isNativeApp, resolveApiUrl } from './utils/apiBase'
 import { beginNativeCameraPermissionRequest } from './photos/nativeCameraPermission'
 import { reverseGeocodeCity, addressFromProperties, resolveParcelDisplayAddress } from './utils/reverseGeocode'
 import { fetchLandRecordsParcel } from './utils/fetchLandRecordsParcel'
@@ -4116,7 +4116,7 @@ function App() {
     try {
       const csvContent = listToCsv(list)
       const token = getToken ? await getToken() : null
-      const res = await fetch('/api/export-list', {
+      const res = await fetch(resolveApiUrl('/api/export-list'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
