@@ -507,7 +507,7 @@ The icon on `FieldOverlay` is looked up from `FIELD_ICON` in [`src/components/fo
 
 ## API Endpoints
 
-All endpoints require `Authorization: Bearer <Firebase ID token>` unless noted. On localhost, dev bypass tokens are accepted: `dev-bypass` (User A, `dev@localhost`) and `dev-bypass-2` (User B, `dev2@localhost`). In the Settings panel (dev builds), **Local dev user** switches persona and reloads the app.
+All endpoints require `Authorization: Bearer <Firebase ID token>` unless noted. Local dev can opt into synthetic tokens with `DEV_BYPASS=1` (or `ENABLE_DEV_BYPASS=true`) while `NODE_ENV=development` or `VERCEL_ENV` is unset: `dev-bypass` (User A, `dev@localhost`) and `dev-bypass-2` (User B, `dev2@localhost`). Preview and production ignore that flag and ignore `Origin`. In the Settings panel (dev builds), **Local dev user** switches persona and reloads the app.
 
 | Method(s) | Endpoint | Description |
 |-----------|----------|-------------|
