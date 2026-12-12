@@ -1,6 +1,7 @@
 import { Users, User } from 'lucide-react'
 import { PanelBackButton } from './ui/panel-header'
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from './ui/dialog'
+import { pipelinePickerLabel } from '@/utils/pipelines'
 
 /**
  * Compact pipeline picker (move deal, assign task to a pipe, etc.).
@@ -18,6 +19,7 @@ export function MoveDealDialog({
   noPipeDescription = 'Only you will see this task.',
   onSelectNoPipe,
   topLayer = false,
+  teams = [],
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -47,7 +49,7 @@ export function MoveDealDialog({
               onClick={() => onSelect(p.id)}
             >
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                <span className="truncate">{p.title?.trim() || 'Pipes'}</span>
+                <span className="truncate">{pipelinePickerLabel(p, { pipelines, teams, currentUser })}</span>
                 {p.ownerId && p.ownerId !== currentUser?.uid && (
                   <Users className="h-3.5 w-3.5 flex-shrink-0 text-white/70" title="Shared with you" aria-hidden />
                 )}

@@ -18,6 +18,8 @@ export function CreateDealDialog({
   nestedOverlay = true,
   templatesAvailable = false,
   onUseTemplate,
+  teams = [],
+  currentUser = null,
 }) {
   const [selectedLeadId, setSelectedLeadId] = useState(null)
   const [pipelineId, setPipelineId] = useState('')
@@ -138,6 +140,8 @@ export function CreateDealDialog({
                   value={pipelineId}
                   onChange={setPipelineId}
                   pipelines={pipelines}
+                  teams={teams}
+                  currentUser={currentUser}
                   placeholder="Select a pipeline…"
                 />
               </div>

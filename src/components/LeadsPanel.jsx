@@ -658,6 +658,8 @@ export function LeadsPanel({
         prefill={createDealPrefill}
         leads={leads}
         pipelines={createDealPipelines}
+        teams={teams}
+        currentUser={currentUser || (currentUserId ? { uid: currentUserId } : null)}
         saving={createDealSaving}
         onSubmit={handleCreateDealFormSubmit}
         nestedOverlay

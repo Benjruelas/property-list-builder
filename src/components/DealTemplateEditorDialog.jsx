@@ -160,6 +160,7 @@ export function DealTemplateEditorDialog({
                   value={pipelineId}
                   onChange={setPipelineId}
                   pipelines={pipelines}
+                  teams={teams}
                   placeholder="Select a pipeline…"
                 />
               </div>

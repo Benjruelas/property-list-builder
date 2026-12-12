@@ -5556,6 +5556,8 @@ function App() {
         prefill={createDealPrefill}
         leads={leads}
         pipelines={pipelines.filter((p) => canAddDealsToPipeline(currentUser, p, teams))}
+        teams={teams}
+        currentUser={currentUser}
         saving={createDealSaving}
         onSubmit={handleCreateDealSubmit}
         nestedOverlay
@@ -5595,6 +5597,7 @@ function App() {
         onOpenChange={(o) => { if (!o) nav.popModal() }}
         pipelines={moveDealContext?.eligiblePipelines ?? []}
         currentUser={currentUser}
+        teams={teams}
         title="Move to which pipeline?"
         description="Choose a pipeline to move this deal into."
         onSelect={(targetPipelineId) => {

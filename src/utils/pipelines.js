@@ -72,6 +72,32 @@ export function normalizePipelineList(pipelines) {
   return consolidateRedundantDefaultPipelines(pipelines)
 }
 
+function isTeamPipelineRecord(pipeline) {
+  return pipeline?.isTeamPipe === true || String(pipeline?.id || '').startsWith('pipe_team_')
+}
+
+/** Picker label so a personal Deals pipe and the team Deals pipe are not identical. */
+export function pipelinePickerLabel(pipeline, { pipelines = [], teams = [], currentUser } = {}) {
+  const title = String(pipeline?.title || '').trim() || 'Deals'
+  if (isTeamPipelineRecord(pipeline)) {
+    const team = (teams || []).find((candidate) => candidate?.id && (
+      candidate.id === pipeline?.teamId
+      || (pipeline?.teamShares || []).includes(candidate.id)
+    ))
+    const teamName = String(team?.name || '').trim()
+    return teamName ? `Team Pipe — ${teamName}` : 'Team Pipe'
+  }
+  const key = title.toLowerCase()
+  const duplicate = (pipelines || []).some((other) => (
+    other?.id
+    && other.id !== pipeline?.id
+    && String(other.title || '').trim().toLowerCase() === key
+  ))
+  const mine = Boolean(currentUser?.uid && pipeline?.ownerId === currentUser.uid)
+  if (mine && duplicate) return `${title} (mine)`
+  return title
+}
+
 import { getApiBase } from './apiBase'
 
 /**

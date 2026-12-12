@@ -505,6 +505,7 @@ export function LeadTasksSection({
         open={!!pipePickerState?.open}
         onOpenChange={(o) => { if (!o) setPipePickerState(null) }}
         pipelines={pipePickerState?.eligiblePipelines ?? []}
+        teams={teams}
         title="Pick a pipe for this task"
         description="Everyone the pipe is shared with will see this task."
         allowNoPipe={!!pipePickerState?.allowNoPipe}
