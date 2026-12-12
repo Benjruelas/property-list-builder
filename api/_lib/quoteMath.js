@@ -8,10 +8,62 @@ export function parseQuoteAmount(value) {
   return Number.isFinite(n) ? n : 0
 }
 
+const MAX_LINE_QTY = 100_000
+const MAX_LINE_MONEY = 1_000_000
+
+function isPlainNumber(value) {
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (typeof value !== 'string') return false
+  const s = value.trim().replace(/[$,]/g, '')
+  if (!s) return false
+  return /^-?\d+(\.\d+)?$/.test(s)
+}
+
+/** A sell price with no cost is the price, not a markup on $0. */
+export function hasExplicitUnitPrice(item) {
+  if (item?.priceOverridden) return true
+  return parseQuoteAmount(item?.unitPrice) > 0 && parseQuoteAmount(item?.unitCost) === 0
+}
+
+export function quoteLineError(item) {
+  if (!item || typeof item !== 'object') return 'Invalid line item'
+  if (item.quantity !== undefined && item.quantity !== null && item.quantity !== '') {
+    if (!isPlainNumber(item.quantity)) return 'Line quantity must be a number'
+    const qty = parseQuoteAmount(item.quantity)
+    if (qty < 0 || qty > MAX_LINE_QTY) return 'Line quantity is out of range'
+  }
+  for (const key of ['unitCost', 'unitPrice', 'amount']) {
+    if (item[key] === undefined || item[key] === null || item[key] === '') continue
+    if (!isPlainNumber(item[key])) return 'Line price must be a number'
+    const n = parseQuoteAmount(item[key])
+    if (n < 0) return 'Line prices cannot be negative'
+    if (n > MAX_LINE_MONEY) return 'Line price is out of range'
+  }
+  return null
+}
+
+export function quoteTaxError(taxRate) {
+  if (taxRate === undefined || taxRate === null || taxRate === '') return null
+  if (!isPlainNumber(taxRate)) return 'Tax rate must be a number'
+  const n = parseQuoteAmount(taxRate)
+  if (n < 0 || n > 100) return 'Tax rate must be between 0 and 100'
+  return null
+}
+
+export function validateQuoteInput(body = {}, existing = null) {
+  const items = body.lineItems ?? existing?.lineItems ?? []
+  if (!Array.isArray(items)) return 'Line items must be a list'
+  for (const item of items) {
+    const err = quoteLineError(item)
+    if (err) return err
+  }
+  return quoteTaxError(body.taxRate ?? existing?.taxRate)
+}
+
 export function computeLineSellUnitPrice(item) {
   const unitCost = parseQuoteAmount(item?.unitCost)
   const markup = Math.max(0, parseQuoteAmount(item?.markupPercent))
-  if (item?.priceOverridden) {
+  if (hasExplicitUnitPrice(item)) {
     return parseQuoteAmount(item?.unitPrice)
   }
   return Math.round(unitCost * (1 + markup / 100) * 100) / 100
@@ -69,7 +121,7 @@ export function normalizeQuoteLineItems(items) {
       const quantity = Math.max(0, parseQuoteAmount(item?.quantity) || 1)
       const unitCost = parseQuoteAmount(item?.unitCost)
       const markupPercent = Math.max(0, parseQuoteAmount(item?.markupPercent))
-      const priceOverridden = !!item?.priceOverridden
+      const priceOverridden = hasExplicitUnitPrice(item)
       const draft = {
         id: item?.id || createQuoteLineItem().id,
         name: String(item?.name ?? '').trim().slice(0, 200),
