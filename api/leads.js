@@ -423,6 +423,12 @@ export default async function handler(req, res) {
       const removed = candidate
       await deleteLeadContentFromStorage(removed)
       await deleteLeadFromStore(leadId, { knownLead: candidate })
+      try {
+        const { revokeResourceShareInvites } = await import('./_lib/resourceShareInvites.js')
+        await revokeResourceShareInvites({ resourceType: 'lead', resourceId: removed.id })
+      } catch (e) {
+        console.warn('revoke lead share links', e.message)
+      }
 
       const label = actorLabel(user)
       const name = leadDisplayName(removed)

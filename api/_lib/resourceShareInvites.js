@@ -98,6 +98,37 @@ export function findActiveResourceShareInvite(allInvites, { resourceType, resour
   ) || null
 }
 
+export function sharePreviewUnavailable(error) {
+  return error === 'not_found' || error === 'revoked' || error === 'expired' || error === 'gone'
+}
+
+export function revokeMatchingShareInvites(invites, { resourceType, resourceId, token, ownerId } = {}) {
+  const now = new Date().toISOString()
+  let changed = false
+  let found = false
+  const next = (invites || []).map((inv) => {
+    if (!inv) return inv
+    const tokenHit = token && inv.token === token
+    const resourceHit = resourceType && resourceId
+      && String(inv.resourceType) === String(resourceType)
+      && String(inv.resourceId) === String(resourceId)
+    if (!tokenHit && !resourceHit) return inv
+    if (ownerId && String(inv.ownerId || '') !== String(ownerId)) return inv
+    found = true
+    if (inv.status === 'revoked') return inv
+    changed = true
+    return { ...inv, status: 'revoked', revokedAt: now }
+  })
+  return { invites: next, changed, found }
+}
+
+export async function revokeResourceShareInvites(match) {
+  const all = await getAllResourceShareInvites()
+  const result = revokeMatchingShareInvites(all, match)
+  if (result.changed) await saveAllResourceShareInvites(result.invites)
+  return result
+}
+
 export function findClaimForUid(invite, uid) {
   if (!invite || !uid) return null
   const claims = Array.isArray(invite.claims) ? invite.claims : []
