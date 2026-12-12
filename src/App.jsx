@@ -523,6 +523,7 @@ function App() {
   const leadsRef = useRef(leads)
   const leadPickerCreateCallbackRef = useRef(null)
   const [tagRegistry, setTagRegistry] = useState({ leads: [], deals: [], paths: [], lists: [] })
+  const tagsRequestRef = useRef(null)
   const [editLead, setEditLead] = useState(null)
   const [pipelines, setPipelines] = useState([])
   const [pipelinesLoading, setPipelinesLoading] = useState(false)
@@ -1557,14 +1558,19 @@ function App() {
   }, [pipelinesLoading, pipelines.length])
 
   const refreshTags = useCallback(async () => {
+    tagsRequestRef.current?.abort()
     if (!currentUser) {
       setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
       return
     }
+    const controller = new AbortController()
+    tagsRequestRef.current = controller
     try {
-      const registry = await fetchTagRegistry(getToken)
+      const registry = await fetchTagRegistry(getToken, { signal: controller.signal })
+      if (controller.signal.aborted) return
       setTagRegistry(registry)
     } catch (error) {
+      if (error?.name === 'AbortError' || controller.signal.aborted) return
       console.error('Error loading tags:', error)
     }
   }, [currentUser, getToken])
@@ -1803,6 +1809,12 @@ function App() {
     if (!lead?.id || !leadNeedsPhotoHydrate(lead)) return
     hydrateSharedLeadPhotos({ priorityLeadIds: [lead.id], limit: 1 })
   }, [leadsDetailLeadId, currentUser, leads, hydrateSharedLeadPhotos])
+
+  useEffect(() => {
+    if (currentUser) return undefined
+    tagsRequestRef.current?.abort()
+    return undefined
+  }, [currentUser])
 
   useEffect(() => {
     if (currentUser) {

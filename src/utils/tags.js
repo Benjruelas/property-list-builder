@@ -50,13 +50,25 @@ export function saveLocalTagRegistry(registry) {
   }
 }
 
-export async function fetchTagRegistry(getToken) {
+function tagsRequestAborted(error, signal) {
+  return signal?.aborted || error?.name === 'AbortError'
+}
+
+export async function fetchTagRegistry(getToken, { signal } = {}) {
   const token = await getToken()
-  if (!token) return loadLocalTagRegistry()
-  const res = await fetch(`${getApiBase()}/tags`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  if (signal?.aborted || !token) return loadLocalTagRegistry()
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/tags`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    })
+  } catch (error) {
+    if (tagsRequestAborted(error, signal)) return loadLocalTagRegistry()
+    throw error
+  }
+  if (signal?.aborted || res.status === 401) return loadLocalTagRegistry()
   if (!res.ok) throw new Error('Failed to fetch tags')
   const data = await res.json()
   return data.registry || emptyTagRegistry()
