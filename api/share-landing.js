@@ -9,7 +9,7 @@ import {
   buildResourceSharePublicUrl,
   normalizePublicOrigin,
 } from './_lib/publicLinks.js'
-import { escapeHtml } from './_lib/resourceShareInvites.js'
+import { escapeHtml, sharePreviewUnavailable } from './_lib/resourceShareInvites.js'
 
 function resolveOrigin(req) {
   const proto = req.headers['x-forwarded-proto'] || 'https'
@@ -89,7 +89,7 @@ export default async function handler(req, res) {
 
   try {
     const { error, preview, description } = await resolveSharePreview(token)
-    if (error === 'not_found' || error === 'revoked' || error === 'expired') {
+    if (sharePreviewUnavailable(error)) {
       res.setHeader('Content-Type', 'text/html; charset=utf-8')
       return res.status(404).send(htmlPage({
         title: 'KnockScout',
