@@ -10,6 +10,8 @@
 
 import { resolveDevBypassUser, isDevBypassToken, isDevBypassAllowed, DEV_BYPASS_USER_A, DEV_BYPASS_USER_B } from './devBypassUsers.js'
 import { kv, kvAvailable } from './kvBootstrap.js'
+import { withKvLock } from './kvLock.js'
+import { KvLockUnavailableError } from './kvLockErrors.js'
 
 export const TEAMS_KV_KEY = 'teams'
 export const DEFAULT_SEAT_LIMIT = 10
@@ -51,6 +53,57 @@ export async function saveAllTeams(teams) {
   } catch (e) {
     console.warn('teams KV save failed', e.message)
   }
+}
+
+const memorySeatLocks = new Map()
+
+function withMemoryLock(key, fn) {
+  const prev = memorySeatLocks.get(key) || Promise.resolve()
+  const run = prev.catch(() => {}).then(() => fn())
+  memorySeatLocks.set(key, run.then(() => {}, () => {}))
+  return run
+}
+
+/**
+ * Seat check and member insert for one team, under a per-team lock.
+ * Invite accepts (including accepts that arrive with an invite id from a link)
+ * must go through this so two writers cannot both observe a free seat.
+ *
+ * @returns {Promise<{ ok: true, team: object, all: object[], alreadyMember?: boolean } | { ok: false, code: 'not_found' | 'seat_limit', seatLimit?: number, team?: object }>}
+ */
+export async function addTeamMemberAtomic(teamId, member) {
+  if (!teamId || !member?.uid) return { ok: false, code: 'not_found' }
+  const lockKey = `lock:team-seats:${teamId}`
+  const run = () => commitTeamMemberAdd(teamId, member)
+  if (!kvAvailable || !kv) return withMemoryLock(lockKey, run)
+  const locked = await withKvLock(lockKey, run, { ttlMs: 8000, maxWaitMs: 4000 })
+  if (locked == null) throw new KvLockUnavailableError(lockKey)
+  return locked
+}
+
+async function commitTeamMemberAdd(teamId, member) {
+  invalidateTeamsReadCache()
+  const all = await getAllTeams()
+  const idx = all.findIndex((t) => t && t.id === teamId)
+  if (idx === -1) return { ok: false, code: 'not_found' }
+  const team = all[idx]
+  const members = Array.isArray(team.members) ? team.members : []
+  if (members.some((m) => m && m.uid === member.uid)) {
+    return { ok: true, alreadyMember: true, team, all }
+  }
+  const seatLimit = team.seatLimit || DEFAULT_SEAT_LIMIT
+  if (members.length >= seatLimit) {
+    return { ok: false, code: 'seat_limit', seatLimit, team }
+  }
+  const nextTeam = {
+    ...team,
+    members: [...members, member],
+    updatedAt: member.joinedAt || new Date().toISOString(),
+  }
+  const next = all.slice()
+  next[idx] = nextTeam
+  await saveAllTeams(next)
+  return { ok: true, team: nextTeam, all: next }
 }
 
 /** Returns teams the user owns OR is a member of. */
