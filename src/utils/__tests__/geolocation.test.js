@@ -33,6 +33,7 @@ import {
   LOCATION_PERMISSION,
   checkLocationPermission,
   getCurrentPositionWithFallback,
+  getWatchPositionOptions,
   hasAttainedLocationAccess,
   normalizeNativeLocationPermission,
   requestLocationAccess,
@@ -196,7 +197,8 @@ describe('location permission adapter', () => {
     expect(geolocationPlugin.getCurrentPosition).toHaveBeenCalledTimes(1)
     expect(geolocationPlugin.clearWatch).toHaveBeenCalledOnce()
     expect(geolocationPlugin.clearWatch).toHaveBeenCalledWith({ id: 'watch-1' })
-    expect(geolocationPlugin.watchPosition.mock.calls[0][0].timeout).toBeGreaterThanOrEqual(120000)
+    expect(geolocationPlugin.watchPosition.mock.calls[0][0].timeout).toBeUndefined()
+    expect(getWatchPositionOptions().timeout).toBeUndefined()
   })
 
   it('waits for native permission before watchPosition', async () => {
@@ -244,5 +246,40 @@ describe('location permission adapter', () => {
     stop()
     expect(seedStarted).toBe(true)
     expect(geolocationPlugin.watchPosition).toHaveBeenCalledTimes(1)
+  })
+
+  it('restarts a native watch after a location timeout and keeps later fixes', async () => {
+    native.value = true
+    geolocationPlugin.checkPermissions.mockResolvedValue({ location: 'granted' })
+    let firstCallback
+    let secondCallback
+    geolocationPlugin.watchPosition
+      .mockImplementationOnce((_options, callback) => {
+        firstCallback = callback
+        return Promise.resolve('watch-a')
+      })
+      .mockImplementationOnce((_options, callback) => {
+        secondCallback = callback
+        return Promise.resolve('watch-b')
+      })
+    const onPosition = vi.fn()
+    const onError = vi.fn()
+
+    const stop = await watchLocation(onPosition, onError)
+    firstCallback(null, {
+      code: 'OS-PLUG-GLOC-0010',
+      message: 'Could not obtain location in time. Try with a higher timeout.',
+    })
+    await vi.waitFor(() => {
+      expect(geolocationPlugin.watchPosition).toHaveBeenCalledTimes(2)
+    })
+    expect(geolocationPlugin.watchPosition.mock.calls[1][0].timeout).toBeUndefined()
+    expect(geolocationPlugin.clearWatch).toHaveBeenCalledWith({ id: 'watch-a' })
+    expect(onError).not.toHaveBeenCalled()
+
+    secondCallback(position, null)
+    expect(onPosition).toHaveBeenCalledWith(position)
+    stop()
+    expect(geolocationPlugin.clearWatch).toHaveBeenCalledWith({ id: 'watch-b' })
   })
 })

@@ -187,14 +187,19 @@ export async function getCurrentPositionWithFallback() {
   })
 }
 
+export function isLocationWatchTimeout(error) {
+  const code = error?.code
+  if (code === 3 || code === 10 || code === 'OS-PLUG-GLOC-0010') return true
+  return /could not obtain location in time|timeout/i.test(String(error?.message || ''))
+}
+
 /** Continuous updates: prefer low accuracy on non-touch devices to avoid flaky watch on desktop. */
 export function getWatchPositionOptions() {
   if (Capacitor.isNativePlatform()) {
-    // iOS applies this timeout to watchPosition and drops the callback when it
-    // fires. A path recording has to outlive a slow first fix.
+    // Omit timeout. iOS applies it to watchPosition and stops the location
+    // manager when it fires (180s), so a path records 0 points until relaunch.
     return {
       enableHighAccuracy: true,
-      timeout: 180000,
       maximumAge: 10000,
     }
   }
@@ -246,18 +251,56 @@ export async function watchLocation(onPosition, onError) {
       onError?.(error)
       throw error
     }
-    const id = await Geolocation.watchPosition(
-      getWatchPositionOptions(),
-      (position, error) => {
-        if (position) onPosition(position)
-        else if (error) onError?.(error)
-      }
-    )
     let cleared = false
+    let currentId = null
+    let watchGen = 0
+
+    const startWatch = async () => {
+      const gen = ++watchGen
+      const id = await Geolocation.watchPosition(
+        getWatchPositionOptions(),
+        (position, error) => {
+          if (cleared || gen !== watchGen) return
+          if (position) {
+            onPosition(position)
+            return
+          }
+          if (error && isLocationWatchTimeout(error)) {
+            void restartAfterTimeout(gen)
+            return
+          }
+          if (error) onError?.(error)
+        }
+      )
+      if (cleared || gen !== watchGen) {
+        void Geolocation.clearWatch({ id })
+        return
+      }
+      currentId = id
+    }
+
+    const restartAfterTimeout = async (fromGen) => {
+      if (cleared || fromGen !== watchGen) return
+      const previous = currentId
+      watchGen += 1
+      currentId = null
+      if (previous != null) {
+        try { await Geolocation.clearWatch({ id: previous }) } catch { /* already cleared */ }
+      }
+      if (cleared) return
+      try {
+        await startWatch()
+      } catch (error) {
+        if (!cleared) onError?.(error)
+      }
+    }
+
+    await startWatch()
     return () => {
       if (cleared) return
       cleared = true
-      void Geolocation.clearWatch({ id })
+      watchGen += 1
+      if (currentId != null) void Geolocation.clearWatch({ id: currentId })
     }
   }
 
