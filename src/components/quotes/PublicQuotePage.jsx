@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo } from 'react'
 import { CheckCircle2, AlertCircle, CreditCard, X } from 'lucide-react'
 import { fetchPublicQuote, respondToPublicQuote, createQuoteCheckout } from '../../utils/quotes'
 import { useAuth } from '@/contexts/AuthContext'
-import { computeQuoteTotals, formatQuoteMoney } from '../../utils/quoteMath'
+import { computeQuoteTotals, formatQuoteMoney, lineForPublicTotals } from '../../utils/quoteMath'
 import { PublicFormBrandBar } from '../forms/PublicFormBrand'
 import { PublicPdfDownload } from '../shared/PublicPdfDownload'
 import { QuoteBrandHeader } from './QuoteBrandHeader'
@@ -95,7 +95,7 @@ export function PublicQuotePage({ token, onClose }) {
     const optionalSelection = isLocked
       ? (data.acceptedLineIds || []).filter((id) => (data.optionalLineIds || []).includes(id))
       : selectedOptionalIds
-    return computeQuoteTotals(data.lineItems, data.taxRate || 0, {
+    return computeQuoteTotals((data.lineItems || []).map(lineForPublicTotals), data.taxRate || 0, {
       selectedOptionalIds: optionalSelection,
     })
   }, [data, selectedOptionalIds])
