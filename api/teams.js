@@ -19,9 +19,11 @@ import {
   saveAllTeams,
   loadTeamsForUser,
   lookupFirebaseUidByEmail,
+  addTeamMemberAtomic,
   DEFAULT_SEAT_LIMIT,
 } from './_lib/teams.js'
 import { isTeamAdmin, getTeamMemberRole, userHasTeamMembership } from './_lib/access.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import {
   createInvite,
   findInviteById,
@@ -300,21 +302,22 @@ export default async function handler(req, res) {
         if (userHasTeamMembership(all, user.uid)) {
           return res.status(400).json({ error: 'Leave your current team before accepting a new invite' })
         }
-        const idx = all.findIndex((t) => t.id === inv.teamId)
-        if (idx === -1) return res.status(404).json({ error: 'Team not found' })
-        const team = all[idx]
-        const seatLimit = team.seatLimit || DEFAULT_SEAT_LIMIT
-        if ((team.members || []).length >= seatLimit) {
+        const now = new Date().toISOString()
+        const added = await addTeamMemberAtomic(inv.teamId, {
+          uid: user.uid,
+          email: user.email,
+          role: 'member',
+          joinedAt: now,
+          addedBy: inv.invitedByUid,
+        })
+        if (!added.ok && added.code === 'not_found') {
+          return res.status(404).json({ error: 'Team not found' })
+        }
+        if (!added.ok) {
+          const seatLimit = added.seatLimit || DEFAULT_SEAT_LIMIT
           return res.status(400).json({ error: `Seat limit reached (${seatLimit})` })
         }
-        const now = new Date().toISOString()
-        team.members = [
-          ...(team.members || []),
-          { uid: user.uid, email: user.email, role: 'member', joinedAt: now, addedBy: inv.invitedByUid },
-        ]
-        team.updatedAt = now
-        all[idx] = team
-        await saveAllTeams(all)
+        const team = added.team
         await updateInviteStatus(inv.id, 'accepted')
         try {
           await clearPersonalGbpIfAny(user.uid)
@@ -582,6 +585,7 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('teams API error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }
