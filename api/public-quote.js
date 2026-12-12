@@ -107,7 +107,7 @@ async function recordQuoteView(quote, index, all, invite) {
     status: quote.status === 'sent' ? 'viewed' : quote.status,
     updatedAt: now,
   }
-  await updateQuoteAtIndex(all, index, updated)
+  Object.assign(updated, await updateQuoteAtIndex(all, index, updated))
 
   if (isFirst) {
     try {
@@ -295,7 +295,7 @@ export default async function handler(req, res) {
         })
 
         quote = { ...quote, stripeSessionId: session.id, updatedAt: now }
-        await updateQuoteAtIndex(all, index, quote)
+        quote = await updateQuoteAtIndex(all, index, quote)
 
         return res.status(200).json({ checkoutUrl: session.url })
       }
@@ -364,7 +364,7 @@ export default async function handler(req, res) {
         total: acceptedTotals?.total ?? quote.total,
         updatedAt: now,
       }
-      await updateQuoteAtIndex(all, index, quote)
+      quote = await updateQuoteAtIndex(all, index, quote)
 
       if (action === 'accept' && quote.pipelineId && quote.dealId) {
         try {
@@ -448,7 +448,7 @@ export async function markQuotePaidFromStripe(metadata, paymentIntentId) {
     stripePaymentIntentId: paymentIntentId || null,
     updatedAt: now,
   }
-  await updateQuoteAtIndex(all, index, updated)
+  Object.assign(updated, await updateQuoteAtIndex(all, index, updated))
 
   if (quote.pipelineId && quote.dealId) {
     await syncQuotePaymentOnPaid(updated)

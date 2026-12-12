@@ -116,7 +116,8 @@ export default async function handler(req, res) {
         updatedAt: now.toISOString(),
       }
       if (quote.publicToken !== token) {
-        await updateQuoteAtIndex(all, index, updatedQuote)
+        const storedQuote = await updateQuoteAtIndex(all, index, updatedQuote)
+        Object.assign(updatedQuote, storedQuote)
       }
       return res.status(200).json({
         inviteId: reusable.id,
@@ -193,7 +194,7 @@ export default async function handler(req, res) {
       lastSentByName: senderSnapshot.sentByName,
       lastSentByEmail: senderSnapshot.sentByEmail,
     }
-    await updateQuoteAtIndex(all, index, updatedQuote)
+    Object.assign(updatedQuote, await updateQuoteAtIndex(all, index, updatedQuote))
 
     if (linkOnlyMode) {
       return res.status(200).json({

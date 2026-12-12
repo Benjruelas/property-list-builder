@@ -1,4 +1,4 @@
-import { getAllQuotes, saveAllQuotes } from './quoteStore.js'
+import { mutateQuotes } from './quoteStore.js'
 import { deleteQuoteInvitesForQuote } from './quoteInvites.js'
 import { getAllPhotoReports, saveAllPhotoReports } from './reportStore.js'
 import { deleteReportInvitesForReport } from './reportInvites.js'
@@ -18,9 +18,14 @@ export function splitRowsByLead(rows, leadId) {
 
 export async function cascadeDeleteLeadDocuments(leadId) {
   if (!leadId) return { quotes: 0, reports: 0, tasks: 0 }
-  const quotes = splitRowsByLead(await getAllQuotes(), leadId)
+  const quotes = { removed: [] }
+  await mutateQuotes((fresh) => {
+    const split = splitRowsByLead(fresh, leadId)
+    quotes.removed = split.removed
+    if (!split.removed.length) return undefined
+    return split.kept
+  })
   if (quotes.removed.length) {
-    await saveAllQuotes(quotes.kept)
     for (const quote of quotes.removed) {
       try { await deleteQuoteInvitesForQuote(quote.id) } catch { /* invite cleanup is best-effort */ }
     }

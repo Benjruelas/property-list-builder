@@ -1,7 +1,7 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import { resolveSenderBranding } from './_lib/senderBranding.js'
 import { getAllQuoteTemplates } from './_lib/quoteStore.js'
-import { getAllQuotes, saveAllQuotes, getQuoteById } from './_lib/quoteStore.js'
+import { getAllQuotes, mutateQuotes } from './_lib/quoteStore.js'
 import {
   computeQuoteTotals,
   computeQuoteProfitSummary,
@@ -166,9 +166,13 @@ export default async function handler(req, res) {
 
       const branding = await resolveSenderBranding(user)
       const quote = buildQuoteFromBody({ ...seed, createdByName: branding.senderName }, user)
-      const all = await getAllQuotes()
-      all.push(quote)
-      await saveAllQuotes(all)
+      const saved = await mutateQuotes((fresh) => {
+        if (fresh.some((row) => row.id === quote.id)) return fresh
+        return [...fresh, quote]
+      })
+      if (!saved.some((row) => row.id === quote.id)) {
+        return res.status(500).json({ error: 'Quote was not saved' })
+      }
       return res.status(201).json({ quote })
     }
 
@@ -176,34 +180,44 @@ export default async function handler(req, res) {
       const { quoteId } = body
       if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
 
-      const { quote: existing, index, all } = await getQuoteById(quoteId)
-      if (!existing || existing.ownerId !== user.uid) {
-        return res.status(404).json({ error: 'Quote not found' })
-      }
-
       if (body.leadId !== undefined && await rejectForeignLead(user, res, body.leadId)) return
 
-      const lockedStatuses = new Set(['paid'])
-      if (lockedStatuses.has(existing.status) && body.status === undefined) {
-        return res.status(400).json({ error: 'Paid quotes cannot be edited' })
+      let missing = false
+      let rejected = null
+      let updated = null
+      const saved = await mutateQuotes((fresh) => {
+        const idx = fresh.findIndex((row) => row.id === quoteId && row.ownerId === user.uid)
+        if (idx === -1) {
+          missing = true
+          return undefined
+        }
+        const existing = fresh[idx]
+        if (existing.status === 'paid' && body.status === undefined) {
+          rejected = 'Paid quotes cannot be edited'
+          return undefined
+        }
+        const invalid = validateQuoteInput(body, existing)
+        if (invalid) {
+          rejected = invalid
+          return undefined
+        }
+        const nextQuote = buildQuoteFromBody(body, user, existing)
+        if (body.status !== undefined) {
+          nextQuote.status = normalizeQuoteStatus(body.status)
+        }
+        if (body.markSent) {
+          nextQuote.status = nextQuote.status === 'draft' ? 'sent' : nextQuote.status
+          nextQuote.sentAt = new Date().toISOString()
+        }
+        updated = nextQuote
+        const next = fresh.slice()
+        next[idx] = nextQuote
+        return next
+      })
+      if (missing || !saved.some((row) => row.id === quoteId)) {
+        return res.status(404).json({ error: 'Quote not found' })
       }
-
-      const invalid = validateQuoteInput(body, existing)
-      if (invalid) return res.status(400).json({ error: invalid })
-
-      const updated = buildQuoteFromBody(body, user, existing)
-
-      if (body.status !== undefined) {
-        updated.status = normalizeQuoteStatus(body.status)
-      }
-
-      if (body.markSent) {
-        updated.status = updated.status === 'draft' ? 'sent' : updated.status
-        updated.sentAt = new Date().toISOString()
-      }
-
-      all[index] = updated
-      await saveAllQuotes(all)
+      if (rejected) return res.status(400).json({ error: rejected })
       return res.status(200).json({ quote: updated })
     }
 
@@ -211,12 +225,18 @@ export default async function handler(req, res) {
       const { quoteId } = body
       if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
 
-      const all = await getAllQuotes()
-      const idx = all.findIndex((q) => q.id === quoteId && q.ownerId === user.uid)
-      if (idx === -1) return res.status(404).json({ error: 'Quote not found' })
-
-      all.splice(idx, 1)
-      await saveAllQuotes(all)
+      let missing = false
+      await mutateQuotes((fresh) => {
+        const idx = fresh.findIndex((row) => row.id === quoteId && row.ownerId === user.uid)
+        if (idx === -1) {
+          missing = true
+          return undefined
+        }
+        const next = fresh.slice()
+        next.splice(idx, 1)
+        return next
+      })
+      if (missing) return res.status(404).json({ error: 'Quote not found' })
       try {
         await deleteQuoteInvitesForQuote(quoteId)
       } catch {
