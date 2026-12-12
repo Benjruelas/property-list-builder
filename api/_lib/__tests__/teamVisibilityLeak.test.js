@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { canDelete, canEdit } from '../access.js'
+import { canDelete, canEdit, canView } from '../access.js'
 import { filterVisibleResources, getResourceAccess } from '../resourceContext.js'
 import { canManageTask, taskVisibleToUser } from '../taskAccess.js'
+import { collectAffectedUidsForResource } from '../shareIndex.js'
+import { leadReadOwnerIds } from '../leadRepo.js'
 
 const teamId = 'team_1777258658788_fpp9232t9'
 const team = {
@@ -128,6 +130,47 @@ describe('team visibility does not leak across teams', () => {
     expect(filterVisibleResources([membersList], stranger, ctx(null))).toEqual([])
     expect(filterVisibleResources([membersList], sameMember, ctx(team)).map((list) => list.id)).toEqual(['m'])
     expect(filterVisibleResources([membersList], otherMember, ctx(otherTeam))).toEqual([])
+  })
+})
+
+describe('admins can view a teammate private lead', () => {
+  const privateLead = {
+    id: 'lead-private',
+    ownerId: 'member-1',
+    teamId,
+    visibility: 'private',
+  }
+
+  it('gives the team owner and an admin view and edit, and hides it from members', () => {
+    const adminUser = { uid: 'admin-2', email: 'admin@example.com' }
+    const peer = { uid: 'member-2', email: 'peer@example.com' }
+    const teamWithAdmin = {
+      ...team,
+      members: [
+        ...team.members,
+        { uid: 'admin-2', role: 'admin' },
+        { uid: 'member-2', role: 'member' },
+      ],
+    }
+    const context = {
+      team: teamWithAdmin,
+      teamsIndex: { [teamWithAdmin.id]: teamWithAdmin },
+    }
+    for (const viewer of [admin, adminUser]) {
+      const access = getResourceAccess(privateLead, viewer, context)
+      expect(canView(access)).toBe(true)
+      expect(canEdit(access)).toBe(true)
+    }
+    expect(getResourceAccess(privateLead, peer, context)).toBeNull()
+    expect(leadReadOwnerIds(admin, context, [])).toEqual(expect.arrayContaining(['owner-1', 'member-1', 'admin-2']))
+    expect(leadReadOwnerIds(peer, context, [])).toEqual(['member-2'])
+  })
+
+  it('indexes the owner and admins for a private team lead', () => {
+    const uids = collectAffectedUidsForResource(privateLead, [team])
+    expect(uids).toContain('owner-1')
+    expect(uids).toContain('member-1')
+    expect(uids).not.toContain('stranger')
   })
 })
 
