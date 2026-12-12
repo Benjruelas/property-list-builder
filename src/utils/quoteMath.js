@@ -23,10 +23,16 @@ export function profitValueClass(profit) {
   return ''
 }
 
+/** A sell price with no cost is the price, not a markup on $0. */
+export function hasExplicitUnitPrice(item) {
+  if (item?.priceOverridden) return true
+  return parseQuoteAmount(item?.unitPrice) > 0 && parseQuoteAmount(item?.unitCost) === 0
+}
+
 export function computeLineSellUnitPrice(item) {
   const unitCost = parseQuoteAmount(item?.unitCost)
   const markup = Math.max(0, parseQuoteAmount(item?.markupPercent))
-  if (item?.priceOverridden) {
+  if (hasExplicitUnitPrice(item)) {
     return parseQuoteAmount(item?.unitPrice)
   }
   return Math.round(unitCost * (1 + markup / 100) * 100) / 100
@@ -84,7 +90,7 @@ export function normalizeQuoteLineItems(items) {
       const quantity = Math.max(0, parseQuoteAmount(item?.quantity) || 1)
       const unitCost = parseQuoteAmount(item?.unitCost)
       const markupPercent = Math.max(0, parseQuoteAmount(item?.markupPercent))
-      const priceOverridden = !!item?.priceOverridden
+      const priceOverridden = hasExplicitUnitPrice(item)
       const draft = {
         id: item?.id || createQuoteLineItem().id,
         name: String(item?.name ?? '').trim(),

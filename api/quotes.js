@@ -7,6 +7,7 @@ import {
   computeQuoteProfitSummary,
   defaultValidUntil,
   normalizeQuoteStatus,
+  validateQuoteInput,
 } from './_lib/quoteMath.js'
 import { paginateArray } from './_lib/pagination.js'
 import { deleteQuoteInvitesForQuote } from './_lib/quoteInvites.js'
@@ -135,6 +136,9 @@ export default async function handler(req, res) {
         }
       }
 
+      const invalid = validateQuoteInput(seed)
+      if (invalid) return res.status(400).json({ error: invalid })
+
       const branding = await resolveSenderBranding(user)
       const quote = buildQuoteFromBody({ ...seed, createdByName: branding.senderName }, user)
       const all = await getAllQuotes()
@@ -156,6 +160,9 @@ export default async function handler(req, res) {
       if (lockedStatuses.has(existing.status) && body.status === undefined) {
         return res.status(400).json({ error: 'Paid quotes cannot be edited' })
       }
+
+      const invalid = validateQuoteInput(body, existing)
+      if (invalid) return res.status(400).json({ error: invalid })
 
       const updated = buildQuoteFromBody(body, user, existing)
 
