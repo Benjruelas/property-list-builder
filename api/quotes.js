@@ -10,6 +10,17 @@ import {
 } from './_lib/quoteMath.js'
 import { paginateArray } from './_lib/pagination.js'
 import { deleteQuoteInvitesForQuote } from './_lib/quoteInvites.js'
+import { quoteLeadLinkError } from './_lib/quoteLeadLink.js'
+
+async function rejectForeignLead(user, res, leadId) {
+  if (!leadId) return false
+  const { getLeadWithAccess } = await import('./_lib/leadAccess.js')
+  const found = await getLeadWithAccess(user, leadId)
+  const error = quoteLeadLinkError(found)
+  if (!error) return false
+  res.status(404).json({ error })
+  return true
+}
 
 /**
  * Quote instances CRUD — owner-only v1.
@@ -135,6 +146,8 @@ export default async function handler(req, res) {
         }
       }
 
+      if (await rejectForeignLead(user, res, seed.leadId || body.leadId)) return
+
       const branding = await resolveSenderBranding(user)
       const quote = buildQuoteFromBody({ ...seed, createdByName: branding.senderName }, user)
       const all = await getAllQuotes()
@@ -151,6 +164,8 @@ export default async function handler(req, res) {
       if (!existing || existing.ownerId !== user.uid) {
         return res.status(404).json({ error: 'Quote not found' })
       }
+
+      if (body.leadId !== undefined && await rejectForeignLead(user, res, body.leadId)) return
 
       const lockedStatuses = new Set(['paid'])
       if (lockedStatuses.has(existing.status) && body.status === undefined) {
