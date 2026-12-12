@@ -18,6 +18,7 @@ import { loadTagRegistry, mergeEntityTags } from './_lib/tagHelpers.js'
 import { paginateArray } from './_lib/pagination.js'
 import { normalizeParcel, parcelsToAdd } from './_lib/listParcels.js'
 import { appendList, mergeListUpdate, removeList } from './_lib/listWrite.js'
+import { collectOwnerEmails, findRegisteredShareEmails, normalizeShareEmail, unknownShareEmails } from './_lib/shareEmails.js'
 
 /**
  * Vercel Serverless Function - property lists. Firebase Bearer auth.
@@ -190,26 +191,39 @@ export default async function handler(req, res) {
 
       if (sharedWith !== undefined) {
         const arr = Array.isArray(sharedWith) ? sharedWith : []
-        const emails = arr.map((e) => (e && String(e).trim()).toLowerCase()).filter(Boolean)
+        const emails = arr.map((e) => normalizeShareEmail(e)).filter(Boolean)
         const uniqueEmails = [...new Set(emails)]
         if (uniqueEmails.length > 50) return res.status(400).json({ error: 'Maximum 50 share emails allowed' })
-        if (uniqueEmails.length > 0) {
-          const knownEmails = new Set()
-          all.forEach((l) => {
-            const o = (l.ownerEmail || '').toLowerCase().trim()
-            if (o) knownEmails.add(o)
-            ;(l.sharedWith || []).forEach((s) => {
-              const t = (s || '').toLowerCase().trim()
-              if (t) knownEmails.add(t)
-            })
-          })
-          if (allowDevBypass && isDevBypassToken(idToken)) {
-            // skip validation in dev
-          } else {
-            const unknown = uniqueEmails.filter((e) => !knownEmails.has(e))
-            if (unknown.length > 0) {
-              return res.status(400).json({ error: `No user found with email: ${unknown[0]}` })
+        if (uniqueEmails.length > 0 && !(allowDevBypass && isDevBypassToken(idToken))) {
+          const knownEmails = collectOwnerEmails(all)
+          for (const list of all) {
+            for (const shared of list.sharedWith || []) {
+              const email = normalizeShareEmail(shared)
+              if (email) knownEmails.add(email)
             }
+          }
+          try {
+            const { getAllPaths } = await import('./_lib/pathStore.js')
+            const { getAllPipelines } = await import('./_lib/pipelineStoreFull.js')
+            const { getAllLeads } = await import('./_lib/leadStore.js')
+            const [paths, pipelines, leads] = await Promise.all([
+              getAllPaths(),
+              getAllPipelines(),
+              getAllLeads(),
+            ])
+            for (const email of collectOwnerEmails([...paths, ...pipelines, ...leads])) {
+              knownEmails.add(email)
+            }
+          } catch (e) {
+            console.warn('list share email lookup', e.message)
+          }
+          let unknown = unknownShareEmails(uniqueEmails, knownEmails)
+          if (unknown.length) {
+            for (const email of await findRegisteredShareEmails(unknown)) knownEmails.add(email)
+            unknown = unknownShareEmails(uniqueEmails, knownEmails)
+          }
+          if (unknown.length > 0) {
+            return res.status(400).json({ error: `No user found with email: ${unknown[0]}` })
           }
         }
         newlyAddedListShares = uniqueEmails.filter((e) => !prevSharedSet.has(e))
