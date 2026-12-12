@@ -477,6 +477,20 @@ export default async function handler(req, res) {
           invitedByUid: user.uid,
           invitedByEmail: user.email,
         })
+        let emailSent = false
+        try {
+          const { sendTeamInviteEmail } = await import('./_lib/teamInviteEmail.js')
+          const { resolvePublicAppOrigin } = await import('./_lib/publicLinks.js')
+          const sent = await sendTeamInviteEmail({
+            to: email,
+            teamName: team.name,
+            invitedByEmail: user.email,
+            appOrigin: resolvePublicAppOrigin(req),
+          })
+          emailSent = sent.emailSent === true
+        } catch (err) {
+          console.error('team invite email failed', err?.message || err)
+        }
         try {
           const { notifyTeamMemberAdded } = await import('./_lib/pushUtils.js')
           await notifyTeamMemberAdded(email, {
@@ -488,7 +502,12 @@ export default async function handler(req, res) {
           /* ignore */
         }
         const pending = await getInvitesForTeam(team.id)
-        return res.status(200).json({ invite, pendingInvites: pending, team: normalizeTeamForWire(team, user.uid) })
+        return res.status(200).json({
+          invite,
+          pendingInvites: pending,
+          team: normalizeTeamForWire(team, user.uid),
+          emailSent,
+        })
       }
 
       if (action === 'promote-admin') {

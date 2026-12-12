@@ -129,9 +129,13 @@ export function TeamDetails({
     if (!email) { showToast('Enter an email', 'error'); return }
     setAdding(true)
     try {
-      await inviteTeamMember(getToken, team.id, email)
+      const result = await inviteTeamMember(getToken, team.id, email)
       setAddEmail('')
-      showToast('Invite sent', 'success')
+      if (result?.emailSent === false) {
+        showToast('Invite saved, but the email could not be sent', 'error')
+      } else {
+        showToast('Invite sent', 'success')
+      }
       await refresh()
     } catch (e) {
       showToast(e.message || 'Failed to send invite', 'error')
