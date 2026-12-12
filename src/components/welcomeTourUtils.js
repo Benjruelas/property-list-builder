@@ -37,8 +37,10 @@ export function shouldShowLocationOnboarding({
   currentUser,
   permissionsReady,
   bootSplashVisible,
+  locationGranted = false,
 }) {
-  return Boolean(currentUser && !permissionsReady && !bootSplashVisible)
+  if (locationGranted || permissionsReady) return false
+  return Boolean(currentUser && !bootSplashVisible)
 }
 
 /** Notifications card — after location, before the welcome tour. */
