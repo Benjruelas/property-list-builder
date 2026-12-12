@@ -23,7 +23,7 @@ import {
 } from '../utils/googleHandoff'
 import { nativeGoogleSignIn, nativeGoogleSignOut } from '../utils/nativeGoogleSignIn'
 import { applyFirebaseSessionAndReload } from '../utils/applyFirebaseSession'
-import { endAuthSession } from '../utils/authSession'
+import { endAuthSession, resumeAuthSession } from '../utils/authSession'
 
 const AuthContext = createContext({})
 
@@ -389,7 +389,8 @@ export const AuthProvider = ({ children }) => {
       setCurrentUser(auth.currentUser)
 
       unsubscribe = onAuthStateChanged(auth, (user) => {
-        if (!user && signedInRef.current) endAuthSession()
+        if (user) resumeAuthSession()
+        else if (signedInRef.current) endAuthSession()
         signedInRef.current = Boolean(user)
         setCurrentUser(user)
         setLoading(false)

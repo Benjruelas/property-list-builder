@@ -187,6 +187,7 @@ import {
   logLeadDealCreated,
 } from './utils/leadActivity'
 import { fetchTagRegistry, upsertTagInRegistry } from './utils/tags'
+import { isAbortLikeError, isAuthSessionSignedOut } from './utils/authSession'
 import { buildDealFromLead, resolvePipelineId, findDealsForLead, buildDealCountByLeadId, findDealInPipelines, resolveInitialDealStatus, sanitizeDealStatuses } from './utils/deals'
 import { buildLeadParcelColors } from './utils/leadMapFeatures'
 import { createTasksForDeal } from './utils/dealTasks'
@@ -1574,8 +1575,8 @@ function App() {
 
   const refreshTags = useCallback(async () => {
     tagsRequestRef.current?.abort()
-    if (!currentUser) {
-      setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
+    if (!currentUser || isAuthSessionSignedOut()) {
+      if (!currentUser) setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
       return
     }
     const controller = new AbortController()
@@ -1585,7 +1586,7 @@ function App() {
       if (controller.signal.aborted) return
       setTagRegistry(registry)
     } catch (error) {
-      if (error?.name === 'AbortError' || controller.signal.aborted) return
+      if (error?.name === 'AbortError' || controller.signal.aborted || isAbortLikeError(error) || isAuthSessionSignedOut()) return
       console.error('Error loading tags:', error)
     }
   }, [currentUser, getToken])
@@ -1593,7 +1594,7 @@ function App() {
   const hydrateSharedLeadPhotosRef = useRef(null)
 
   const refreshLeads = useCallback(async ({ existingLeads } = {}) => {
-    if (!currentUser) return
+    if (!currentUser || isAuthSessionSignedOut()) return
     const requestId = ++refreshLeadsGenerationRef.current
     const baseline = Array.isArray(existingLeads) && existingLeads.length > 0
       ? existingLeads
@@ -1627,18 +1628,21 @@ function App() {
         saveLocalLeads(mergedLeads)
         return mergedLeads
       })
+      if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
       await refreshTags()
-      if (requestId !== refreshLeadsGenerationRef.current) return
+      if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
       await hydrateSharedLeadPhotosRef.current?.({ leadsSnapshot: mergedLeads })
     } catch (error) {
-      console.error('Error loading leads:', error)
+      if (!isAbortLikeError(error) && !isAuthSessionSignedOut()) {
+        console.error('Error loading leads:', error)
+      }
     } finally {
       if (showSpinner) setLeadsLoading(false)
     }
   }, [currentUser, getToken, refreshTags])
 
   const hydrateSharedLeadPhotos = useCallback(async ({ leadsSnapshot, priorityLeadIds, limit } = {}) => {
-    if (!currentUser) return
+    if (!currentUser || isAuthSessionSignedOut()) return
 
     const snapshot = leadsSnapshot || leadsRef.current
     const priority = (priorityLeadIds || [
@@ -1654,6 +1658,7 @@ function App() {
     if (!leadIds.length) return
 
     await Promise.all(leadIds.map(async (leadId) => {
+      if (isAuthSessionSignedOut()) return
       if (hydratingLeadIdsRef.current.has(leadId)) return
       if (deletedLeadIdsRef.current.has(leadId)) return
       hydratingLeadIdsRef.current.add(leadId)
@@ -1706,7 +1711,7 @@ function App() {
   }, [currentUser])
 
   const refreshPipelines = useCallback(async () => {
-    if (!currentUser) return
+    if (!currentUser || isAuthSessionSignedOut()) return
     const requestId = ++refreshPipelinesGenerationRef.current
     const showSpinner = pipelinesRef.current.length === 0
     if (showSpinner) setPipelinesLoading(true)
@@ -1788,6 +1793,7 @@ function App() {
         setActivePipelineId(null)
       }
     } catch (error) {
+      if (isAbortLikeError(error) || isAuthSessionSignedOut()) return
       console.error('Error loading pipelines:', error)
       setPipelines([])
       setActivePipelineId(null)

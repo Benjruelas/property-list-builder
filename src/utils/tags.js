@@ -12,6 +12,7 @@ export const DEFAULT_TAG_COLORS = [
 const LOCAL_TAGS_KEY = 'user_tags_local'
 
 import { getApiBase } from './apiBase'
+import { isAbortLikeError, isAuthSessionSignedOut } from './authSession'
 
 export function emptyTagRegistry() {
   return { leads: [], deals: [], paths: [], lists: [] }
@@ -51,12 +52,13 @@ export function saveLocalTagRegistry(registry) {
 }
 
 function tagsRequestAborted(error, signal) {
-  return signal?.aborted || error?.name === 'AbortError'
+  return signal?.aborted || isAbortLikeError(error) || isAuthSessionSignedOut()
 }
 
 export async function fetchTagRegistry(getToken, { signal } = {}) {
+  if (isAuthSessionSignedOut()) return emptyTagRegistry()
   const token = await getToken()
-  if (signal?.aborted || !token) return loadLocalTagRegistry()
+  if (isAuthSessionSignedOut() || signal?.aborted || !token) return loadLocalTagRegistry()
   let res
   try {
     res = await fetch(`${getApiBase()}/tags`, {

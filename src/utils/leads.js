@@ -22,7 +22,7 @@ export {
 } from './leadContact'
 
 import { getApiBase } from './apiBase'
-import { isAbortLikeError, isIgnoredAuthSessionError } from './authSession'
+import { isAbortLikeError, isAuthSessionSignedOut, isIgnoredAuthSessionError } from './authSession'
 import { mutateOrQueue, newTempId, flushOutbox } from './offlineMutate'
 import { IMPORT_BATCH_SIZE } from './leadCsvImport'
 import { nextImportBatchSize, withImportRetry } from './importRateLimit'
@@ -441,8 +441,9 @@ export async function fetchLeads(getToken, { view = 'list' } = {}) {
 }
 
 export async function fetchLeadById(getToken, leadId) {
+  if (isAuthSessionSignedOut() || !leadId) return null
   const token = await getToken()
-  if (!token || !leadId) return null
+  if (isAuthSessionSignedOut() || !token) return null
   let res
   try {
     res = await fetch(`${getApiBase()}/leads?leadId=${encodeURIComponent(leadId)}`, {
@@ -450,7 +451,7 @@ export async function fetchLeadById(getToken, leadId) {
       headers: { Authorization: `Bearer ${token}` },
     })
   } catch (error) {
-    if (isAbortLikeError(error) || isIgnoredAuthSessionError(error)) return null
+    if (isAbortLikeError(error) || isIgnoredAuthSessionError(error) || isAuthSessionSignedOut()) return null
     throw error
   }
   if (res.status === 401) return null

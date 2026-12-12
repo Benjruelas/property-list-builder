@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { fetchLeadById } from '../leads.js'
+import { fetchTagRegistry } from '../tags.js'
 import {
   endAuthSession,
   installAuthSessionFetch,
   isAppApiRequest,
   isIgnoredAuthSessionError,
   resetAuthSessionForTests,
+  resumeAuthSession,
 } from '../authSession.js'
 
 afterEach(() => {
@@ -65,5 +67,64 @@ describe('auth session fetch', () => {
     }
     const lead = await fetchLeadById(async () => 'token', 'lead-1')
     expect(lead).toBeNull()
+  })
+
+  it('does not start lead or tag fetches after sign-out', async () => {
+    let calls = 0
+    globalThis.fetch = async () => {
+      calls += 1
+      throw new TypeError('Load failed')
+    }
+    installAuthSessionFetch()
+    endAuthSession()
+    const leads = await Promise.all(
+      Array.from({ length: 14 }, (_, index) => fetchLeadById(async () => 'token', `lead-${index}`)),
+    )
+    const tags = await fetchTagRegistry(async () => 'token')
+    const raw = await globalThis.fetch('/api/tags')
+    expect(leads.every((lead) => lead == null)).toBe(true)
+    expect(tags).toEqual({ leads: [], deals: [], paths: [], lists: [] })
+    expect(raw.status).toBe(401)
+    expect(calls).toBe(0)
+  })
+
+  it('swallows a non-abort rejection from a fetch already in flight at sign-out', async () => {
+    let rejectFetch
+    globalThis.fetch = () => new Promise((_resolve, reject) => {
+      rejectFetch = reject
+    })
+    installAuthSessionFetch()
+    const pending = globalThis.fetch('/api/leads?leadId=lead-1')
+    endAuthSession()
+    rejectFetch(new Error('database unavailable'))
+    const res = await pending
+    expect(res.status).toBe(401)
+  })
+
+  it('reports real API failures again after the next sign-in', async () => {
+    globalThis.fetch = async () => {
+      throw new Error('database unavailable')
+    }
+    installAuthSessionFetch()
+    endAuthSession()
+    resumeAuthSession()
+    await expect(globalThis.fetch('/api/tags')).rejects.toThrow(/database unavailable/)
+  })
+
+  it('prevents an unhandled WebKit rejection once the session is signed out', () => {
+    const event = {
+      reason: new TypeError('Load failed'),
+      preventDefault() { event.defaultPrevented = true },
+    }
+    const target = {
+      fetch: async () => new Response(null, { status: 200 }),
+      window: {
+        addEventListener(_name, handler) { target.handler = handler },
+      },
+    }
+    installAuthSessionFetch(target)
+    endAuthSession()
+    target.handler(event)
+    expect(event.defaultPrevented).toBe(true)
   })
 })
