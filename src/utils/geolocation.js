@@ -189,6 +189,15 @@ export async function getCurrentPositionWithFallback() {
 
 /** Continuous updates: prefer low accuracy on non-touch devices to avoid flaky watch on desktop. */
 export function getWatchPositionOptions() {
+  if (Capacitor.isNativePlatform()) {
+    // iOS applies this timeout to watchPosition and drops the callback when it
+    // fires. A path recording has to outlive a slow first fix.
+    return {
+      enableHighAccuracy: true,
+      timeout: 180000,
+      maximumAge: 10000,
+    }
+  }
   const touch =
     typeof navigator !== 'undefined' &&
     (navigator.maxTouchPoints > 0 ||
@@ -200,16 +209,48 @@ export function getWatchPositionOptions() {
   }
 }
 
+/** Ask for foreground location without waiting on a position fix. */
+export async function ensureNativeLocationGranted() {
+  const state = await checkLocationPermission()
+  if (state === LOCATION_PERMISSION.GRANTED) return true
+  if (state !== LOCATION_PERMISSION.PROMPT) return false
+  const next = normalizeNativeLocationPermission(
+    await Geolocation.requestPermissions({ permissions: ['location', 'coarseLocation'] })
+  )
+  syncLocationAccessAttained(next)
+  return next === LOCATION_PERMISSION.GRANTED
+}
+
+/**
+ * Seed a fix, then watch. On native the watch starts without waiting for the
+ * one-shot request: that request can time out for a minute on iOS 27 while
+ * CLLocationManager is already producing the route.
+ */
+export async function startLocationUpdates({ isNative, hasFix, seed, onPosition, onError }) {
+  if (isNative) {
+    if (!hasFix && typeof seed === 'function') void seed()
+  } else if (!hasFix && typeof seed === 'function') {
+    await seed()
+  }
+  return watchLocation(onPosition, onError)
+}
+
 /**
  * Start native or browser tracking and return an idempotent cleanup callback.
  */
 export async function watchLocation(onPosition, onError) {
   if (Capacitor.isNativePlatform()) {
+    const granted = await ensureNativeLocationGranted()
+    if (!granted) {
+      const error = Object.assign(new Error('Location permission denied'), { code: 1 })
+      onError?.(error)
+      throw error
+    }
     const id = await Geolocation.watchPosition(
       getWatchPositionOptions(),
       (position, error) => {
-        if (error) onError?.(error)
-        else if (position) onPosition(position)
+        if (position) onPosition(position)
+        else if (error) onError?.(error)
       }
     )
     let cleared = false

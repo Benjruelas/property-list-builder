@@ -39,6 +39,7 @@ import {
   setLocationAccessAttained,
   shouldProbeLocationOnStartup,
   syncLocationAccessAttained,
+  startLocationUpdates,
   watchLocation,
 } from '../geolocation'
 
@@ -177,6 +178,7 @@ describe('location permission adapter', () => {
 
   it('requests and watches native foreground location with cleanup', async () => {
     native.value = true
+    geolocationPlugin.checkPermissions.mockResolvedValue({ location: 'granted' })
     geolocationPlugin.requestPermissions.mockResolvedValue({ location: 'granted' })
     geolocationPlugin.getCurrentPosition.mockResolvedValue(position)
     geolocationPlugin.watchPosition.mockResolvedValue('watch-1')
@@ -194,5 +196,53 @@ describe('location permission adapter', () => {
     expect(geolocationPlugin.getCurrentPosition).toHaveBeenCalledTimes(1)
     expect(geolocationPlugin.clearWatch).toHaveBeenCalledOnce()
     expect(geolocationPlugin.clearWatch).toHaveBeenCalledWith({ id: 'watch-1' })
+    expect(geolocationPlugin.watchPosition.mock.calls[0][0].timeout).toBeGreaterThanOrEqual(120000)
+  })
+
+  it('waits for native permission before watchPosition', async () => {
+    native.value = true
+    let resolveCheck
+    geolocationPlugin.checkPermissions.mockReturnValue(new Promise((resolve) => {
+      resolveCheck = resolve
+    }))
+    geolocationPlugin.watchPosition.mockResolvedValue('watch-2')
+
+    const pending = watchLocation(vi.fn(), vi.fn())
+    expect(geolocationPlugin.watchPosition).not.toHaveBeenCalled()
+    resolveCheck({ location: 'granted' })
+    const stop = await pending
+    stop()
+
+    expect(geolocationPlugin.watchPosition).toHaveBeenCalledTimes(1)
+    expect(geolocationPlugin.getCurrentPosition).not.toHaveBeenCalled()
+  })
+
+  it('does not watch when native permission is denied', async () => {
+    native.value = true
+    geolocationPlugin.checkPermissions.mockResolvedValue({ location: 'denied' })
+    const onError = vi.fn()
+    await expect(watchLocation(vi.fn(), onError)).rejects.toMatchObject({ code: 1 })
+    expect(geolocationPlugin.watchPosition).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalled()
+  })
+
+  it('starts a native watch without waiting for the one-shot fix', async () => {
+    native.value = true
+    geolocationPlugin.checkPermissions.mockResolvedValue({ location: 'granted' })
+    geolocationPlugin.watchPosition.mockResolvedValue('watch-3')
+    let seedStarted = false
+    const seed = () => new Promise(() => {
+      seedStarted = true
+    })
+    const stop = await startLocationUpdates({
+      isNative: true,
+      hasFix: false,
+      seed,
+      onPosition: vi.fn(),
+      onError: vi.fn(),
+    })
+    stop()
+    expect(seedStarted).toBe(true)
+    expect(geolocationPlugin.watchPosition).toHaveBeenCalledTimes(1)
   })
 })

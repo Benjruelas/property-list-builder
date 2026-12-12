@@ -59,8 +59,9 @@ import {
   requestLocationAccess,
   shouldProbeLocationOnStartup,
   syncLocationAccessAttained,
-  watchLocation,
+  startLocationUpdates,
 } from './utils/geolocation'
+import { describePathStop } from './utils/pathRecording'
 import { panelLazy, prefetchPanel, prefetchAllPanels } from './utils/panelChunks'
 import { useStickyPanelMount } from './hooks/useStickyPanelMount'
 import { useLazyPanelReady } from './hooks/useLazyPanelReady'
@@ -1066,27 +1067,37 @@ function App() {
       lastUpdateTime = Date.now()
     }
 
+    const seedInitialFix = async () => {
+      if (getUserLocation()) return
+      try {
+        const position = await getCurrentPositionWithFallback()
+        if (!cancelled) applyPosition(position)
+      } catch (error) {
+        if (cancelled) return
+        if (isLocationPermissionDenied(error)) {
+          setLocationPermission(LOCATION_PERMISSION.DENIED)
+          return
+        }
+        console.warn('Initial location unavailable; using default map center.', error?.code ?? error)
+        setCurrentUserLocation(null)
+      }
+    }
+
     const start = async () => {
-      // PermissionPrompt and recovery clicks seed the store with their first
-      // fix, so only returning visits need this initial lookup.
-      if (!getUserLocation()) {
-        try {
-          const position = await getCurrentPositionWithFallback()
-          if (!cancelled) applyPosition(position)
-        } catch (error) {
-          if (cancelled) return
+      try {
+        stopWatching = await startLocationUpdates({
+          isNative: isNativeApp(),
+          hasFix: Boolean(getUserLocation()),
+          seed: seedInitialFix,
+          onError: (error) => {
           if (isLocationPermissionDenied(error)) {
             setLocationPermission(LOCATION_PERMISSION.DENIED)
             return
           }
-          console.warn('Initial location unavailable; using default map center.', error?.code ?? error)
-          setCurrentUserLocation(null)
-        }
-      }
-      if (cancelled) return
-
-      try {
-        stopWatching = await watchLocation((position) => {
+          // POSITION_UNAVAILABLE is common on desktops without a current fix.
+          if (error?.code !== 2) console.warn('Error watching location:', error)
+          },
+          onPosition: (position) => {
           if (cancelled) return
           const now = Date.now()
           if (now - lastUpdateTime < UPDATE_THROTTLE_MS) return
@@ -1115,15 +1126,9 @@ function App() {
             lastUpdateTime = now
             setCurrentUserLocation(location)
           }
-        }, (error) => {
-          if (isLocationPermissionDenied(error)) {
-            setLocationPermission(LOCATION_PERMISSION.DENIED)
-            return
-          }
-          // POSITION_UNAVAILABLE is common on desktops without a current fix.
-          if (error?.code !== 2) console.warn('Error watching location:', error)
+        },
         })
-        if (cancelled) stopWatching()
+        if (cancelled) stopWatching?.()
       } catch (error) {
         if (isLocationPermissionDenied(error)) {
           setLocationPermission(LOCATION_PERMISSION.DENIED)
@@ -1402,13 +1407,23 @@ function App() {
       const tracker = pathTrackerRef.current
       const liveTeamId = teamMembership?.teamId
       if (liveTeamId) clearLivePath(getToken, liveTeamId)
-      if (!tracker) {
+      const rawPoints = tracker?.getRawPoints?.() || []
+      const stop = describePathStop(rawPoints.length)
+      if (stop.action === 'confirm-discard') {
+        showToast(stop.message, 'warning')
+        const discard = await showConfirm({
+          title: 'Discard recording?',
+          message: stop.message,
+          confirmText: 'Discard',
+          variant: 'danger',
+        })
+        if (!discard) return
+        tracker?.reset?.()
         setIsPathTrackingActive(false)
         return
       }
-      const rawPoints = tracker.getRawPoints()
-      if (rawPoints.length < 2) {
-        showToast('Path too short to save', 'warning')
+      if (stop.action === 'too-short') {
+        showToast(stop.message, 'warning')
         tracker.reset()
         setIsPathTrackingActive(false)
         return
