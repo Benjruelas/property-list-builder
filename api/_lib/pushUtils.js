@@ -231,14 +231,18 @@ export async function sendWebPushToEmail(recipientEmail, payload, kind, actor = 
   }) || payload.tag || null
   const delta = options.delta ?? 1
 
-  const { coalesced } = await appendInAppNotification(uid, {
-    type: kind,
-    title: payload.title,
-    body: payload.body,
-    data: payload.data || {},
-    coalesceKey,
-    delta,
-  })
+  let coalesced = false
+  if (!options.skipInbox) {
+    const stored = await appendInAppNotification(uid, {
+      type: kind,
+      title: payload.title,
+      body: payload.body,
+      data: payload.data || {},
+      coalesceKey,
+      delta,
+    })
+    coalesced = stored.coalesced
+  }
 
   if (coalesced) return
 
@@ -744,6 +748,27 @@ export async function notifyQuoteSent(ownerEmail, { quoteTitle, recipientEmail, 
     'formSubmitted',
     {}
   )
+}
+
+export async function notifyLeadShareClaimed({ ownerId, ownerEmail, leadName, claimerEmail, leadId }) {
+  const payload = {
+    title: 'Shared lead claimed',
+    body: `${claimerEmail || 'Someone'} opened ${leadName || 'a shared lead'}`,
+    tag: `lead-claim-${leadId || 'unknown'}`,
+    data: { type: 'leadClaimed', leadId: leadId || null },
+  }
+  if (ownerId) {
+    await appendInAppNotification(ownerId, {
+      type: 'itemShared',
+      title: payload.title,
+      body: payload.body,
+      data: payload.data,
+      coalesceKey: payload.tag,
+    })
+  }
+  if (ownerEmail) {
+    await sendWebPushToEmail(ownerEmail, payload, 'itemShared', { email: claimerEmail }, { skipInbox: true })
+  }
 }
 
 export async function notifyQuoteViewed(ownerEmail, { quoteTitle, clientName, quoteId }) {

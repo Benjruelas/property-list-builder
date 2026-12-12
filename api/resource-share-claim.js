@@ -22,6 +22,7 @@ import { getAllPipelines, mutatePipelines } from './_lib/pipelineStoreFull.js'
 import { DEFAULT_DEAL_STATUSES } from './_lib/dealStatuses.js'
 import { displayLeadName } from './_lib/resourceSharePreview.js'
 import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
+import { claimShouldNotifyOwner } from './_lib/pushSubscription.js'
 
 function cloneLineItems(rows) {
   if (!Array.isArray(rows)) return []
@@ -192,6 +193,21 @@ async function claimLeadShare(user, invite) {
     await rebuildSharedIndexForLead(updatedLead, teams, sourceLead)
   } catch (e) {
     console.warn('lead share index sync', e.message)
+  }
+
+  if (claimShouldNotifyOwner(sourceLead.ownerId, user.uid)) {
+    try {
+      const { notifyLeadShareClaimed } = await import('./_lib/pushUtils.js')
+      await notifyLeadShareClaimed({
+        ownerId: sourceLead.ownerId,
+        ownerEmail: sourceLead.ownerEmail,
+        leadName: displayLeadName(sourceLead),
+        claimerEmail: user.email,
+        leadId: updatedLead.id,
+      })
+    } catch (e) {
+      console.warn('lead share claim notification', e.message)
+    }
   }
 
   return {

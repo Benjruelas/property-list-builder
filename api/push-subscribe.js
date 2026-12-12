@@ -1,4 +1,5 @@
 import { requireAuth } from './_lib/apiAuth.js'
+import { isValidWebPushSubscription } from './_lib/pushSubscription.js'
 
 /**
  * Register / unregister push endpoints (KV). Supports:
@@ -144,8 +145,8 @@ export default async function handler(req, res) {
         else entries.push(entry)
       } else {
         const { subscription } = body
-        if (!subscription || !subscription.endpoint) {
-          return res.status(400).json({ error: 'subscription or platform+token required' })
+        if (!isValidWebPushSubscription(subscription)) {
+          return res.status(400).json({ error: 'A valid https push subscription with keys is required' })
         }
         const id = endpointId(subscription)
         entry = { id, platform: 'web', subscription, updatedAt: now }
