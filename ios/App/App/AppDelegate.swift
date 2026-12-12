@@ -39,11 +39,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ app: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
-        // Google Sign-In must receive the OAuth redirect URL or the JS promise never resolves.
-        if GIDSignIn.sharedInstance.handle(url) {
-            return true
-        }
-        return ApplicationDelegateProxy.shared.application(app, open: url, options: options)
+        return forwardKnockScoutOpenURL(app, url)
     }
 
     func application(_ application: UIApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void) -> Bool {
@@ -61,4 +57,45 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         NotificationCenter.default.post(name: .capacitorDidFailToRegisterForRemoteNotifications, object: error)
     }
 
+}
+
+/// iOS 27 kills apps that still use the UIApplicationDelegate lifecycle alone.
+/// Google Sign-In and Capacitor both need the URL once the scene delegate owns it.
+func forwardKnockScoutOpenURL(_ app: UIApplication, _ url: URL) -> Bool {
+    if GIDSignIn.sharedInstance.handle(url) {
+        return true
+    }
+    return ApplicationDelegateProxy.shared.application(app, open: url, options: [:])
+}
+
+class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard scene is UIWindowScene else { return }
+        for context in connectionOptions.urlContexts {
+            _ = forwardKnockScoutOpenURL(UIApplication.shared, context.url)
+        }
+        if let userActivity = connectionOptions.userActivities.first {
+            _ = ApplicationDelegateProxy.shared.application(
+                UIApplication.shared,
+                continue: userActivity,
+                restorationHandler: { _ in }
+            )
+        }
+    }
+
+    func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
+        for context in URLContexts {
+            _ = forwardKnockScoutOpenURL(UIApplication.shared, context.url)
+        }
+    }
+
+    func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
+        _ = ApplicationDelegateProxy.shared.application(
+            UIApplication.shared,
+            continue: userActivity,
+            restorationHandler: { _ in }
+        )
+    }
 }
