@@ -143,21 +143,21 @@ export function scrollFocusedFieldAboveKeyboard(keyboardHeight, opts = {}) {
   if (rectBottom > safeBottom) {
     const result = applyScrollDelta(parents, rectBottom - safeBottom)
     scrolled = result.scrolled || scrolled
-    if (result.remaining > 0.5) {
+    // Padding on the dialog body creates the room; scrollIntoView uses it
+    // even when the parent could not absorb the whole delta.
+    try {
+      el.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: 'auto',
+      })
+      scrolled = true
+    } catch {
       try {
-        el.scrollIntoView({
-          block: isLongTextField(el) ? 'end' : 'center',
-          inline: 'nearest',
-          behavior: 'auto',
-        })
+        el.scrollIntoView(false)
         scrolled = true
       } catch {
-        try {
-          el.scrollIntoView(false)
-          scrolled = true
-        } catch {
-          /* ignore */
-        }
+        /* ignore */
       }
     }
   }

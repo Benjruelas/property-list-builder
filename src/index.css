@@ -9996,6 +9996,8 @@ button.leads-analytics-stat-value-toggle:focus-visible {
 /*
  * Native keyboard overlays the WebView (KeyboardResize.None). Give scrollable
  * panel bodies room to scroll focused Notes / low fields above the keyboard.
+ * create-lead-form-body scrolls without the overflow-y-auto utility, so name
+ * those dialog bodies directly.
  */
 html.native-keyboard-open .lead-detail-body,
 html.native-keyboard-open .map-panel .overflow-y-auto,
@@ -10003,9 +10005,13 @@ html.native-keyboard-open .list-panel .overflow-y-auto,
 html.native-keyboard-open .fullscreen-panel .overflow-y-auto,
 html.native-keyboard-open .new-task-panel .overflow-y-auto,
 html.native-keyboard-open .create-lead-panel .overflow-y-auto,
-html.native-keyboard-open .create-deal-panel .overflow-y-auto {
-  padding-bottom: calc(var(--keyboard-height, 0px) + 24px) !important;
-  scroll-padding-bottom: calc(var(--keyboard-height, 0px) + 24px);
+html.native-keyboard-open .create-deal-panel .overflow-y-auto,
+html.native-keyboard-open .create-lead-form-body,
+html.native-keyboard-open .new-task-form-body,
+html.native-keyboard-open .compact-picker-scroll,
+html.native-keyboard-open .parcel-details-scroll {
+  padding-bottom: var(--keyboard-height, 0px) !important;
+  scroll-padding-bottom: var(--keyboard-height, 0px);
 }
 
 html.native-keyboard-open textarea,

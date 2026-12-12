@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { readFileSync } from 'node:fs'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   isKeyboardFocusableField,
@@ -25,6 +26,13 @@ describe('keyboardFieldScroll', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     document.body.innerHTML = ''
+  })
+
+  it('pads dialog scroll bodies by the keyboard height', () => {
+    const css = readFileSync('src/index.css', 'utf8')
+    expect(css).toContain('html.native-keyboard-open .create-lead-form-body')
+    expect(css).toContain('html.native-keyboard-open .new-task-form-body')
+    expect(css).toContain('padding-bottom: var(--keyboard-height, 0px) !important')
   })
 
   it('estimates a keyboard inset when the native viewport does not shrink', () => {
@@ -103,9 +111,44 @@ describe('keyboardFieldScroll', () => {
       toJSON() {},
     })
 
+    const intoView = vi.fn()
+    input.scrollIntoView = intoView
     const scrolled = scrollFocusedFieldAboveKeyboard(300, { activeElement: input, margin: 16 })
     expect(scrolled).toBe(true)
     expect(scrollTop).toBeGreaterThan(0)
+    expect(intoView).toHaveBeenCalled()
+  })
+
+  it('scrolls the field into view when the dialog body has no spare room yet', () => {
+    const outer = document.createElement('div')
+    outer.className = 'create-lead-form-body'
+    outer.style.overflowY = 'auto'
+    Object.defineProperty(outer, 'scrollHeight', { value: 400, configurable: true })
+    Object.defineProperty(outer, 'clientHeight', { value: 400, configurable: true })
+    const input = document.createElement('textarea')
+    outer.appendChild(input)
+    document.body.appendChild(outer)
+    input.getBoundingClientRect = () => ({
+      top: 546,
+      bottom: 624,
+      height: 78,
+      left: 0,
+      right: 100,
+      width: 100,
+      x: 0,
+      y: 546,
+      toJSON() {},
+    })
+    const intoView = vi.fn()
+    input.scrollIntoView = intoView
+
+    const scrolled = scrollFocusedFieldAboveKeyboard(328, { activeElement: input, margin: 16 })
+    expect(scrolled).toBe(true)
+    expect(intoView).toHaveBeenCalledWith({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: 'auto',
+    })
   })
 
   it('caps a tall textarea so the whole box can fit above the keyboard', () => {
