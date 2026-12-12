@@ -15,6 +15,7 @@ import {
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 import { optionalAuth } from './_lib/apiAuth.js'
 import { shouldRecordRecipientView } from './_lib/quoteView.js'
+import { decodeSubmittedPdf } from './_lib/pdfBase64.js'
 
 /**
  * Vercel Serverless Function - token-gated public form access (no auth).
@@ -235,22 +236,10 @@ export default async function handler(req, res) {
       if (lastAttempt && Date.now() - lastAttempt < SUBMIT_COOLDOWN_MS) {
         return res.status(429).json({ error: 'Please wait before submitting again' })
       }
+      const decoded = decodeSubmittedPdf(pdfBase64, MAX_PDF_BYTES)
+      if (decoded.error) return res.status(decoded.status).json({ error: decoded.error })
+      const buf = decoded.buf
       recentSubmitAttempts.set(normalizedToken, Date.now())
-
-      if (!pdfBase64 || typeof pdfBase64 !== 'string') {
-        return res.status(400).json({ error: 'pdfBase64 is required' })
-      }
-
-      const cleaned = pdfBase64.replace(/^data:application\/pdf;base64,/, '')
-      let buf
-      try {
-        buf = Buffer.from(cleaned, 'base64')
-      } catch {
-        return res.status(400).json({ error: 'Invalid base64 PDF' })
-      }
-      if (!buf.length || buf.length > MAX_PDF_BYTES) {
-        return res.status(413).json({ error: `PDF must be between 1 byte and ${MAX_PDF_BYTES} bytes` })
-      }
 
       // Validate invite + email gate before marking submitted.
       const { invite: pendingInvite, error: inviteLookupError } = await findInviteByToken(normalizedToken)
