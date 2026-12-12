@@ -430,6 +430,21 @@ export function publicDocumentStyles(pageSize = QUOTE_PDF_VIEWPORT) {
   `
 }
 
+export function clientFacingBranding(branding, { senderName, senderEmail } = {}) {
+  if (!branding) return null
+  const business = branding.business || null
+  return {
+    ...branding,
+    businessName: business?.legalName || branding.businessName || '',
+    senderName: senderName || branding.senderName || '',
+    senderEmail: senderEmail || branding.senderEmail || '',
+    phone: business?.phone || branding.companyPhone || branding.phone || '',
+    address: business?.address || branding.address || '',
+    licenseNumber: business?.licenseNumber || branding.licenseNumber || '',
+    logoBase64: business?.logoBase64 || branding.logoBase64 || '',
+  }
+}
+
 function brandHeaderHtml(branding) {
   if (!branding) return ''
   const company = (branding.businessName || '').trim()
@@ -582,19 +597,10 @@ export function buildQuoteDocumentHtml({ quote, invite, branding, notices = [], 
     })
     .join('')
 
-  const business = branding?.business || null
-  const pdfBranding = branding
-    ? {
-        ...branding,
-        businessName: business?.legalName || branding.businessName,
-        senderName: quote.createdByName || branding.senderName,
-        senderEmail: branding.senderEmail || quote.ownerEmail || '',
-        phone: business?.phone || branding.companyPhone || '',
-        address: business?.address || '',
-        licenseNumber: business?.licenseNumber || '',
-        logoBase64: business?.logoBase64 || branding.logoBase64,
-      }
-    : null
+  const pdfBranding = clientFacingBranding(branding, {
+    senderName: quote.createdByName || branding?.senderName,
+    senderEmail: branding?.senderEmail || quote.ownerEmail || '',
+  })
   const stamp = acceptance?.signerName
     ? `Accepted by ${acceptance.signerName} on ${String(acceptance.acceptedAt || '').slice(0, 10)}`
     : ''
@@ -718,8 +724,9 @@ export function buildReportDocumentHtml({ report, lead, branding, message = '', 
     `
   }).join('')
 
+  const pdfBranding = clientFacingBranding(branding)
   const bodyHtml = `
-    ${brandHeaderHtml(branding)}
+    ${brandHeaderHtml(pdfBranding)}
     <div class="content">
       <div data-pdf-block>
         <h1 class="doc-title">${escapeHtml(report?.title || 'Photo Report')}</h1>
@@ -730,7 +737,7 @@ export function buildReportDocumentHtml({ report, lead, branding, message = '', 
       <div class="sections">
         ${sectionHtml}
       </div>
-      ${googleReviewsHtml(branding?.googleReviews)}
+      ${googleReviewsHtml(pdfBranding?.googleReviews)}
     </div>
   `
 

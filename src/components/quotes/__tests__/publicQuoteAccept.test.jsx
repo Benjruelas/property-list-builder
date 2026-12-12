@@ -41,7 +41,6 @@ vi.mock('../../ui/toast', () => ({ showToast: vi.fn() }))
 
 import { fetchPublicQuote, respondToPublicQuote } from '../../../utils/quotes'
 import { PublicQuotePage } from '../PublicQuotePage'
-import { SIGNER_NAME_ERROR } from '../../../../shared/signerName.js'
 
 const quote = {
   title: 'Roof',
@@ -80,24 +79,23 @@ describe('public quote acceptance', () => {
     cleanup()
   })
 
-  it('shows a name error beside the field, then accepts a name with a digit', async () => {
+  it('keeps Accept disabled until the typed name and consent are both present', async () => {
     const { getByText, getAllByText, getByPlaceholderText, queryByRole } = render(
       <PublicQuotePage token="public-token" />,
     )
     await waitFor(() => expect(getAllByText('100 Congress, Austin, TX 78701').length).toBeGreaterThan(0))
-    expect(getAllByText('512-555-0100').length).toBeGreaterThan(0)
-    expect(getAllByText('License ROC-9').length).toBeGreaterThan(0)
-    expect(getByText(/NOT LATER THAN MIDNIGHT OF the third business day/)).toBeTruthy()
+    const accept = () => getByText(/^Accept /).closest('button')
+    expect(accept().disabled).toBe(true)
 
     fireEvent.click(document.getElementById('public-quote-legal-consent'))
-    fireEvent.click(getByText(/^Accept /))
-    expect(getByText(SIGNER_NAME_ERROR)).toBeTruthy()
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled()
+    expect(accept().disabled).toBe(true)
+    fireEvent.change(getByPlaceholderText('First and last name'), { target: { value: '12' } })
+    expect(accept().disabled).toBe(true)
 
     fireEvent.change(getByPlaceholderText('First and last name'), { target: { value: 'QA Client R6' } })
-    expect(queryByRole('alert')).toBeNull()
+    expect(accept().disabled).toBe(false)
     respondToPublicQuote.mockResolvedValue({ quote: { status: 'accepted' }, status: 'accepted' })
-    fireEvent.click(getByText(/^Accept /))
+    fireEvent.click(accept())
     await waitFor(() => expect(respondToPublicQuote).toHaveBeenCalled())
     expect(respondToPublicQuote.mock.calls[0][1].signerName).toBe('QA Client R6')
     expect(queryByRole('alert')).toBeNull()

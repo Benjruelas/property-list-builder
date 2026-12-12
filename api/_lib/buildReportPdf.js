@@ -99,9 +99,7 @@ export async function buildReportPdfBuffer({
     },
     branding: branding
       ? {
-          businessName: branding.businessName,
-          logoBase64: branding.logoBase64,
-          senderName: branding.senderName,
+          ...branding,
           senderEmail: branding.senderEmail || report.ownerEmail || '',
         }
       : null,
