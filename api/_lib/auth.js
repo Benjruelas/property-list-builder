@@ -78,6 +78,7 @@ export async function verifyFirebaseTokenRest(idToken) {
     return {
       uid: user.localId,
       email: (user.email || '').toLowerCase(),
+      displayName: String(user.displayName || '').trim() || null,
       createdAt: Number.isFinite(createdAtMs) && createdAtMs > 0
         ? new Date(createdAtMs).toISOString()
         : null,
@@ -101,7 +102,12 @@ export async function verifyFirebaseTokenLocal(idToken) {
     const uid = payload.sub
     if (!uid) return null
     const email = String(payload.email || '').toLowerCase()
-    return { uid, email: email || null, exp: payload.exp }
+    return {
+      uid,
+      email: email || null,
+      displayName: String(payload.name || '').trim() || null,
+      exp: payload.exp,
+    }
   } catch (e) {
     console.warn('Token verify local failed', e.message)
     return null
@@ -143,7 +149,7 @@ async function verifyToken(idToken) {
     } catch {
       // ignore — billing falls back without createdAt
     }
-    const user = { uid: localUser.uid, email: localUser.email, createdAt }
+    const user = { uid: localUser.uid, email: localUser.email, displayName: localUser.displayName || null, createdAt }
     writeCache(key, user, localUser.exp)
     return user
   }
