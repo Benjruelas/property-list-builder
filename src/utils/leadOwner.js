@@ -19,7 +19,9 @@ function labelFromEmail(email) {
 
 function memberDisplayLabel(member) {
   if (!member) return null
-  return labelFromEmail(member.email) || member.displayName || null
+  const name = String(member.displayName || member.name || '').trim()
+  if (name) return name
+  return labelFromEmail(member.email)
 }
 
 function findTeamMember(teams, ownerId) {

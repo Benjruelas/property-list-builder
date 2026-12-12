@@ -27,15 +27,22 @@ function labelFromEmail(email) {
   return trimmed
 }
 
+function memberDisplayLabel(member) {
+  if (!member) return null
+  const name = String(member.displayName || member.name || '').trim()
+  if (name) return name
+  return labelFromEmail(member.email)
+}
+
 function findTeamMemberLabel(teams, uid) {
   if (!uid || !Array.isArray(teams)) return null
   for (const team of teams) {
     if (team?.ownerId && uidsMatch(team.ownerId, uid)) {
       const member = team.members?.find((m) => uidsMatch(m.uid, uid))
-      return labelFromEmail(member?.email) || member?.displayName || labelFromEmail(team.ownerEmail) || 'Team owner'
+      return memberDisplayLabel(member) || labelFromEmail(team.ownerEmail) || 'Team owner'
     }
     const member = team.members?.find((m) => uidsMatch(m.uid, uid))
-    if (member) return labelFromEmail(member.email) || member.displayName || null
+    if (member) return memberDisplayLabel(member)
   }
   return null
 }

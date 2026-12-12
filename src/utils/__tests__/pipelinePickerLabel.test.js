@@ -64,6 +64,32 @@ describe('pipelinePickerLabel', () => {
     expect(pipelinePickerLabel(teamPipe, admin)).toBe('Team Pipe — QA Team')
   })
 
+  it('uses a teammate display name instead of a plus-address email prefix', () => {
+    const teammate = {
+      id: 'pipe-owner',
+      title: 'Deals',
+      ownerId: 'owner-1',
+      visibility: 'private',
+    }
+    const label = pipelinePickerLabel(teammate, {
+      pipelines: [
+        { id: 'pipe-admin', title: 'Deals', ownerId: 'admin-1', visibility: 'private' },
+        teammate,
+      ],
+      teams: [{
+        id: 'team-1',
+        name: 'QA Team',
+        members: [{
+          uid: 'owner-1',
+          email: 'zm7g6jts+ks-owner@gmail.com',
+          displayName: 'Casey Owner',
+        }],
+      }],
+      currentUser: { uid: 'admin-1' },
+    })
+    expect(label).toBe('Deals — Casey Owner')
+  })
+
   it('keeps a pipe that was shared with the admin under its own title', () => {
     const shared = {
       id: 'pipe-shared',
