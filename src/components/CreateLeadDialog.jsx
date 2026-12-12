@@ -255,23 +255,29 @@ export function CreateLeadDialog({
           <div className="create-lead-form-body scrollbar-hide px-5 py-4 space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs opacity-60 mb-1 block">First Name</label>
+              <label htmlFor="lead-first-name" className="text-xs opacity-60 mb-1 block">First Name</label>
               <input
+                id="lead-first-name"
                 type="text"
                 value={form.firstName ?? ''}
                 onChange={(e) => setField('firstName', e.target.value)}
                 className="w-full text-sm rounded-lg px-3 py-2 bg-white/5 border border-white/15"
                 autoComplete="given-name"
+                placeholder="First name"
+                aria-label="First name"
               />
             </div>
             <div>
-              <label className="text-xs opacity-60 mb-1 block">Last Name</label>
+              <label htmlFor="lead-last-name" className="text-xs opacity-60 mb-1 block">Last Name</label>
               <input
+                id="lead-last-name"
                 type="text"
                 value={form.lastName ?? ''}
                 onChange={(e) => setField('lastName', e.target.value)}
                 className="w-full text-sm rounded-lg px-3 py-2 bg-white/5 border border-white/15"
                 autoComplete="family-name"
+                placeholder="Last name"
+                aria-label="Last name"
               />
             </div>
           </div>

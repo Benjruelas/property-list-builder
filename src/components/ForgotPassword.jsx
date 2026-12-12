@@ -70,13 +70,13 @@ export function ForgotPassword({ isOpen, onClose, onSwitchToLogin }) {
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-2">
-              <label htmlFor="email" className="text-sm font-medium text-gray-700">
+              <label htmlFor="forgot-email" className="text-sm font-medium text-gray-700">
                 Email
               </label>
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
                 <Input
-                  id="email"
+                  id="forgot-email"
                   type="email"
                   placeholder="your@email.com"
                   value={email}
