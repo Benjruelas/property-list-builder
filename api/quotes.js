@@ -14,6 +14,9 @@ import { deleteQuoteInvitesForQuote } from './_lib/quoteInvites.js'
 import { quoteLeadLinkError } from './_lib/quoteLeadLink.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 import { quoteVisibleToUser } from './_lib/quoteVisibility.js'
+import { getAllTeams } from './_lib/teams.js'
+import { userHasTeamMembership } from './_lib/access.js'
+import { stripDealAmounts, viewerCanSeeDealAmounts } from './_lib/dealAmountVisibility.js'
 
 async function rejectForeignLead(user, res, leadId) {
   if (!leadId) return false
@@ -111,6 +114,10 @@ export default async function handler(req, res) {
       const [all, visibleLeads] = await Promise.all([getAllQuotes(), getVisibleLeads(user)])
       const visibleLeadIds = new Set(visibleLeads.map((lead) => lead.id))
       let quotes = all.filter((q) => quoteVisibleToUser(q, user, visibleLeadIds))
+      const team = userHasTeamMembership(await getAllTeams(), user.uid)
+      if (!viewerCanSeeDealAmounts(team, user.uid)) {
+        quotes = quotes.map(stripDealAmounts)
+      }
 
       if (quoteId) {
         const q = quotes.find((x) => x.id === quoteId)

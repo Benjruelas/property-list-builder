@@ -20,14 +20,15 @@ import { normalizeCustomFieldDefs } from './_lib/customFields.js'
 import { mutateLeads } from './_lib/leadStore.js'
 import { mutatePipelines } from './_lib/pipelineStoreFull.js'
 import { toPublicGoogleBusinessProfile } from './_lib/googleBusinessProfile.js'
+import { redactDealPayload, viewerCanSeeDealAmounts } from './_lib/dealAmountVisibility.js'
 
-function stripSecretsForClient(data) {
+function stripSecretsForClient(data, { canSeeDealAmounts = true } = {}) {
   if (!data || typeof data !== 'object') return data || {}
   const out = { ...data }
   if (out.googleBusinessProfile) {
     out.googleBusinessProfile = toPublicGoogleBusinessProfile(out.googleBusinessProfile)
   }
-  return out
+  return redactDealPayload(out, canSeeDealAmounts)
 }
 
 function kvKey(uid) {
@@ -77,7 +78,12 @@ export default async function handler(req, res) {
     if (req.method === 'GET') {
       const data = await getUserData(user.uid)
       const version = Number(data?.__version) || 0
-      return res.status(200).json({ data: stripSecretsForClient(data || {}), version })
+      const team = userHasTeamMembership(await getAllTeams(), user.uid)
+      const canSeeDealAmounts = viewerCanSeeDealAmounts(team, user.uid)
+      return res.status(200).json({
+        data: stripSecretsForClient(data || {}, { canSeeDealAmounts }),
+        version,
+      })
     }
 
     if (req.method === 'PATCH') {
@@ -146,11 +152,12 @@ export default async function handler(req, res) {
       const locked = await withKvLock(lockKey(user.uid), applyMerge, { ttlMs: 5000, maxWaitMs: 3000 })
       const result = locked !== null ? locked : await applyMerge()
 
+      const canSeeDealAmounts = viewerCanSeeDealAmounts(membership, user.uid)
       if (result.conflict) {
         return res.status(409).json({
           error: 'Version conflict',
           version: result.currentVersion,
-          data: stripSecretsForClient(result.data),
+          data: stripSecretsForClient(result.data, { canSeeDealAmounts }),
         })
       }
 
@@ -185,7 +192,7 @@ export default async function handler(req, res) {
       }
 
       return res.status(200).json({
-        data: stripSecretsForClient(result.data),
+        data: stripSecretsForClient(result.data, { canSeeDealAmounts }),
         version: result.currentVersion,
       })
     }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   keepStoredDealFinances,
+  redactDealPayload,
   redactPipelineAmounts,
   stripDealAmounts,
   viewerCanSeeDealAmounts,
@@ -43,12 +44,29 @@ describe('deal amount visibility', () => {
   })
 
   it('strips payment and cost amounts from the pipeline payload', () => {
-    const redacted = redactPipelineAmounts({ id: 'pipe', deals: [deal] })
+    const redacted = redactPipelineAmounts({
+      id: 'pipe_team_1',
+      isTeamPipe: true,
+      deals: [deal],
+      leads: [{ id: 'legacy', payments: [{ id: 'p2', name: 'Old', amount: 80 }] }],
+    })
     expect(redacted.deals[0].payments[0]).toEqual({ id: 'p1', name: 'Deposit', settled: true })
     expect(redacted.deals[0].costs[0].amount).toBeUndefined()
+    expect(redacted.leads[0].payments[0].amount).toBeUndefined()
     expect(JSON.stringify(redacted)).not.toContain('4500')
     expect(JSON.stringify(redacted)).not.toContain('1200')
+    expect(JSON.stringify(redacted)).not.toContain('80')
     expect(stripDealAmounts(deal).title).toBe('Roof')
+  })
+
+  it('strips deal amounts nested in a user-data payload', () => {
+    const payload = redactDealPayload({
+      dealPipelineLeads: [deal],
+      note: 'keep',
+    }, false)
+    expect(payload.note).toBe('keep')
+    expect(payload.dealPipelineLeads[0].payments[0].amount).toBeUndefined()
+    expect(JSON.stringify(payload)).not.toContain('4500')
   })
 
   it('keeps stored amounts when a restricted member updates the deal', () => {
