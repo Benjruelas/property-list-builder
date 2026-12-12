@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
   isKeyboardFocusableField,
+  resolveKeyboardInset,
   isLongTextField,
   getFieldFocusBottom,
   findScrollParents,
@@ -24,6 +25,14 @@ describe('keyboardFieldScroll', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
     document.body.innerHTML = ''
+  })
+
+  it('estimates a keyboard inset when the native viewport does not shrink', () => {
+    expect(resolveKeyboardInset({ reportedHeight: 336, viewportHeight: 844, native: true })).toBe(336)
+    const estimate = resolveKeyboardInset({ reportedHeight: 0, viewportHeight: 844, native: true })
+    expect(estimate).toBeGreaterThan(340)
+    expect(estimate).toBeLessThan(400)
+    expect(resolveKeyboardInset({ reportedHeight: 0, viewportHeight: 844, native: false })).toBe(0)
   })
 
   it('detects focusable fields and long text fields', () => {

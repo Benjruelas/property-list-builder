@@ -9,12 +9,15 @@
 import { isNativeApp } from './apiBase'
 import {
   clearKeyboardFieldMaxHeight,
+  isKeyboardFocusableField,
+  resolveKeyboardInset,
   scrollFocusedFieldAboveKeyboard,
 } from './keyboardFieldScroll'
 
 let shellReady = false
 let keyboardListenersBound = false
 let keyboardOpenHeight = 0
+let keyboardHeightIsEstimate = false
 let focusInBound = false
 let inputScrollBound = false
 
@@ -38,9 +41,17 @@ function scheduleScrollAboveKeyboard(height) {
   })
 }
 
-function onFocusIn() {
-  if (!(keyboardOpenHeight > 0)) return
-  scheduleScrollAboveKeyboard(keyboardOpenHeight)
+function onFocusIn(event) {
+  if (!isKeyboardFocusableField(event?.target)) return
+  if (keyboardOpenHeight > 0 && !keyboardHeightIsEstimate) {
+    scheduleScrollAboveKeyboard(keyboardOpenHeight)
+    return
+  }
+  const viewportH = window.visualViewport?.height || window.innerHeight || 0
+  const kb = resolveKeyboardInset({ viewportHeight: viewportH, native: true })
+  keyboardHeightIsEstimate = true
+  setKeyboardOpen(kb)
+  scheduleScrollAboveKeyboard(kb)
 }
 
 function onFocusOut(e) {
@@ -80,18 +91,22 @@ export async function initNativeShell() {
     if (!keyboardListenersBound) {
       keyboardListenersBound = true
       await Keyboard.addListener('keyboardWillShow', (info) => {
+        keyboardHeightIsEstimate = false
         setKeyboardOpen(info?.keyboardHeight)
         scheduleScrollAboveKeyboard(info?.keyboardHeight)
       })
       await Keyboard.addListener('keyboardDidShow', (info) => {
+        keyboardHeightIsEstimate = false
         setKeyboardOpen(info?.keyboardHeight)
         scheduleScrollAboveKeyboard(info?.keyboardHeight)
       })
       await Keyboard.addListener('keyboardWillHide', () => {
+        keyboardHeightIsEstimate = false
         setKeyboardOpen(0)
         clearKeyboardFieldMaxHeight()
       })
       await Keyboard.addListener('keyboardDidHide', () => {
+        keyboardHeightIsEstimate = false
         setKeyboardOpen(0)
         clearKeyboardFieldMaxHeight()
       })

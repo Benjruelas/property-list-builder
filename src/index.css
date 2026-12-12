@@ -10008,6 +10008,12 @@ html.native-keyboard-open .create-deal-panel .overflow-y-auto {
   scroll-padding-bottom: calc(var(--keyboard-height, 0px) + 24px);
 }
 
+html.native-keyboard-open textarea,
+html.native-keyboard-open input,
+html.native-keyboard-open select {
+  scroll-margin-bottom: calc(var(--keyboard-height, 0px) + 24px);
+}
+
 .photo-viewer-author {
   display: flex;
   align-items: center;
