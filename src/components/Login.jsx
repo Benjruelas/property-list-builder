@@ -102,13 +102,13 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <label htmlFor="email" className="text-sm font-medium text-gray-700">
+            <label htmlFor="login-email" className="text-sm font-medium text-gray-700">
               Email
             </label>
             <div className="relative">
               <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
               <Input
-                id="email"
+                id="login-email"
                 type="email"
                 placeholder="your@email.com"
                 value={email}
@@ -125,7 +125,7 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <label htmlFor="password" className="text-sm font-medium text-gray-700">
+              <label htmlFor="login-password" className="text-sm font-medium text-gray-700">
                 Password
               </label>
               {onSwitchToForgotPassword && (
@@ -141,7 +141,7 @@ export function Login({ isOpen, onClose, onSwitchToSignUp, onSwitchToForgotPassw
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
               <Input
-                id="password"
+                id="login-password"
                 type="password"
                 placeholder="Enter your password"
                 value={password}
