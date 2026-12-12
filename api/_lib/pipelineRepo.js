@@ -7,6 +7,7 @@ import { kv, kvAvailable } from './kvBootstrap.js'
 import { kvSAdd, kvSMembers, kvMSet } from './kvOps.js'
 import { withTiming } from './timing.js'
 import { filterVisibleResources } from './resourceContext.js'
+import { isTeamAdmin } from './access.js'
 import { collectAffectedUidsForResource, syncSharedOwnerIndex } from './shareIndex.js'
 import { getAllTeams } from './teams.js'
 
@@ -139,6 +140,14 @@ export async function getVisiblePipelinesFromShards(user, ctx) {
   const ownerIds = new Set([user.uid])
   const shared = await getSharedPipelineOwnerIds(user.uid)
   for (const id of shared) ownerIds.add(id)
+  const team = ctx?.team
+  const teamId = team?.id == null ? '' : String(team.id).trim()
+  if (teamId && user?.uid && isTeamAdmin(team, user.uid)) {
+    if (team.ownerId) ownerIds.add(team.ownerId)
+    for (const member of team.members || []) {
+      if (member?.uid) ownerIds.add(member.uid)
+    }
+  }
   const chunks = await Promise.all([...ownerIds].map((oid) => getOwnerPipelines(oid)))
   return filterVisibleResources(chunks.flat(), user, ctx)
 }

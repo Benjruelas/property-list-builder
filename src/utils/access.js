@@ -129,13 +129,19 @@ export function resolveResourceAccess(resource, user, team = null, teams = []) {
   const userEmail = (user.email || '').toLowerCase().trim()
   if (!ownerId && ownerEmail && userEmail && ownerEmail === userEmail) return 'owner'
 
-  const contextTeam = nonEmptyId(r.teamId)
+  const scopedId = nonEmptyId(r.teamId)
+  const scopedTeam = scopedId
     ? (teamById(teams, r.teamId) || (team && sameNonEmptyId(team.id, r.teamId) ? team : null))
     : null
+  let ownerTeam = null
+  if (!scopedTeam && r.visibility === VISIBILITY.PRIVATE && ownerId) {
+    ownerTeam = (teams || []).find((candidate) => isMemberOfTeam(candidate, ownerId)) || null
+  }
+  const contextTeam = scopedTeam || ownerTeam
   const role = contextTeam ? getTeamMemberRole(contextTeam, user.uid) : null
   const isAdmin = role === 'admin'
 
-  if (contextTeam && sameNonEmptyId(r.teamId, contextTeam.id) && isAdmin) {
+  if (contextTeam && role && isAdmin && (scopedTeam ? sameNonEmptyId(r.teamId, contextTeam.id) : true)) {
     if (r.visibility === VISIBILITY.PRIVATE) return 'admin_view'
     return 'admin'
   }

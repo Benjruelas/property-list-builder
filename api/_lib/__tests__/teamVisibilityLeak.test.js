@@ -133,6 +133,50 @@ describe('team visibility does not leak across teams', () => {
   })
 })
 
+describe('admins can view a teammate private list, path, or pipeline', () => {
+  const privateList = { id: 'list-private', ownerId: 'member-1', visibility: 'private' }
+  const privatePath = { id: 'path-private', ownerId: 'member-1', visibility: 'private', teamId: null }
+  const privatePipe = { id: 'pipe-private', ownerId: 'member-1', visibility: 'private', teamId: '' }
+
+  function contextFor(extraMembers = []) {
+    const teamWithAdmin = {
+      ...team,
+      members: [...team.members, ...extraMembers],
+    }
+    return {
+      team: teamWithAdmin,
+      teamsIndex: { [teamWithAdmin.id]: teamWithAdmin },
+    }
+  }
+
+  it('lets the owner and an admin view and edit, and hides them from other members', () => {
+    const adminUser = { uid: 'admin-2', email: 'admin@example.com' }
+    const peer = { uid: 'member-2', email: 'peer@example.com' }
+    const context = contextFor([
+      { uid: 'admin-2', role: 'admin' },
+      { uid: 'member-2', role: 'member' },
+    ])
+    for (const record of [privateList, privatePath, privatePipe]) {
+      for (const viewer of [admin, adminUser]) {
+        const access = getResourceAccess(record, viewer, context)
+        expect(canView(access)).toBe(true)
+        expect(canEdit(access)).toBe(true)
+        expect(canDelete(access)).toBe(false)
+      }
+      expect(getResourceAccess(record, peer, context)).toBeNull()
+      expect(filterVisibleResources([record], admin, context).map((row) => row.id)).toEqual([record.id])
+      expect(filterVisibleResources([record], peer, context)).toEqual([])
+    }
+  })
+
+  it('still hides an unscoped private record owned by someone outside the team', () => {
+    const foreign = { id: 'foreign-list', ownerId: 'customer-1', visibility: 'private' }
+    const context = contextFor([{ uid: 'admin-2', role: 'admin' }])
+    expect(getResourceAccess(foreign, admin, context)).toBeNull()
+    expect(canEdit(getResourceAccess(foreign, { uid: 'admin-2' }, context))).toBe(false)
+  })
+})
+
 describe('admins can view a teammate private lead', () => {
   const privateLead = {
     id: 'lead-private',

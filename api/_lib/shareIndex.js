@@ -21,8 +21,13 @@ export function collectAffectedUidsForResource(resource, allTeams = []) {
   }
   // Private records stay hidden from members, but the team's owner and admins
   // can view and edit them. Index those uids so sharded reads find the lead.
-  if (normalized.visibility === VISIBILITY.PRIVATE && normalized.teamId) {
-    const team = teamsIndex[normalized.teamId]
+  if (normalized.visibility === VISIBILITY.PRIVATE) {
+    const team = normalized.teamId
+      ? teamsIndex[normalized.teamId]
+      : Object.values(teamsIndex).find((candidate) => (
+        candidate?.ownerId === resource.ownerId
+        || (candidate?.members || []).some((member) => member?.uid === resource.ownerId)
+      ))
     if (team?.ownerId) uids.add(team.ownerId)
     for (const member of team?.members || []) {
       if (member?.uid && (member.role === 'admin' || member.role === 'owner')) uids.add(member.uid)

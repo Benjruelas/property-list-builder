@@ -141,9 +141,23 @@ export function resolveResourceAccess(resource, user, { team = null, teamsIndex 
   const userEmail = (user.email || '').toLowerCase().trim()
   if (!ownerId && ownerEmail && userEmail && ownerEmail === userEmail) return 'owner'
 
-  const memberRole = team ? getTeamMemberRole(team, user.uid) : null
+  const scopedId = nonEmptyId(r.teamId)
+  const scopedTeam = scopedId
+    ? (teamsIndex[scopedId] || (team && sameNonEmptyId(team.id, scopedId) ? team : null))
+    : null
+  // A private record with no teamId still belongs to the owner's team.
+  // Never treat a missing id as the viewer's team when the owner is not on it.
+  let ownerTeam = null
+  if (!scopedTeam && r.visibility === VISIBILITY.PRIVATE) {
+    const recordOwnerId = normalizedOwnerId(r)
+    if (recordOwnerId) {
+      ownerTeam = Object.values(teamsIndex || {}).find((candidate) => isMemberOfTeam(candidate, recordOwnerId)) || null
+    }
+  }
+  const accessTeam = scopedTeam || ownerTeam
+  const memberRole = accessTeam ? getTeamMemberRole(accessTeam, user.uid) : null
   const isAdmin = memberRole === 'admin'
-  const onSameTeam = !!(team && sameNonEmptyId(r.teamId, team.id) && memberRole)
+  const onSameTeam = !!(accessTeam && memberRole && (scopedTeam ? sameNonEmptyId(r.teamId, accessTeam.id) : true))
 
   if (onSameTeam && isAdmin) {
     if (r.visibility === VISIBILITY.PRIVATE) return 'admin_view'
