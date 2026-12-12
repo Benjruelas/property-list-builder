@@ -59,9 +59,9 @@
   },
   "redirects": [
     {
-      "source": "/:path*",
+      "source": "/((?!api/).*)",
       "has": [{ "type": "host", "value": "www.knockscout.app" }],
-      "destination": "https://knockscout.app/:path*",
+      "destination": "https://knockscout.app/$1",
       "permanent": true
     }
   ],

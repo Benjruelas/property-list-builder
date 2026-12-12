@@ -19,7 +19,6 @@ import { flags } from './_lib/flags.js'
 import {
   DATAVER_PIPELINES,
   getUserDataVersion,
-  parseIfNoneMatch,
 } from './_lib/dataVersion.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { paginateArray } from './_lib/pagination.js'
@@ -278,15 +277,11 @@ export default async function handler(req, res) {
 
   try {
     if (method === 'GET') {
-      if (flags.VERSIONED_POLL()) {
-        const clientVer = parseIfNoneMatch(req)
-        const serverVer = await getUserDataVersion(DATAVER_PIPELINES, user.uid)
-        if (clientVer && clientVer === serverVer) {
-          res.setHeader('ETag', `"${serverVer}"`)
-          return res.status(304).end()
-        }
-      }
-
+      // Never answer If-None-Match with 304. Vercel strips
+      // Access-Control-Allow-Origin from 304 responses, and WebKit then
+      // reports the conditional GET as a pageerror even when the promise is
+      // caught: "Fetch API cannot load https://knockscout.app/api/pipelines
+      // due to access control checks." A normal 200 keeps the CORS headers.
       const [allTeams, userAppSettings] = await Promise.all([
         getAllTeams(),
         loadUserAppSettings(user.uid),
