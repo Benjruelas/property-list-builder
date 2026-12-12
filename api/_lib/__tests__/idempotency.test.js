@@ -61,4 +61,60 @@ describe('idempotency helpers', () => {
     const cached = await getIdempotentResponse('paths:abc')
     expect(cached).toEqual({ status: 200, body: { ok: true } })
   })
+
+  it('does not store a full lead body when photos or notes blow past the cap', async () => {
+    const photo = 'z'.repeat(400_000)
+    await finishIdempotent('leads:fat', 201, {
+      lead: {
+        id: 'lead-1',
+        parcelId: 'parcel-9',
+        status: 'new',
+        address: '1 Main',
+        notes: 'n'.repeat(20_000),
+        photos: [{ data: photo }],
+      },
+    })
+    const raw = store.get('idempotency-res:leads:fat')
+    expect(raw.length).toBeLessThan(8192)
+    expect(raw).not.toContain(photo.slice(0, 40))
+    expect(raw).not.toContain('nnnnnnnn')
+    const cached = await getIdempotentResponse('leads:fat')
+    expect(cached.status).toBe(201)
+    expect(cached.body.lead.id).toBe('lead-1')
+    expect(cached.body.lead.address).toBe('1 Main')
+    expect(cached.body.lead.photos).toBeUndefined()
+    expect(cached.body.lead.notes).toBeUndefined()
+  })
+
+  it('stores lead-import results as ids instead of the created lead bodies', async () => {
+    const created = Array.from({ length: 40 }, (_, i) => ({
+      id: `lead-${i}`,
+      notes: 'x'.repeat(8_000),
+      photos: [{ data: 'y'.repeat(2_000) }],
+    }))
+    await finishIdempotent('leads:import-1', 200, {
+      created,
+      errors: [{ index: 3, message: 'bad row', lead: { notes: 'secret-lead-body' } }],
+      rateLimit: { remaining: 2 },
+    })
+    const raw = store.get('idempotency-res:leads:import-1')
+    expect(raw.length).toBeLessThan(8192)
+    expect(raw).not.toContain('secret-lead-body')
+    expect(raw).not.toContain('yyyy')
+    const cached = await getIdempotentResponse('leads:import-1')
+    expect(cached.body.createdCount).toBe(40)
+    expect(cached.body.created).toHaveLength(40)
+    expect(cached.body.created[0]).toEqual({ id: 'lead-0' })
+    expect(cached.body.errors[0]).toEqual({ index: 3, id: null, message: 'bad row' })
+    expect(cached.body.truncated).toBe(true)
+  })
+
+  it('hashes a non-lead body that is still too big after stripping', async () => {
+    await finishIdempotent('misc:big', 200, { report: 'q'.repeat(20_000) })
+    const cached = await getIdempotentResponse('misc:big')
+    expect(cached.truncated).toBe(true)
+    expect(cached.hash).toMatch(/^[a-f0-9]{64}$/)
+    expect(JSON.stringify(cached).length).toBeLessThan(8192)
+    expect(JSON.stringify(cached)).not.toContain('qqqq')
+  })
 })

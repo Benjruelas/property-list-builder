@@ -2,7 +2,27 @@
  * Idempotency helpers for side-effecting operations (webhooks, email, PDF, offline outbox).
  */
 
+import { createHash } from 'crypto'
 import { kv, kvAvailable } from './kvBootstrap.js'
+
+/** Replay blobs larger than this are stored as a summary, not the full body. */
+export const MAX_IDEMPOTENT_BYTES = 8192
+
+const HEAVY_KEYS = new Set([
+  'photos',
+  'files',
+  'activity',
+  'notes',
+  'phoneDetails',
+  'emailDetails',
+  'skipTrace',
+  'skipTraced',
+  'raw',
+  'image',
+  'thumbnail',
+  'blob',
+  'attachments',
+])
 
 const PREFIX = 'idempotency:'
 const RESPONSE_PREFIX = 'idempotency-res:'
@@ -43,10 +63,100 @@ export async function getIdempotentResponse(key) {
   }
 }
 
+function summarizeLead(lead) {
+  if (!lead || typeof lead !== 'object') return null
+  return {
+    id: lead.id ?? null,
+    parcelId: lead.parcelId ?? null,
+    status: lead.status ?? null,
+    updatedAt: lead.updatedAt ?? null,
+  }
+}
+
+function stripHeavy(value, depth = 0) {
+  if (depth > 6 || value == null || typeof value !== 'object') return value
+  if (Array.isArray(value)) {
+    const slice = value.length > 25 ? value.slice(0, 25) : value
+    return slice.map((item) => stripHeavy(item, depth + 1))
+  }
+  const next = {}
+  for (const [key, child] of Object.entries(value)) {
+    if (HEAVY_KEYS.has(key)) continue
+    next[key] = stripHeavy(child, depth + 1)
+  }
+  return next
+}
+
+function slimError(err) {
+  if (!err || typeof err !== 'object') return err
+  return {
+    index: err.index ?? null,
+    id: err.id ?? err.leadId ?? null,
+    message: typeof err.message === 'string' ? err.message.slice(0, 180) : null,
+  }
+}
+
+/**
+ * Lead creates and lead imports were persisted as the full response, including
+ * photo blobs. A single key reached ~393KB and none of them expired.
+ * Over-cap bodies keep ids and small fields. Import `created` arrays keep ids only.
+ */
+export function compactIdempotentBody(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { truncated: true }
+  if (Array.isArray(body.created)) {
+    const created = body.created
+    return {
+      created: created.slice(0, 100).map((lead) => (
+        lead && typeof lead === 'object' ? { id: lead.id ?? null } : { id: null }
+      )),
+      createdCount: created.length,
+      errors: Array.isArray(body.errors) ? body.errors.slice(0, 20).map(slimError) : [],
+      ...(body.rateLimit != null ? { rateLimit: body.rateLimit } : {}),
+      truncated: true,
+    }
+  }
+  if (body.lead && typeof body.lead === 'object') {
+    const stripped = { lead: stripHeavy(body.lead), truncated: true }
+    if (JSON.stringify(stripped).length <= MAX_IDEMPOTENT_BYTES - 64) return stripped
+    return { lead: summarizeLead(body.lead), truncated: true }
+  }
+  if (Array.isArray(body.leads)) {
+    return {
+      leads: body.leads.slice(0, 100).map(summarizeLead),
+      count: body.leads.length,
+      truncated: true,
+    }
+  }
+  return { ...stripHeavy(body), truncated: true }
+}
+
+function tinySummary(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return { truncated: true }
+  if (Array.isArray(body.created)) return { createdCount: body.created.length, truncated: true }
+  if (body.lead && typeof body.lead === 'object') {
+    return { lead: summarizeLead(body.lead), truncated: true }
+  }
+  return { truncated: true }
+}
+
+export function buildIdempotentPayload(status, body) {
+  const full = JSON.stringify({ status, body })
+  if (Buffer.byteLength(full) <= MAX_IDEMPOTENT_BYTES) return full
+  const compact = JSON.stringify({ status, body: compactIdempotentBody(body), truncated: true })
+  if (Buffer.byteLength(compact) <= MAX_IDEMPOTENT_BYTES) return compact
+  const hash = createHash('sha256').update(full).digest('hex')
+  return JSON.stringify({
+    status,
+    truncated: true,
+    hash,
+    body: tinySummary(body),
+  })
+}
+
 export async function storeIdempotentResponse(key, status, body, { ttlSec = 86400 } = {}) {
   if (!key || !kvAvailable || !kv) return
   try {
-    const payload = JSON.stringify({ status, body })
+    const payload = buildIdempotentPayload(status, body)
     if (ttlSec) {
       await kv.set(responseKey(key), payload, { ex: ttlSec })
     } else {

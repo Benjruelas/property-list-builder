@@ -11,6 +11,9 @@ function isNativeRedis(client) {
 export async function kvSetNxPx(key, value, pxMs) {
   if (!kvAvailable || !kv) return false
   if (isNativeRedis(kv)) {
+    // Uppercase on purpose. node-redis ignores { nx, px }, and the W031
+    // quote lock is exclusive only when NX is actually sent. kvBootstrap
+    // also rewrites lowercase options, and leaves this form unchanged.
     const result = await kv.set(key, value, { NX: true, PX: pxMs })
     return result === 'OK'
   }

@@ -1,7 +1,11 @@
 /**
  * Shared KV / Redis bootstrap for serverless routes.
  * Attaches error handlers so Redis socket failures do not crash vercel dev.
+ * The node-redis client rewrites lowercase SET options (ex/px/nx/xx) to the
+ * uppercase names node-redis actually applies. See redisSetOptions.js.
  */
+
+import { wrapNodeRedisSet } from './redisSetOptions.js'
 
 let kv = null
 let kvAvailable = false
@@ -25,7 +29,7 @@ if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
 } else if (process.env.REDIS_URL) {
   try {
     const { createClient } = await import('redis')
-    kv = createClient({
+    kv = wrapNodeRedisSet(createClient({
       url: process.env.REDIS_URL,
       socket: {
         connectTimeout: 8000,
@@ -34,7 +38,7 @@ if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
           return Math.min(retries * 300, 3000)
         },
       },
-    })
+    }))
     attachRedisSafety(kv)
     await kv.connect()
     kvAvailable = true
