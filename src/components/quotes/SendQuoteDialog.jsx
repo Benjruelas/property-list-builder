@@ -14,6 +14,7 @@ import { PanelHeader } from '../ui/panel-header'
 import { showToast } from '../ui/toast'
 import { useAuth } from '../../contexts/AuthContext'
 import { sendQuoteEmail } from '../../utils/quotes'
+import { confirmBusinessProfileBeforeShare } from '../../utils/quoteProfileWarning'
 import {
   QUOTE_SEND_TAGS,
   replaceQuoteTags,
@@ -323,6 +324,7 @@ export function SendQuoteDialog({
       return
     }
     if (!activeQuote?.id) return
+    if (!await confirmBusinessProfileBeforeShare()) return
     setSending(true)
     try {
       const res = await sendQuoteEmail(getToken, {
@@ -356,6 +358,7 @@ export function SendQuoteDialog({
       showToast('Enter a valid phone number', 'error')
       return
     }
+    if (!await confirmBusinessProfileBeforeShare()) return
     setSending(true)
     try {
       const link = await ensureQuoteLink()
@@ -370,6 +373,7 @@ export function SendQuoteDialog({
   }
 
   const handleCopyLink = async () => {
+    if (!await confirmBusinessProfileBeforeShare()) return
     setSending(true)
     try {
       const link = await ensureQuoteLink()

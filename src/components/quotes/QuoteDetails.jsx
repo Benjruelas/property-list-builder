@@ -4,7 +4,7 @@ import { Dialog, DialogContent, DialogHeader, DialogDescription } from '../ui/di
 import { PanelHeader } from '../ui/panel-header'
 import { QuoteStatusBadge } from './QuoteStatusBadge'
 import { QuoteLineItemsEditor } from './QuoteLineItemsEditor'
-import { formatQuoteMoney, isQuoteEditable } from '@/utils/quoteMath'
+import { formatQuoteMoney, formatQuoteNumber, isQuoteEditable } from '@/utils/quoteMath'
 import { displayLeadName } from '@/utils/leads'
 import { showConfirm } from '../ui/confirm-dialog'
 import { QuoteBrandHeader } from './QuoteBrandHeader'
@@ -23,6 +23,7 @@ import {
   openClientPreviewUrl,
 } from '@/utils/clientPreview'
 import { ensureQuoteShareLink, nativeQuoteViewToken, buildQuoteRecipientActivity, revokeQuoteLink } from '@/utils/quotes'
+import { confirmBusinessProfileBeforeShare } from '@/utils/quoteProfileWarning'
 import { NativePublicQuoteOverlay } from './NativePublicQuoteOverlay'
 import { showToast } from '../ui/toast'
 import { cn } from '@/lib/utils'
@@ -104,6 +105,7 @@ export function QuoteDetails({
   const displayTotal = quote.acceptedTotal ?? quote.total
   const lead = quote.leadId ? leads.find((l) => l.id === quote.leadId) : null
   const leadName = lead ? displayLeadName(lead) : (quote.clientName || null)
+  const quoteNumber = formatQuoteNumber(quote)
   const isLocked = !isQuoteEditable(quote.status)
   const canEditQuote = isQuoteEditable(quote.status)
   const canSendQuote = quote.status !== 'paid'
@@ -112,6 +114,7 @@ export function QuoteDetails({
 
   const handleViewAsClient = async () => {
     if (previewLoading || !quote.id) return
+    if (!await confirmBusinessProfileBeforeShare()) return
     const previewWindow = prepareClientPreviewTab()
     if (!previewWindow) {
       showToast('Allow popups to open the client preview', 'error')
@@ -202,6 +205,7 @@ export function QuoteDetails({
           <GoogleReviewsBlock googleReviews={googleReviews} />
 
           <div className="text-sm space-y-1 opacity-90">
+            {quoteNumber ? <p><span className="opacity-60">Quote</span> {quoteNumber}</p> : null}
             {leadName && <p><span className="opacity-60">Lead:</span> {leadName}</p>}
             {quote.validUntil && <p><span className="opacity-60">Valid until:</span> {quote.validUntil.slice(0, 10)}</p>}
           </div>
@@ -213,6 +217,8 @@ export function QuoteDetails({
             locked={isLocked}
             showProfit={canSeeDealAmounts}
             showAmounts={canSeeDealAmounts}
+            discountAmount={quote.discountAmount || 0}
+            discountPercent={quote.discountPercent || 0}
             selectedOptionalIds={
               quote.status === 'accepted' || quote.status === 'paid'
                 ? acceptedOptionalIds

@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react'
+import { useEffect, useState, useMemo, useRef } from 'react'
 import { CheckCircle2, AlertCircle, CreditCard, X } from 'lucide-react'
 import { fetchPublicQuote, respondToPublicQuote, createQuoteCheckout } from '../../utils/quotes'
 import { useAuth } from '@/contexts/AuthContext'
@@ -24,6 +24,7 @@ function friendlyNetworkError(error, fallback) {
   return msg || fallback
 }
 import { showToast } from '../ui/toast'
+import { normalizeSignerName, SIGNER_NAME_ERROR } from '../../../shared/signerName.js'
 
 function EmbeddedQuoteBar({ onClose, branding }) {
   const company = String(branding?.businessName || '').trim()
@@ -60,6 +61,8 @@ export function PublicQuotePage({ token, onClose }) {
   const [selectedOptionalIds, setSelectedOptionalIds] = useState([])
   const [legalAccepted, setLegalAccepted] = useState(false)
   const [signerName, setSignerName] = useState('')
+  const [nameError, setNameError] = useState('')
+  const nameFieldRef = useRef(null)
   const [paymentParam] = useState(() =>
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('payment') : null
   )
@@ -131,12 +134,13 @@ export function PublicQuotePage({ token, onClose }) {
   }
 
   const handleRespond = async (action) => {
-    if (action === 'accept' && !legalAccepted) {
-      showToast('Please accept the terms before accepting this quote.', 'error')
+    if (action === 'accept' && !normalizeSignerName(signerName)) {
+      setNameError(SIGNER_NAME_ERROR)
+      nameFieldRef.current?.scrollIntoView({ block: 'center' })
       return
     }
-    if (action === 'accept' && !signerName.trim().includes(' ')) {
-      showToast('Type your first and last name to accept.', 'error')
+    if (action === 'accept' && !legalAccepted) {
+      showToast('Please accept the terms before accepting this quote.', 'error')
       return
     }
     setSubmitting(true)
@@ -148,12 +152,19 @@ export function PublicQuotePage({ token, onClose }) {
         selectedOptionalIds: action === 'accept' ? selectedOptionalIds : undefined,
         consent: action === 'accept' ? buildLegalConsentPayload() : undefined,
       })
+      setNameError('')
       setData((prev) => ({ ...prev, ...res.quote, status: res.status }))
       if (res.canPay) {
         /* user can click pay */
       }
     } catch (e) {
-      setError(friendlyNetworkError(e, 'Failed to submit response'))
+      const msg = friendlyNetworkError(e, 'Failed to submit response')
+      if (action === 'accept' && /full name/i.test(msg)) {
+        setNameError(msg)
+        nameFieldRef.current?.scrollIntoView({ block: 'center' })
+      } else {
+        setError(msg)
+      }
     } finally {
       setSubmitting(false)
     }
@@ -177,6 +188,7 @@ export function PublicQuotePage({ token, onClose }) {
   const displayTotal = liveTotals?.total ?? data?.total ?? 0
   const optionalIds = new Set(data?.optionalLineIds || [])
   const branding = data?.branding
+  const business = data?.business || branding?.business || null
   const closeBar = embedded ? <EmbeddedQuoteBar onClose={onClose} branding={branding} /> : null
 
   const brandChrome = embedded ? null : branding ? (
@@ -187,6 +199,9 @@ export function PublicQuotePage({ token, onClose }) {
       logoBase64={branding.logoBase64}
       senderName={branding.senderName}
       senderEmail={branding.senderEmail}
+      address={business?.address}
+      phone={business?.phone}
+      licenseNumber={business?.licenseNumber}
     />
   ) : (
     <PublicFormBrandBar className="public-form-brand-bar--page" />
@@ -424,17 +439,25 @@ export function PublicQuotePage({ token, onClose }) {
             />
             {canRespond && (
               <>
-              <label className="block text-sm text-gray-700">
+              <label ref={nameFieldRef} className="block text-sm text-gray-700">
                 Your full name
                 <input
                   type="text"
                   autoComplete="name"
                   value={signerName}
-                  onChange={(e) => setSignerName(e.target.value)}
+                  onChange={(e) => {
+                    setSignerName(e.target.value)
+                    if (nameError) setNameError('')
+                  }}
                   placeholder="First and last name"
+                  aria-invalid={nameError ? 'true' : undefined}
+                  aria-describedby={nameError ? 'quote-signer-name-error' : undefined}
                   className="mt-1 w-full min-h-[44px] px-3 py-2 rounded-lg border border-gray-300 bg-white text-gray-900 text-sm"
                 />
               </label>
+              {nameError ? (
+                <p id="quote-signer-name-error" role="alert" className="text-sm text-red-600">{nameError}</p>
+              ) : null}
               {data.esignDisclosure ? (
                 <p className="text-xs text-gray-500 whitespace-pre-wrap">{data.esignDisclosure}</p>
               ) : null}
@@ -513,6 +536,13 @@ export function PublicQuotePage({ token, onClose }) {
           <p className="text-sm text-gray-500 text-center mt-4">Contact the sender to complete payment.</p>
         )}
 
+        {(business?.address || business?.phone || business?.licenseNumber) ? (
+          <footer className="mt-8 text-center text-xs text-gray-500 space-y-1">
+            {business.address ? <p>{business.address}</p> : null}
+            {business.phone ? <p>{business.phone}</p> : null}
+            {business.licenseNumber ? <p>License {business.licenseNumber}</p> : null}
+          </footer>
+        ) : null}
         <LegalFooterLinks className="mt-8 pb-6" />
       </div>
     </div>

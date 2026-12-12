@@ -22,7 +22,7 @@ export {
 } from './leadContact'
 
 import { getApiBase } from './apiBase'
-import { isAbortLikeError, isAuthSessionSignedOut, isIgnoredAuthSessionError } from './authSession'
+import { isAbortLikeError, isAuthSessionSignedOut, isIgnoredAuthSessionError, shouldIgnoreBootLoadError } from './authSession'
 import { mutateOrQueue, newTempId, flushOutbox } from './offlineMutate'
 import { IMPORT_BATCH_SIZE } from './leadCsvImport'
 import { nextImportBatchSize, withImportRetry } from './importRateLimit'
@@ -427,10 +427,17 @@ export async function fetchLeads(getToken, { view = 'list' } = {}) {
   const headers = { Authorization: `Bearer ${token}` }
   if (leadsListEtag) headers['If-None-Match'] = leadsListEtag
   const query = view ? `?view=${encodeURIComponent(view)}` : ''
-  const res = await fetch(`${getApiBase()}/leads${query}`, {
-    method: 'GET',
-    headers,
-  })
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/leads${query}`, {
+      method: 'GET',
+      headers,
+    })
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return loadLocalLeads()
+    throw error
+  }
+  if (shouldIgnoreBootLoadError()) return loadLocalLeads()
   if (res.status === 304) return { notModified: true }
   if (!res.ok) throw new Error('Failed to fetch leads')
   const etag = res.headers.get('ETag')

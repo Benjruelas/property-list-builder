@@ -48,18 +48,84 @@ I HEREBY CANCEL THIS TRANSACTION.
 
 export function businessAddressLine(profile) {
   if (!profile) return ''
-  const parts = [profile.street, profile.city, profile.state, profile.postalCode]
-    .map((p) => String(p || '').trim())
-    .filter(Boolean)
-  return parts.join(', ')
+  const street = String(profile.street || '').trim()
+  const city = String(profile.city || '').trim()
+  const state = String(profile.state || '').trim()
+  const zip = String(profile.postalCode || profile.zip || '').trim()
+  const cityLine = [city, [state, zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')
+  const line = [street, cityLine].filter(Boolean).join(', ')
+  if (street || city || zip) return line
+  const stored = String(profile.address || '').trim()
+  return stored || line
 }
 
-/** Third business day is not computed here; the form shows the sale date and a blank deadline for counsel to confirm. */
-export function texasNoticesForQuote({ profile, insuranceJob = false, total = 0, saleDate = '' } = {}) {
+export const CANCELLATION_DEADLINE_WORDS = 'the third business day after the date of this transaction'
+
+/** Weekends are not business days. The count starts the day after `start` (YYYY-MM-DD). */
+export function addBusinessDays(start, count) {
+  const day = String(start || '').slice(0, 10)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !(count > 0)) return ''
+  const [year, month, date] = day.split('-').map(Number)
+  const cursor = new Date(Date.UTC(year, month - 1, date))
+  let left = count
+  while (left > 0) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1)
+    const dow = cursor.getUTCDay()
+    if (dow === 0 || dow === 6) continue
+    left -= 1
+  }
+  const y = cursor.getUTCFullYear()
+  const m = String(cursor.getUTCMonth() + 1).padStart(2, '0')
+  const d = String(cursor.getUTCDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/**
+ * Three business days after acceptance, or after the issue date once the
+ * quote is accepted and no acceptance timestamp was stored. Before
+ * acceptance the form states the rule instead of a placeholder date.
+ */
+export function cancellationDeadline({ acceptedAt, issueDate, accepted = false } = {}) {
+  const acceptedDay = String(acceptedAt || '').slice(0, 10)
+  const anchor = /^\d{4}-\d{2}-\d{2}$/.test(acceptedDay)
+    ? acceptedDay
+    : (accepted ? String(issueDate || '').slice(0, 10) : '')
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(anchor)) return CANCELLATION_DEADLINE_WORDS
+  return addBusinessDays(anchor, 3) || CANCELLATION_DEADLINE_WORDS
+}
+
+const QUOTE_PROFILE_FIELDS = [
+  ['legalName', 'legal name'],
+  ['street', 'street'],
+  ['city', 'city'],
+  ['state', 'state'],
+  ['postalCode', 'ZIP code'],
+  ['phone', 'phone'],
+  ['licenseNumber', 'license number'],
+]
+
+export function missingQuoteProfileFields(profile) {
+  return QUOTE_PROFILE_FIELDS
+    .filter(([key]) => !String(profile?.[key] || '').trim())
+    .map(([, label]) => label)
+}
+
+export function texasNoticesForQuote({
+  profile,
+  insuranceJob = false,
+  total = 0,
+  saleDate = '',
+  acceptedAt = '',
+  accepted = false,
+} = {}) {
   const state = String(profile?.state || '').trim().toUpperCase()
   const enabled = profile?.texasNotices === false ? false : state === 'TX'
   if (!enabled) return []
   const sellerName = profile?.legalName || profile?.businessName || ''
+  const acceptedDay = String(acceptedAt || '').slice(0, 10)
+  const sold = /^\d{4}-\d{2}-\d{2}$/.test(acceptedDay)
+    ? acceptedDay
+    : String(saleDate || '').slice(0, 10)
   const notices = [
     { id: 'cancellation', title: 'Right to cancel', body: CANCELLATION_STATEMENT },
     {
@@ -68,8 +134,8 @@ export function texasNoticesForQuote({ profile, insuranceJob = false, total = 0,
       body: noticeOfCancellation({
         sellerName,
         sellerAddress: businessAddressLine(profile),
-        saleDate: String(saleDate || '').slice(0, 10),
-        cancelBy: '',
+        saleDate: sold,
+        cancelBy: cancellationDeadline({ acceptedAt, issueDate: saleDate, accepted: accepted || !!acceptedAt }),
       }),
     },
     { id: 'homestead', title: 'Important notice', body: HOMESTEAD_NOTICE, emphasis: true },

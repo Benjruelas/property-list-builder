@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { shouldIgnoreBootLoadError } from '../utils/authSession'
 
 const SYNC_BASE_MS = 30000
 const SYNC_JITTER_MS = 10000
@@ -23,9 +24,13 @@ export function useTeamDataSync({ enabled, refreshPipelines, refreshLeads, hydra
     const runRefresh = async () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
       const { refreshPipelines, refreshLeads, hydrateSharedAssets } = refreshRef.current
-      await refreshPipelines?.()
-      await refreshLeads?.()
-      if (!cancelled) await hydrateSharedAssets?.()
+      try {
+        await refreshPipelines?.()
+        await refreshLeads?.()
+        if (!cancelled) await hydrateSharedAssets?.()
+      } catch (error) {
+        if (!shouldIgnoreBootLoadError(error)) console.warn('Team sync failed', error)
+      }
     }
 
     runRefresh()

@@ -2,6 +2,7 @@ import { createHash } from 'crypto'
 import { CONSENT_VERSION, ESIGN_DISCLOSURE } from '../../shared/complianceNotices.js'
 import { DEFAULT_BUSINESS_TIMEZONE } from './businessProfile.js'
 import { computeQuoteTotals, publicQuoteLineItem } from './quoteMath.js'
+export { normalizeSignerName } from '../../shared/signerName.js'
 
 export function sha256Text(text) {
   return createHash('sha256').update(String(text || '')).digest('hex')
@@ -36,13 +37,6 @@ export function quoteValidUntilExpired(validUntil, timeZone = DEFAULT_BUSINESS_T
   const day = String(validUntil || '').slice(0, 10)
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false
   return calendarDayInZone(now, timeZone) > day
-}
-
-export function normalizeSignerName(name) {
-  const s = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 120)
-  if (s.length < 3 || !s.includes(' ')) return null
-  if (!/^[\p{L}][\p{L}\p{M}.'’ -]{1,118}$/u.test(s)) return null
-  return s
 }
 
 export function requestClientMeta(req) {

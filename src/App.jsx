@@ -1907,7 +1907,9 @@ function App() {
       }
       prefetchAllPanels()
       runLeadsDealsFreshStartMigration()
-      refreshPipelines()
+      void Promise.resolve(refreshPipelines()).catch((error) => {
+        if (!shouldIgnoreBootLoadError(error)) console.warn('Pipeline refresh failed', error)
+      })
       void Promise.resolve(refreshLeads({ existingLeads: cached }))
         .catch(() => {})
         .finally(() => setLeadsBootSettled(true))
@@ -1929,9 +1931,13 @@ function App() {
     if (!currentUser || pipelines.length === 0) return
     if (localStorage.getItem('leads_deals_v2_migrated') === '1') return
     ;(async () => {
-      const result = await runApiPipelinesFreshStartMigration(getToken, pipelines, updatePipeline)
-      if (result.migrated) {
-        await refreshPipelines()
+      try {
+        const result = await runApiPipelinesFreshStartMigration(getToken, pipelines, updatePipeline)
+        if (result.migrated) {
+          await refreshPipelines()
+        }
+      } catch (error) {
+        if (!shouldIgnoreBootLoadError(error)) console.warn('Pipeline migration failed', error)
       }
     })()
   }, [currentUser, pipelines.length, getToken, refreshPipelines])

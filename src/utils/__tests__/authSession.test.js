@@ -4,6 +4,7 @@ import { fetchTagRegistry } from '../tags.js'
 import {
   endAuthSession,
   installAuthSessionFetch,
+  settleInFlightApiFetches,
   isAppApiRequest,
   isIgnoredAuthSessionError,
   isPublicApiRequest,
@@ -61,6 +62,28 @@ describe('auth session fetch', () => {
     endAuthSession()
     const res = await globalThis.fetch('https://knockscout.app/api/leads?leadId=1')
     expect(res.status).toBe(401)
+  })
+
+  it('finishes an in-flight pipelines request before sign-out cancels it', async () => {
+    let resolveFetch
+    let signal
+    globalThis.fetch = (_input, init) => {
+      signal = init?.signal
+      return new Promise((resolve) => { resolveFetch = resolve })
+    }
+    installAuthSessionFetch()
+    const pending = globalThis.fetch('https://knockscout.app/api/pipelines')
+    endAuthSession()
+    let drained = false
+    const drain = settleInFlightApiFetches(1000).then(() => { drained = true })
+    await Promise.resolve()
+    expect(drained).toBe(false)
+    expect(signal?.aborted).not.toBe(true)
+    resolveFetch(new Response('[]', { status: 200 }))
+    const res = await pending
+    await drain
+    expect(res.status).toBe(401)
+    expect(drained).toBe(true)
   })
 
   it('does not swallow an access-control error before sign-out', async () => {

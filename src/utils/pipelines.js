@@ -169,6 +169,17 @@ export async function fetchPipelines(getToken) {
   return normalizePipelineList(data.pipelines || []).map(normalizePipelineForClient)
 }
 
+async function fetchPipelineApi(url, init) {
+  try {
+    const res = await fetch(url, init)
+    if (shouldIgnoreBootLoadError()) return null
+    return res
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return null
+    throw error
+  }
+}
+
 export async function createPipeline(getToken, input = {}) {
   const token = await getToken()
   if (!token) throw new Error('Sign in to create pipelines')
@@ -189,11 +200,12 @@ export async function createPipeline(getToken, input = {}) {
   if (teamShares !== undefined) body.teamShares = teamShares
   if (teamId !== undefined) body.teamId = teamId
   if (sharedWith !== undefined) body.sharedWith = sharedWith
-  const res = await fetch(`${getApiBase()}/pipelines`, {
+  const res = await fetchPipelineApi(`${getApiBase()}/pipelines`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(body)
   })
+  if (!res) return null
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.error || 'Failed to create pipeline')
@@ -226,11 +238,12 @@ export async function updatePipeline(getToken, pipelineId, updates = {}) {
   if (teamId !== undefined) body.teamId = teamId
   if (visibility !== undefined) body.visibility = visibility
   if (sharedMemberUids !== undefined) body.sharedMemberUids = sharedMemberUids
-  const res = await fetch(`${getApiBase()}/pipelines`, {
+  const res = await fetchPipelineApi(`${getApiBase()}/pipelines`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(body)
   })
+  if (!res) return null
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.error || 'Failed to update pipeline')
@@ -242,11 +255,12 @@ export async function updatePipeline(getToken, pipelineId, updates = {}) {
 export async function deletePipeline(getToken, pipelineId) {
   const token = await getToken()
   if (!token) throw new Error('Sign in to delete pipelines')
-  const res = await fetch(`${getApiBase()}/pipelines`, {
+  const res = await fetchPipelineApi(`${getApiBase()}/pipelines`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ pipelineId })
   })
+  if (!res) return
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.error || 'Failed to delete pipeline')
