@@ -111,7 +111,7 @@ import { setNativePushActionHandler } from './utils/nativePush'
 import { isNativeApp, resolveApiUrl } from './utils/apiBase'
 import { beginNativeCameraPermissionRequest } from './photos/nativeCameraPermission'
 import { reverseGeocodeCity, addressFromProperties, resolveParcelDisplayAddress } from './utils/reverseGeocode'
-import { fetchLandRecordsParcel, DETAILS_UNAVAILABLE_MESSAGE } from './utils/fetchLandRecordsParcel'
+import { fetchLandRecordsParcel, ADDITIONAL_RECORDS_UNAVAILABLE, DETAILS_UNAVAILABLE_MESSAGE } from './utils/fetchLandRecordsParcel'
 import { smoothPath, totalDistanceMiles, totalDistanceKm } from './utils/pathSmoothing'
 import { MoveDealDialog } from './components/MoveDealDialog'
 import { CreateLeadDialog } from './components/CreateLeadDialog'
@@ -601,6 +601,8 @@ function App() {
   /** Restore parcel details under hail after exiting storm map view */
   const returnToParcelDetailsAfterHailEventRef = useRef(false)
   const parcelFetchAbortRef = useRef(null)
+  const detailsFetchAbortRef = useRef(null)
+  const detailsLookupGenRef = useRef(0)
   const [occupancyByLrid, setOccupancyByLrid] = useState(() => new Map())
   const occupancyByLridRef = useRef(occupancyByLrid)
   occupancyByLridRef.current = occupancyByLrid
@@ -3561,13 +3563,90 @@ function App() {
       source,
       parcelData: normalizedParcel,
     })
-    if (target && mapInstanceRef.current) {
-      const lng = target.lng ?? target.properties?.longitude
-      const lat = target.lat ?? target.properties?.latitude
-      if (lng != null && lat != null) {
-        mapInstanceRef.current.easeTo({ center: [lng, lat], duration: 500 })
-      }
+    const lng = Number(target.lng ?? target.latlng?.lng ?? target.properties?.LONGITUDE ?? target.properties?.longitude)
+    const lat = Number(target.lat ?? target.latlng?.lat ?? target.properties?.LATITUDE ?? target.properties?.latitude)
+    if (mapInstanceRef.current && Number.isFinite(lat) && Number.isFinite(lng)) {
+      mapInstanceRef.current.easeTo({ center: [lng, lat], duration: 500 })
     }
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      nav.patchTopOverlay({
+        parcelData: { ...normalizedParcel, additionalRecordsUnavailable: true },
+      })
+      return
+    }
+    const props = normalizedParcel.properties
+    const generation = ++detailsLookupGenRef.current
+    detailsFetchAbortRef.current?.abort()
+    const controller = new AbortController()
+    detailsFetchAbortRef.current = controller
+    fetchLandRecordsParcel({
+      lat,
+      lng,
+      lrid: normalizeParcelLookupLrid(props.lrid || props.PROP_ID || resolvedId),
+      address: props.SITUS_ADDR || props.ADDRESS || props.SITE_ADDR || target.address || '',
+      owner: props.OWNER_NAME || props.ownername || '',
+      value: props.MKT_VAL ?? props.TOTAL_VALUE ?? '',
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted || detailsLookupGenRef.current !== generation) return
+      if (!isParcelDetailsOpenRef.current) return
+      if (result?.detailsUnavailable) {
+        nav.patchTopOverlay({
+          parcelData: {
+            ...normalizedParcel,
+            detailsUnavailable: true,
+            additionalRecordsNote: result.message || DETAILS_UNAVAILABLE_MESSAGE,
+          },
+        })
+        return
+      }
+      const apiProps = result?.properties
+      if (!apiProps) {
+        nav.patchTopOverlay({
+          parcelData: {
+            ...normalizedParcel,
+            additionalRecordsUnavailable: true,
+            additionalRecordsNote: result?.message || ADDITIONAL_RECORDS_UNAVAILABLE,
+          },
+        })
+        return
+      }
+      const merged = mergeParcelProperties(props, apiProps)
+      if (props.OWNER_NAME) merged.OWNER_NAME = props.OWNER_NAME
+      if (props.MKT_VAL != null && props.MKT_VAL !== '') merged.MKT_VAL = props.MKT_VAL
+      if (props.lrid) merged.lrid = props.lrid
+      if (result.providerStale) {
+        merged.MAIL_ADDR = props.MAIL_ADDR || ''
+        merged.MAIL_CITY = props.MAIL_CITY || ''
+        merged.MAIL_STATE = props.MAIL_STATE || ''
+        merged.MAIL_ZIP = props.MAIL_ZIP || ''
+      }
+      const lookupKeys = ['YEAR_BUILT', 'BLDG_SQFT', 'HOMESTEAD_EXEMPTION', 'SALE_DATE', 'SALE_PRICE', 'USE_DESC', 'LEGAL_DESC', 'MAIL_ADDR', 'SITUS_ZIP']
+      const gained = lookupKeys.some((key) => {
+        const next = String(merged[key] ?? '').trim()
+        const prev = String(props[key] ?? '').trim()
+        return Boolean(next) && next !== prev
+      })
+      nav.patchTopOverlay({
+        parcelData: {
+          ...normalizedParcel,
+          properties: merged,
+          providerStale: result.providerStale === true,
+          additionalRecordsUnavailable: !gained,
+          additionalRecordsNote: gained ? '' : ADDITIONAL_RECORDS_UNAVAILABLE,
+        },
+      })
+    }).catch((err) => {
+      if (err?.name === 'AbortError') return
+      if (detailsLookupGenRef.current !== generation || !isParcelDetailsOpenRef.current) return
+      nav.patchTopOverlay({
+        parcelData: {
+          ...normalizedParcel,
+          additionalRecordsUnavailable: true,
+          additionalRecordsNote: ADDITIONAL_RECORDS_UNAVAILABLE,
+        },
+      })
+    })
   }, [currentUser, authLoading, clickedParcelData, nav])
 
   const handleDealPipelineAddTaskHandled = useCallback(() => {

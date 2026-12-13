@@ -347,7 +347,7 @@ describe('tap occupancy', () => {
       socket: {},
     }, details)
     expect(details.statusCode).toBe(200)
-    expect(details.body.source).toBe('wfs')
+    expect(details.body.source).toBe('wms')
     expect(details.body.properties).toMatchObject({
       lrid: LRID,
       parceladdr: '912 Linden Dr',
@@ -565,6 +565,35 @@ describe('tap occupancy', () => {
       cached: true,
       note: OCCUPANCY_STALE_NOTE,
     })
+  })
+
+  it('does not treat a partial details cache as an occupancy answer', async () => {
+    readParcelLookupCache.mockResolvedValue({
+      scope: 'partial',
+      providerStale: true,
+      properties: {
+        SITUS_ADDR: '912 LINDEN DR',
+        OWNER_NAME: 'RUELAS SHERILYN',
+        YEAR_BUILT: '1974',
+      },
+    })
+    landRecordsFetch.mockResolvedValue(wfsFeature({
+      lrid: LRID,
+      parceladdr: '912 LINDEN DR',
+      owneraddr: 'PO BOX 9',
+      ownername: 'RUELAS SHERILYN',
+      ownertype: 'INDIVIDUAL',
+    }))
+    const res = mockRes()
+    await occupancyHandler(occReq({
+      lrid: LRID,
+      lat: '32.77',
+      lng: '-96.8',
+      owner: 'RUELAS SHERILYN',
+    }, '203.0.113.77'), res)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    expect(res.body.ownerOccupied).toBe('No')
+    expect(res.body.cached).toBe(false)
   })
 
   it('caches occupancy when the provider owner matches the tile owner', async () => {

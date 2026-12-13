@@ -92,21 +92,21 @@ describe('parcel lookup provider counting', () => {
     expect(usage.query.monthlyCount).toBe(0)
   })
 
-  it('uses one lrid request and does not also send the cql GET', async () => {
-    landRecordsFetch
-      .mockResolvedValueOnce(jsonResponse({ features: [] }))
-      .mockResolvedValueOnce(jsonResponse({
-        features: [{ properties: { lrid: LRID, ownername: 'Ada' } }],
-      }))
+  it('uses one GetFeatureInfo and does not POST a WFS lrid filter', async () => {
+    landRecordsFetch.mockResolvedValueOnce(jsonResponse({
+      features: [{ properties: { lrid: LRID, ownername: 'Ada' } }],
+    }))
     const res = mockRes()
     await parcelHandler(parcelReq({ lat: '32.7', lng: '-96.8', lrid: LRID }), res)
     expect(res.statusCode).toBe(200)
-    expect(landRecordsFetch).toHaveBeenCalledTimes(2)
+    expect(res.body.properties.ownername).toBe('Ada')
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
     const calls = landRecordsFetch.mock.calls.map((call) => JSON.stringify(call))
     expect(calls.some((body) => body.includes('cql_filter'))).toBe(false)
-    expect(calls[0]).toContain('PropertyIsEqualTo')
-    expect(calls[1]).toContain('GetFeatureInfo')
-    expect((await readUpstreamUsage()).details.monthlyCount).toBe(2)
+    expect(calls.some((body) => body.includes('PropertyIsEqualTo'))).toBe(false)
+    expect(calls[0]).toContain('GetFeatureInfo')
+    expect(calls[0]).not.toContain('/pro/wfs')
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(1)
     expect((await readUpstreamUsage()).query.monthlyCount).toBe(0)
   })
 
@@ -228,6 +228,8 @@ describe('parcel lookup provider counting', () => {
     expect(second.statusCode).toBe(200)
     expect(second.body).toEqual({ properties: null, source: 'negative' })
     expect(landRecordsFetch).toHaveBeenCalledTimes(spent)
-    expect((await readUpstreamUsage()).details.monthlyCount).toBe(2)
+    expect(spent).toBe(2)
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(1)
+    expect((await readUpstreamUsage()).query.monthlyCount).toBe(1)
   })
 })
