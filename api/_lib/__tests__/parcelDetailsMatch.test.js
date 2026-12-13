@@ -138,10 +138,17 @@ describe('parcel details across dataset vintages', () => {
         lrid: OLD,
         parceladdr: '912 LINDEN DR BURLESON 76028',
         ownername: 'DAVIS MARK ANTHONY',
+        OWNER_NAME: 'DAVIS MARK ANTHONY',
+        ownerlist: ['MARK ANTHONY DAVIS'],
+        owner2: 'DAVIS MARK',
+        mail_name: 'MARK ANTHONY DAVIS',
+        careof: 'DAVIS',
         owneraddr: '912 LINDEN DR BURLESON 76028',
         ownercity: 'BURLESON',
         ownerstate: 'TX',
         ownerzip: '76028',
+        MAIL_ADDR: '912 LINDEN DR BURLESON 76028',
+        ownertype: 'INDIVIDUAL',
         yearbuilt: 1974,
         bldgsqft: 1600,
         saledate: '2024-05-09',
@@ -155,8 +162,15 @@ describe('parcel details across dataset vintages', () => {
     expect(res.body.providerStale).toBe(true)
     expect(res.body.properties.lrid).toBe(TILE)
     expect(res.body.properties.ownername).toBe('RUELAS SHERILYN')
+    expect(res.body.properties.ownertype).toBe('INDIVIDUAL')
     expect(res.body.properties.owneraddr).toBeUndefined()
     expect(res.body.properties.ownercity).toBeUndefined()
+    expect(res.body.properties.OWNER_NAME).toBeUndefined()
+    expect(res.body.properties.ownerlist).toBeUndefined()
+    expect(res.body.properties.owner2).toBeUndefined()
+    expect(res.body.properties.mail_name).toBeUndefined()
+    expect(res.body.properties.careof).toBeUndefined()
+    expect(res.body.properties.MAIL_ADDR).toBeUndefined()
     expect(res.body.properties.yearbuilt).toBe(1974)
     expect(res.body.properties.bldgsqft).toBe(1600)
     expect(res.body.properties.saledate).toBe('2024-05-09')
@@ -165,13 +179,65 @@ describe('parcel details across dataset vintages', () => {
     expect(res.body.properties.totalvalue).toBe(385000)
     expect(landRecordsFetch).toHaveBeenCalledTimes(1)
     expect(writeParcelLookupMiss).not.toHaveBeenCalled()
-    expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
+    const cachedRow = writeParcelLookupCache.mock.calls[0][0]
+    expect(cachedRow).toMatchObject({
       lrid: TILE,
       scope: 'partial',
       providerStale: true,
-    }))
+    })
+    expect(cachedRow.properties.ownername).toBe('RUELAS SHERILYN')
+    expect(cachedRow.properties.ownerlist).toBeUndefined()
+    expect(cachedRow.properties.owner2).toBeUndefined()
+    expect(cachedRow.properties.mail_name).toBeUndefined()
+    expect(cachedRow.properties.careof).toBeUndefined()
+    expect(cachedRow.properties.MAIL_ADDR).toBeUndefined()
+    expect(cachedRow.properties.yearbuilt).toBe(1974)
+    expect(JSON.stringify(cachedRow.properties)).not.toContain('DAVIS')
     expect(JSON.stringify(landRecordsFetch.mock.calls)).not.toContain('PropertyIsEqualTo')
     expect(JSON.stringify(landRecordsFetch.mock.calls)).not.toContain('/pro/wfs')
+  })
+
+  it('strips ownerlist from a cached stale partial record before returning it', async () => {
+    readParcelLookupCache.mockResolvedValue({
+      scope: 'partial',
+      providerStale: true,
+      source: 'wms',
+      properties: {
+        lrid: TILE,
+        ownername: 'RUELAS SHERILYN',
+        ownerlist: ['MARK ANTHONY DAVIS'],
+        owner2: 'DAVIS MARK',
+        mail_city: 'BURLESON',
+        careof: 'DAVIS',
+        ownertype: 'INDIVIDUAL',
+        yearbuilt: 1974,
+        bldgsqft: 1600,
+      },
+    })
+    const res = mockRes()
+    await parcelHandler(parcelReq(tileQuery), res)
+    expect(landRecordsFetch).not.toHaveBeenCalled()
+    expect(res.body.providerStale).toBe(true)
+    expect(res.body.source).toBe('cache')
+    expect(res.body.properties.ownername).toBe('RUELAS SHERILYN')
+    expect(res.body.properties.ownertype).toBe('INDIVIDUAL')
+    expect(res.body.properties.ownerlist).toBeUndefined()
+    expect(res.body.properties.owner2).toBeUndefined()
+    expect(res.body.properties.mail_city).toBeUndefined()
+    expect(res.body.properties.careof).toBeUndefined()
+    expect(res.body.properties.yearbuilt).toBe(1974)
+    expect(JSON.stringify(res.body.properties)).not.toContain('DAVIS')
+    const cachedRow = writeParcelLookupCache.mock.calls[0][0]
+    expect(cachedRow).toMatchObject({
+      lrid: TILE,
+      scope: 'partial',
+      providerStale: true,
+      source: 'wms',
+    })
+    expect(cachedRow.properties.ownerlist).toBeUndefined()
+    expect(cachedRow.properties.ownername).toBe('RUELAS SHERILYN')
+    expect(cachedRow.properties.yearbuilt).toBe(1974)
+    expect(JSON.stringify(cachedRow.properties)).not.toContain('DAVIS')
   })
 
   it('returns null and does not call WFS when nothing matches the tap', async () => {
