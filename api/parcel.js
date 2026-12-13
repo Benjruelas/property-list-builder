@@ -10,6 +10,7 @@
 
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 import { landRecordsFetch } from './_lib/landRecordsAuth.js'
+import { consumeParcelLookup, sendParcelBudgetDenied } from './_lib/parcelUpstreamBudget.js'
 import {
   pickParcelFeature,
   pickNearestParcelFeature,
@@ -29,6 +30,16 @@ const WMS_BBOX_DELTA = 0.00015
 /** ~50m — enough to reach house lots from a street-center miss. */
 const WFS_NEARBY_DELTA = 0.00045
 const WFS_NEARBY_COUNT = 40
+
+async function providerFetch(url, options) {
+  const gate = await consumeParcelLookup()
+  if (!gate.allowed) {
+    const error = new Error('parcel lookup budget')
+    error.budget = gate
+    throw error
+  }
+  return landRecordsFetch(url, options)
+}
 
 async function readJson(res) {
   const text = await res.text()
@@ -60,13 +71,13 @@ async function fetchWmsFeaturesByPoint(lat, lng, apiKey) {
   url.searchParams.set('info_format', 'application/json')
   url.searchParams.set('feature_count', '10')
 
-  const res = await landRecordsFetch(url.toString(), { apiKey })
+  const res = await providerFetch(url.toString(), { apiKey })
   if (!res.ok) return { status: res.status, features: [] }
   return { status: res.status, features: parseGeoJsonFeatures(await readJson(res)) }
 }
 
 async function fetchWfsByLrid(lrid, apiKey) {
-  const post = await landRecordsFetch(WFS_BASE, {
+  const post = await providerFetch(WFS_BASE, {
     apiKey,
     method: 'POST',
     body: wfsGetFeatureByLridXml(lrid),
@@ -85,7 +96,7 @@ async function fetchWfsByLrid(lrid, apiKey) {
   url.searchParams.set('outputFormat', 'application/json')
   url.searchParams.set('count', '1')
 
-  const get = await landRecordsFetch(url.toString(), { apiKey })
+  const get = await providerFetch(url.toString(), { apiKey })
   data = await readJson(get)
   properties = parseGeoJsonFeatureProperties(data)
   return { status: get.status, properties, via: 'get' }
@@ -96,7 +107,7 @@ async function fetchWfsNearby(lat, lng, apiKey) {
   const north = lat + WFS_NEARBY_DELTA
   const west = lng - WFS_NEARBY_DELTA
   const east = lng + WFS_NEARBY_DELTA
-  const post = await landRecordsFetch(WFS_BASE, {
+  const post = await providerFetch(WFS_BASE, {
     apiKey,
     method: 'POST',
     body: wfsGetFeatureByBboxXml({
@@ -121,7 +132,7 @@ async function fetchWfsNearby(lat, lng, apiKey) {
   url.searchParams.set('bbox', `${west},${south},${east},${north},EPSG:4326`)
   url.searchParams.set('outputFormat', 'application/json')
   url.searchParams.set('count', String(WFS_NEARBY_COUNT))
-  const get = await landRecordsFetch(url.toString(), { apiKey })
+  const get = await providerFetch(url.toString(), { apiKey })
   const features = get.ok ? parseGeoJsonFeatures(await readJson(get)) : []
   return { status: get.status, features }
 }
@@ -209,6 +220,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, max-age=120')
     return res.status(200).json({ properties, source })
   } catch (e) {
+    if (e?.budget) return sendParcelBudgetDenied(res, e.budget)
     console.error('parcel lookup error:', e.message)
     return res.status(502).json({ error: 'parcel lookup failed' })
   }
