@@ -20,7 +20,12 @@ import {
 import { applyBboxCache, R2_BBOX_TTL_MS, TRANSIENT_CACHE_CONTROL } from './_lib/parcelCachePolicy.js'
 import { getR2Object, putR2Object } from './_lib/r2ObjectCache.js'
 import { loadOccupancyChunks } from './_lib/parcelBboxCache.js'
-import { consumeUpstreamParcelCall, sendParcelBudgetDenied } from './_lib/parcelUpstreamBudget.js'
+import {
+  consumeMeter,
+  latchMeterExhausted,
+  meterFromProvider,
+  sendParcelBudgetDenied,
+} from './_lib/parcelUpstreamBudget.js'
 
 const WFS_BASE = 'https://api.landrecords.us/pro/wfs'
 const MAX_COUNT = 200
@@ -40,16 +45,44 @@ async function readJson(res) {
   }
 }
 
-async function fetchWfsByBbox({ south, west, north, east, apiKey }) {
+async function latchQuery429(res) {
+  let meter = 'query'
+  try {
+    const text = await res.text()
+    if (text) meter = meterFromProvider(JSON.parse(text)?.meter) || 'query'
+  } catch {
+    // A non-JSON 429 still exhausts the query meter.
+  }
+  await latchMeterExhausted(meter)
+  const error = new Error('parcel query budget')
+  error.budget = {
+    allowed: false,
+    meter,
+    scope: 'monthly',
+    status: 503,
+    retryAfter: 3600,
+  }
+  throw error
+}
+
+async function fetchWfsByBbox({ south, west, north, east, apiKey, ip }) {
   const post = await landRecordsFetch(WFS_BASE, {
     apiKey,
     method: 'POST',
     body: wfsGetFeatureByBboxXml({ south, west, north, east, count: MAX_COUNT }),
     contentType: 'application/xml',
   })
+  if (post.status === 429) await latchQuery429(post)
   if (post.ok) {
     const features = parseGeoJsonFeatures(await readJson(post))
     if (features.length) return { status: post.status, features }
+  }
+
+  const again = await consumeMeter('query', { ip })
+  if (!again.allowed) {
+    const error = new Error('parcel query budget')
+    error.budget = again
+    throw error
   }
 
   const url = new URL(WFS_BASE)
@@ -61,6 +94,7 @@ async function fetchWfsByBbox({ south, west, north, east, apiKey }) {
   url.searchParams.set('outputFormat', 'application/json')
   url.searchParams.set('count', String(MAX_COUNT))
   const get = await landRecordsFetch(url.toString(), { apiKey })
+  if (get.status === 429) await latchQuery429(get)
   const features = get.ok ? parseGeoJsonFeatures(await readJson(get)) : []
   return { status: get.status, features }
 }
@@ -113,10 +147,10 @@ export default async function handler(req, res) {
       tiles,
       get: (key) => getR2Object(key, R2_BBOX_TTL_MS),
       put: (key, body) => putR2Object(key, body, 'application/json'),
-      allowUpstream: () => consumeUpstreamParcelCall({ ip, kind: 'bbox' }),
+      allowUpstream: () => consumeMeter('query', { ip }),
       getStale: (key) => getR2Object(key, 0), // 0 keeps an expired R2 chunk; still not a provider call
       fetchChunk: async (_tile, bounds) => {
-        const { features } = await fetchWfsByBbox({ ...bounds, apiKey })
+        const { features } = await fetchWfsByBbox({ ...bounds, apiKey, ip })
         return occupancyMapFromWfsFeatures(features)
       },
     })
@@ -132,6 +166,7 @@ export default async function handler(req, res) {
     applyBboxCache(res)
     return res.status(200).json({ occupancy: result.occupancy })
   } catch (e) {
+    if (e?.budget) return sendParcelBudgetDenied(res, e.budget)
     console.error('parcel-bbox error:', e.message)
     res.setHeader('Cache-Control', TRANSIENT_CACHE_CONTROL)
     return res.status(502).json({ error: 'parcel occupancy lookup failed' })

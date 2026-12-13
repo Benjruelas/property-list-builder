@@ -1,14 +1,20 @@
 /**
- * Admin read of month-to-date LandRecords usage, including point/lrid
- * lookups. Does not call the provider and does not increment the counters.
+ * Admin read and seed of Landstats meter usage. Does not call the provider.
+ *
+ * GET returns tile, details, and query counters for the provider window
+ * (resets at 00:05 UTC on the 1st).
+ * POST { meter: 'tile'|'details'|'query', count } sets that meter's stored
+ * month counter so it can be seeded from the Landstats dashboard. The env
+ * PARCEL_*_MONTH_OFFSET is added on top of the stored count; set one or the
+ * other for the same usage, not both.
  *
  * Production requires MIGRATE_ADMIN_UIDS or ADMIN_UIDS (uid or email).
- * Outside production an authenticated caller can read it when no allowlist
+ * Outside production an authenticated caller can use it when no allowlist
  * is set, matching migrate-infra.
  */
 
 import { authenticate } from './_lib/auth.js'
-import { readUpstreamUsage } from './_lib/parcelUpstreamBudget.js'
+import { readUpstreamUsage, seedMeterCount } from './_lib/parcelUpstreamBudget.js'
 import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 function adminAllowlist() {
@@ -20,11 +26,13 @@ function adminAllowlist() {
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   res.setHeader('Cache-Control', 'private, no-store')
   if (req.method === 'OPTIONS') return res.status(204).end()
-  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return sendJson(res, 405, { error: 'Method not allowed' })
+  }
 
   try {
     const { user } = await authenticate(req)
@@ -40,9 +48,14 @@ export default async function handler(req, res) {
       return sendJson(res, 403, { error: 'Forbidden' })
     }
 
+    if (req.method === 'POST') {
+      const body = req.body || {}
+      return sendJson(res, 200, await seedMeterCount(body.meter, body.count))
+    }
     return sendJson(res, 200, await readUpstreamUsage())
   } catch (err) {
     if (replyIfInvalidJsonBody(res, err)) return
+    if (err?.statusCode === 400) return sendJson(res, 400, { error: err.message })
     console.error('parcel-budget', err)
     return sendJson(res, 500, { error: 'Could not read parcel usage' })
   }

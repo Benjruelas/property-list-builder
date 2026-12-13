@@ -109,7 +109,7 @@ import { setNativePushActionHandler } from './utils/nativePush'
 import { isNativeApp, resolveApiUrl } from './utils/apiBase'
 import { beginNativeCameraPermissionRequest } from './photos/nativeCameraPermission'
 import { reverseGeocodeCity, addressFromProperties, resolveParcelDisplayAddress } from './utils/reverseGeocode'
-import { fetchLandRecordsParcel } from './utils/fetchLandRecordsParcel'
+import { fetchLandRecordsParcel, DETAILS_UNAVAILABLE_MESSAGE } from './utils/fetchLandRecordsParcel'
 import { smoothPath, totalDistanceMiles, totalDistanceKm } from './utils/pathSmoothing'
 import { MoveDealDialog } from './components/MoveDealDialog'
 import { CreateLeadDialog } from './components/CreateLeadDialog'
@@ -2910,6 +2910,7 @@ function App() {
         parcelId, lat, lng, address,
         addressSubtitle: display.subtitle || '',
         assessorDataLimited: !isLoading && !display.hasStreetAddress,
+        detailsNotice: data.detailsUnavailable ? DETAILS_UNAVAILABLE_MESSAGE : '',
         ownerName: properties.OWNER_NAME || '',
         marketValue: formatAssessorCurrency(properties.MKT_VAL),
         age,
@@ -3007,6 +3008,34 @@ function App() {
       }).then((result) => {
         if (controller.signal.aborted || currentPopupRef.current !== requestId) return
         const parcelData = applyLandRecordsParcel(result)
+        if (result?.detailsUnavailable) {
+          const fallback = {
+            ...buildTileParcelData(),
+            address: tileDisplay.title || 'Parcel',
+            addressDisplay: tileDisplay.hasStreetAddress ? tileDisplay : {
+              ...tileDisplay,
+              title: tileDisplay.title || 'Parcel',
+            },
+            detailsUnavailable: true,
+          }
+          if (isMultiSelectActive) {
+            setSelectedParcelsData((prevData) => {
+              if (!prevData.has(tileParcelId)) return prevData
+              const newMap = new Map(prevData)
+              newMap.set(tileParcelId, {
+                id: fallback.id,
+                properties: fallback.properties,
+                latlng: parcelCenter,
+                address: fallback.address,
+                detailsUnavailable: true,
+              })
+              return newMap
+            })
+          } else {
+            onParcelReady?.(fallback)
+          }
+          return
+        }
         if (!parcelData) {
           // WFS/WMS often 404s while tiles still paint — keep tile attrs, drop "Loading…".
           if (!hasStreet) {
@@ -3408,6 +3437,8 @@ function App() {
     if (!mapInstanceRef.current) {
       scheduleParcelHighlight(lat, lng, parcelId || null)
     }
+
+    if (!tileNeedsAssessorEnrichment(raw.properties || {})) return
 
     parcelFetchAbortRef.current?.abort()
     const controller = new AbortController()

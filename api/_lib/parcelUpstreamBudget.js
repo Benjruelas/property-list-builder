@@ -2,37 +2,47 @@ import { kv, kvAvailable } from './kvBootstrap.js'
 import { sendJson } from './sendJson.js'
 
 /**
- * Upstream LandRecords budget for parcel tiles and occupancy lookups.
+ * Landstats meters for parcel traffic. Each HTTP request to the provider
+ * increments exactly one of these, and a cache hit increments none.
  *
- * The provider allowance is 20,000 tiles per calendar month. Counters use
- * America/Chicago (US Central, CST/CDT) so the month and the day roll over
- * together. Keys:
- *   ratelimit:parcel-up:m:YYYY-MM              tile and occupancy, hard cap
- *   ratelimit:parcel-up:g:YYYY-MM-DD           tile and occupancy, daily cap
- *   ratelimit:parcel-up:ip:<ip>:YYYY-MM-DD     tile and occupancy, per address
- *   ratelimit:parcel-up:lookup:m:YYYY-MM       point/lrid lookups, count only
- *   ratelimit:parcel-up:lookup:d:YYYY-MM-DD    point/lrid lookups, that day
+ *   tile     PARCEL_TILE_VECTOR   .pbf cache misses
+ *   details  PARCEL_DETAILS       lrid lookup and WMS GetFeatureInfo
+ *   query    PARCEL_QUERY         WFS BBOX, including occupancy and the
+ *                                 click street-gap fallback
  *
- * CDN hits never reach this module. Callers must run it only after an R2
- * miss, and only a call that is about to contact the provider is counted.
- * Redis stores these integer counters, not tile bodies.
+ * The provider window resets at 00:05 UTC on the 1st. A timestamp before
+ * that instant still belongs to the previous month. Daily and per-address
+ * guards use the UTC date and are our own brakes, scaled from the old
+ * 1,500/day and 300/address guards in proportion to each meter's month.
  *
- * PARCEL_MONTHLY_CAP defaults to 19,000 (5% under the allowance).
- * PARCEL_DAILY_CAP defaults to 1,500 so one day cannot spend the month.
- * PARCEL_IP_DAILY_CAP defaults to 300 for a single address, tiles and
- * occupancy together. These replace LANDRECORDS_DAILY_UPSTREAM_LIMIT,
- * LANDRECORDS_TILE_IP_DAILY, and LANDRECORDS_BBOX_IP_DAILY.
+ * Defaults sit 5% under the public Pro allowances:
+ *   PARCEL_TILE_MONTHLY_CAP     95000   (allowance 100000)
+ *   PARCEL_DETAILS_MONTHLY_CAP  19000   (allowance 20000)
+ *   PARCEL_QUERY_MONTHLY_CAP     9500   (allowance 10000)
+ *
+ * PARCEL_TILE_MONTH_OFFSET, PARCEL_DETAILS_MONTH_OFFSET, and
+ * PARCEL_QUERY_MONTH_OFFSET add the provider's already-used count for this
+ * window. An admin POST /api/parcel-budget { meter, count } writes the
+ * stored counter instead. Use one of those, not both, for the same usage.
+ *
+ * Redis stores these integers, not tile or parcel bodies.
  */
 
-export const BUDGET_TIME_ZONE = 'America/Chicago'
-export const DEFAULT_MONTHLY = 19000
-export const DEFAULT_GLOBAL_DAILY = 1500
-export const DEFAULT_IP_DAILY = 300
+export const PROVIDER_RESET_MINUTE = 5
+export const METERS = ['tile', 'details', 'query']
 export const MONTHLY_WARN_RATIOS = [0.5, 0.8, 0.95]
 export const DAILY_WARN_RATIO = 0.8
 
 const MONTH_TTL_SEC = 40 * 86400
 const DAY_TTL_SEC = 3 * 86400
+const RESET_OFFSET_MS = PROVIDER_RESET_MINUTE * 60 * 1000
+
+const DEFAULTS = {
+  tile: { monthly: 95000, daily: 7500, ip: 1500 },
+  details: { monthly: 19000, daily: 1500, ip: 300 },
+  query: { monthly: 9500, daily: 750, ip: 150 },
+}
+
 const memory = new Map()
 const warned = new Set()
 
@@ -41,63 +51,96 @@ function positiveInt(value, fallback) {
   return Number.isFinite(n) && n > 0 ? n : fallback
 }
 
+function nonNegativeInt(value) {
+  const n = Number.parseInt(value, 10)
+  return Number.isFinite(n) && n >= 0 ? n : 0
+}
+
+export function normalizeMeter(meter) {
+  const name = String(meter || '').toLowerCase()
+  if (name === 'bbox' || name === 'occupancy') return 'query'
+  if (name === 'lookup') return 'details'
+  return METERS.includes(name) ? name : null
+}
+
+/** Map a Landstats error body's `meter` field onto our three names. */
+export function meterFromProvider(raw) {
+  const name = String(raw || '').toUpperCase()
+  if (name === 'PARCEL_TILE_VECTOR') return 'tile'
+  if (name === 'PARCEL_DETAILS') return 'details'
+  if (name === 'PARCEL_QUERY') return 'query'
+  return null
+}
+
+export function meterLimits(meter) {
+  const name = normalizeMeter(meter) || 'tile'
+  const env = name.toUpperCase()
+  const defaults = DEFAULTS[name]
+  return {
+    meter: name,
+    monthly: positiveInt(process.env[`PARCEL_${env}_MONTHLY_CAP`], defaults.monthly),
+    daily: positiveInt(process.env[`PARCEL_${env}_DAILY_CAP`], defaults.daily),
+    ip: positiveInt(process.env[`PARCEL_${env}_IP_DAILY_CAP`], defaults.ip),
+    offset: nonNegativeInt(process.env[`PARCEL_${env}_MONTH_OFFSET`]),
+  }
+}
+
 export function upstreamLimits() {
   return {
-    monthly: positiveInt(process.env.PARCEL_MONTHLY_CAP, DEFAULT_MONTHLY),
-    daily: positiveInt(process.env.PARCEL_DAILY_CAP, DEFAULT_GLOBAL_DAILY),
-    ip: positiveInt(process.env.PARCEL_IP_DAILY_CAP, DEFAULT_IP_DAILY),
+    tile: meterLimits('tile'),
+    details: meterLimits('details'),
+    query: meterLimits('query'),
   }
 }
 
-export function zonedParts(now = new Date(), timeZone = BUDGET_TIME_ZONE) {
-  const fmt = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
-  const bag = {
-    year: '1970', month: '01', day: '01', hour: '00', minute: '00', second: '00',
-  }
-  for (const part of fmt.formatToParts(now)) {
-    if (part.type !== 'literal') bag[part.type] = part.value
-  }
-  if (bag.hour === '24') bag.hour = '00'
-  return bag
+/**
+ * Provider month. 00:00–00:04:59.999 UTC on the 1st is still the previous
+ * month, because Landstats resets at 00:05 UTC.
+ */
+export function providerMonth(now = new Date()) {
+  const shifted = new Date(now.getTime() - RESET_OFFSET_MS)
+  return shifted.toISOString().slice(0, 7)
 }
 
-/** Wall-clock YYYY-MM-DD in America/Chicago. */
-export function upstreamDay(now = new Date()) {
-  const parts = zonedParts(now)
-  return `${parts.year}-${parts.month}-${parts.day}`
+/** UTC calendar day for the daily and per-address guards. */
+export function providerDay(now = new Date()) {
+  return now.toISOString().slice(0, 10)
 }
 
-/** Wall-clock YYYY-MM in America/Chicago. */
 export function upstreamMonth(now = new Date()) {
-  return upstreamDay(now).slice(0, 7)
+  return providerMonth(now)
 }
 
-function wallTimeToUtc(year, month, day, hour, minute, second, timeZone) {
-  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, second)
-  const got = zonedParts(new Date(utcGuess), timeZone)
-  const gotUtc = Date.UTC(+got.year, +got.month - 1, +got.day, +got.hour, +got.minute, +got.second)
-  return new Date(utcGuess - (gotUtc - utcGuess))
+export function upstreamDay(now = new Date()) {
+  return providerDay(now)
 }
 
-export function secondsUntilNextDay(now = new Date(), timeZone = BUDGET_TIME_ZONE) {
-  const parts = zonedParts(now, timeZone)
-  const next = wallTimeToUtc(+parts.year, +parts.month, +parts.day + 1, 0, 0, 0, timeZone)
-  return Math.max(60, Math.ceil((next.getTime() - now.getTime()) / 1000))
+export function secondsUntilNextDay(now = new Date()) {
+  const next = Date.UTC(
+    now.getUTCFullYear(),
+    now.getUTCMonth(),
+    now.getUTCDate() + 1,
+    0, 0, 0,
+  )
+  return Math.max(60, Math.ceil((next - now.getTime()) / 1000))
 }
 
-export function secondsUntilNextMonth(now = new Date(), timeZone = BUDGET_TIME_ZONE) {
-  const parts = zonedParts(now, timeZone)
-  const next = wallTimeToUtc(+parts.year, +parts.month + 1, 1, 0, 0, 0, timeZone)
-  return Math.max(60, Math.ceil((next.getTime() - now.getTime()) / 1000))
+export function secondsUntilNextMonth(now = new Date()) {
+  const shifted = new Date(now.getTime() - RESET_OFFSET_MS)
+  const next = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth() + 1, 1, 0, PROVIDER_RESET_MINUTE, 0)
+  return Math.max(60, Math.ceil((next - now.getTime()) / 1000))
+}
+
+function monthKey(meter, month) {
+  return `ratelimit:parcel-up:${meter}:m:${month}`
+}
+
+function dayKey(meter, day) {
+  return `ratelimit:parcel-up:${meter}:d:${day}`
+}
+
+function ipKey(meter, ip, day) {
+  return `ratelimit:parcel-up:${meter}:ip:${ip}:${day}`
 }
 
 function memoryIncr(fullKey, windowSec) {
@@ -122,6 +165,13 @@ function memoryRead(fullKey) {
   const entry = memory.get(fullKey)
   if (!entry || entry.reset <= Date.now()) return 0
   return entry.count
+}
+
+function memorySet(fullKey, value, windowSec) {
+  memory.set(fullKey, {
+    count: Math.max(0, Math.floor(Number(value) || 0)),
+    reset: Date.now() + windowSec * 1000,
+  })
 }
 
 async function incrCounter(fullKey, windowSec) {
@@ -172,36 +222,46 @@ async function readCount(fullKey) {
   }
 }
 
-/**
- * Reserve one provider call. The increment is refunded when the cap is
- * already spent, so a refusal does not count as a provider call.
- * A counter outage refuses the call (fail closed) so a Redis blip cannot
- * walk past the monthly allowance.
- */
-async function reserve(fullKey, limit, windowSec) {
-  const count = await incrCounter(fullKey, windowSec)
-  if (count == null) return { ok: false, count: limit, fullKey, failed: true }
-  if (count > limit) {
-    await refund(fullKey)
-    return { ok: false, count: limit, fullKey, failed: false }
-  }
-  return { ok: true, count, fullKey, failed: false }
-}
-
 function isNativeRedis(client) {
   return Boolean(client && typeof client.connect === 'function' && typeof client.hIncrBy === 'function')
 }
 
-/**
- * node-redis applies only uppercase NX/EX. Lowercase nx/ex is ignored, so the
- * warning flag would stay forever. @vercel/kv expects the lowercase names.
- * kvBootstrap rewrites lowercase on the REDIS_URL client; this still passes
- * the shape that client applies.
- */
+function expiryOptions(ttlSec) {
+  const seconds = Math.max(1, Math.floor(Number(ttlSec) || 0))
+  if (isNativeRedis(kv)) return { EX: seconds }
+  return { ex: seconds }
+}
+
 function warnFlagSetOptions(ttlSec) {
   const seconds = Math.max(1, Math.floor(Number(ttlSec) || 0))
   if (isNativeRedis(kv)) return { NX: true, EX: seconds }
   return { nx: true, ex: seconds }
+}
+
+async function setCounter(fullKey, value, windowSec) {
+  const n = Math.max(0, Math.floor(Number(value) || 0))
+  if (!kvAvailable || !kv || typeof kv.set !== 'function') {
+    memorySet(fullKey, n, windowSec)
+    return
+  }
+  await kv.set(fullKey, String(n), expiryOptions(windowSec))
+}
+
+/**
+ * Reserve one provider call. The increment is refunded when the cap is
+ * already spent, so a refusal does not count. A counter outage refuses
+ * the call so a Redis blip cannot walk past the allowance.
+ */
+async function reserve(fullKey, limit, windowSec, offset = 0) {
+  if (offset >= limit) return { ok: false, count: offset, fullKey, failed: false }
+  const count = await incrCounter(fullKey, windowSec)
+  if (count == null) return { ok: false, count: limit, fullKey, failed: true }
+  const effective = count + offset
+  if (effective > limit) {
+    await refund(fullKey)
+    return { ok: false, count: limit, fullKey, failed: false }
+  }
+  return { ok: true, count: effective, stored: count, fullKey, failed: false }
 }
 
 async function warnOnce(flag, message, ttlSec) {
@@ -222,32 +282,33 @@ async function warnOnce(flag, message, ttlSec) {
   console.warn(message)
 }
 
-async function warnMonthly(month, count, limit) {
+async function warnMonthly(meter, month, count, limit) {
   for (const ratio of MONTHLY_WARN_RATIOS) {
     const mark = Math.max(1, Math.ceil(limit * ratio))
     if (count < mark) continue
     const pct = Math.round(ratio * 100)
     await warnOnce(
-      `parcel-up:m:${month}:warn:${pct}`,
-      `[parcel-upstream] monthly provider usage reached ${pct}% (${count}/${limit}) for ${month} ${BUDGET_TIME_ZONE}`,
+      `parcel-up:${meter}:m:${month}:warn:${pct}`,
+      `[parcel-upstream] ${meter} usage reached ${pct}% (${count}/${limit}) for ${month}`,
       MONTH_TTL_SEC,
     )
   }
 }
 
-async function warnDaily(day, count, limit) {
+async function warnDaily(meter, day, count, limit) {
   const mark = Math.max(1, Math.ceil(limit * DAILY_WARN_RATIO))
   if (count < mark) return
   await warnOnce(
-    `parcel-up:g:${day}:warn:80`,
-    `[parcel-upstream] ${count} provider calls on ${day} ${BUDGET_TIME_ZONE}, daily budget ${limit}`,
+    `parcel-up:${meter}:d:${day}:warn:80`,
+    `[parcel-upstream] ${count} ${meter} calls on ${day}, daily budget ${limit}`,
     DAY_TTL_SEC,
   )
 }
 
-function deny(scope, retryAfter, count) {
+function deny(meter, scope, retryAfter, count) {
   return {
     allowed: false,
+    meter,
     scope,
     retryAfter: Math.max(60, Number(retryAfter) || 3600),
     count,
@@ -255,50 +316,60 @@ function deny(scope, retryAfter, count) {
   }
 }
 
+function windowKeys(meter, { day, month, now, ip }) {
+  const clock = now instanceof Date ? now : new Date()
+  const dayKeyValue = day || providerDay(clock)
+  const monthKeyValue = month || (day ? String(day).slice(0, 7) : providerMonth(clock))
+  return {
+    clock,
+    day: dayKeyValue,
+    month: monthKeyValue,
+    monthly: monthKey(meter, monthKeyValue),
+    daily: dayKey(meter, dayKeyValue),
+    ip: ipKey(meter, ip || 'unknown', dayKeyValue),
+  }
+}
+
 /**
- * Count one provider call (tile or occupancy) and refuse it when the
- * monthly, daily, or per-IP budget is spent.
+ * Count one HTTP request on a single meter. `tile` and `query` no longer
+ * share a counter. `bbox` is an alias for `query`.
  */
-export async function consumeUpstreamParcelCall({
+export async function consumeMeter(meter, {
   ip = 'unknown',
-  kind = 'tile',
   day,
   month,
   now,
 } = {}) {
-  const clock = now instanceof Date ? now : new Date()
-  const dayKey = day || upstreamDay(clock)
-  const monthKey = month || (day ? String(day).slice(0, 7) : upstreamMonth(clock))
-  const limits = upstreamLimits()
+  const name = normalizeMeter(meter)
+  if (!name) return deny('tile', 'monthly', 60, 0)
+  const limits = meterLimits(name)
+  const keys = windowKeys(name, { day, month, now, ip })
 
-  const monthly = await reserve(`ratelimit:parcel-up:m:${monthKey}`, limits.monthly, MONTH_TTL_SEC)
+  const monthly = await reserve(keys.monthly, limits.monthly, MONTH_TTL_SEC, limits.offset)
   if (!monthly.ok) {
-    return deny('monthly', monthly.failed ? 60 : secondsUntilNextMonth(clock), monthly.count)
+    return deny(name, 'monthly', monthly.failed ? 60 : secondsUntilNextMonth(keys.clock), monthly.count)
   }
 
-  const daily = await reserve(`ratelimit:parcel-up:g:${dayKey}`, limits.daily, DAY_TTL_SEC)
+  const daily = await reserve(keys.daily, limits.daily, DAY_TTL_SEC, 0)
   if (!daily.ok) {
     await refund(monthly.fullKey)
-    return deny('daily', daily.failed ? 60 : secondsUntilNextDay(clock), daily.count)
+    return deny(name, 'daily', daily.failed ? 60 : secondsUntilNextDay(keys.clock), daily.count)
   }
 
-  const ipResult = await reserve(
-    `ratelimit:parcel-up:ip:${ip}:${dayKey}`,
-    limits.ip,
-    DAY_TTL_SEC,
-  )
+  const ipResult = await reserve(keys.ip, limits.ip, DAY_TTL_SEC, 0)
   if (!ipResult.ok) {
     await refund(daily.fullKey)
     await refund(monthly.fullKey)
-    return deny('ip', ipResult.failed ? 60 : secondsUntilNextDay(clock), ipResult.count)
+    return deny(name, 'ip', ipResult.failed ? 60 : secondsUntilNextDay(keys.clock), ipResult.count)
   }
 
-  await warnMonthly(monthKey, monthly.count, limits.monthly)
-  await warnDaily(dayKey, daily.count, limits.daily)
+  await warnMonthly(name, keys.month, monthly.count, limits.monthly)
+  await warnDaily(name, keys.day, daily.count, limits.daily)
   return {
     allowed: true,
     scope: 'ok',
-    kind,
+    meter: name,
+    kind: name,
     retryAfter: 0,
     count: monthly.count,
     dailyCount: daily.count,
@@ -306,101 +377,100 @@ export async function consumeUpstreamParcelCall({
   }
 }
 
-/**
- * Point and lrid lookups are counted apart from tiles. Unset
- * PARCEL_LOOKUP_MONTHLY_CAP means count only. A positive value is the
- * monthly ceiling and can be turned on without a code change.
- */
-export function lookupMonthlyCap() {
-  const raw = process.env.PARCEL_LOOKUP_MONTHLY_CAP
-  if (raw == null || String(raw).trim() === '') return null
-  const cap = Number.parseInt(String(raw), 10)
-  return Number.isFinite(cap) && cap > 0 ? cap : null
-}
-
-function lookupKeys(day, month) {
-  return {
-    month: `ratelimit:parcel-up:lookup:m:${month}`,
-    day: `ratelimit:parcel-up:lookup:d:${day}`,
-  }
+/** Tile and occupancy entry. Occupancy (`bbox`) spends the query meter. */
+export async function consumeUpstreamParcelCall({
+  ip = 'unknown',
+  kind = 'tile',
+  day,
+  month,
+  now,
+} = {}) {
+  const meter = kind === 'bbox' || kind === 'query' ? 'query' : 'tile'
+  return consumeMeter(meter, { ip, day, month, now })
 }
 
 /**
- * Count one WMS/WFS lookup. With no monthly cap this always allows the
- * provider call. A counter outage blocks the call only while a cap is set.
+ * One WMS/WFS attribute lookup (lrid or GetFeatureInfo). This is the
+ * details meter, capped on its own. A BBOX search must use consumeMeter('query').
  */
-export async function consumeParcelLookup({ day, month, now } = {}) {
-  const clock = now instanceof Date ? now : new Date()
-  const dayKey = day || upstreamDay(clock)
-  const monthKey = month || (day ? String(day).slice(0, 7) : upstreamMonth(clock))
-  const keys = lookupKeys(dayKey, monthKey)
-  const cap = lookupMonthlyCap()
-
-  if (cap == null) {
-    const count = await incrCounter(keys.month, MONTH_TTL_SEC)
-    const dailyCount = await incrCounter(keys.day, DAY_TTL_SEC)
-    return {
-      allowed: true,
-      scope: 'ok',
-      kind: 'lookup',
-      retryAfter: 0,
-      count: count ?? 0,
-      dailyCount: dailyCount ?? 0,
-      status: 200,
-    }
-  }
-
-  const monthly = await reserve(keys.month, cap, MONTH_TTL_SEC)
-  if (!monthly.ok) {
-    return {
-      allowed: false,
-      scope: 'lookup',
-      retryAfter: monthly.failed ? 60 : secondsUntilNextMonth(clock),
-      count: monthly.count,
-      status: 503,
-    }
-  }
-  const dailyCount = await incrCounter(keys.day, DAY_TTL_SEC)
-  if (dailyCount == null) {
-    await refund(keys.month)
-    return {
-      allowed: false,
-      scope: 'lookup',
-      retryAfter: 60,
-      count: Math.max(0, monthly.count - 1),
-      status: 503,
-    }
-  }
-  return {
-    allowed: true,
-    scope: 'ok',
-    kind: 'lookup',
-    retryAfter: 0,
-    count: monthly.count,
-    dailyCount,
-    status: 200,
-  }
+export async function consumeParcelLookup(options = {}) {
+  return consumeMeter('details', options)
 }
 
-/** Month-to-date and day-to-date provider calls. Does not increment. */
-export async function readUpstreamUsage({ day, month, now } = {}) {
-  const clock = now instanceof Date ? now : new Date()
-  const dayKey = day || upstreamDay(clock)
-  const monthKey = month || upstreamMonth(clock)
-  const limits = upstreamLimits()
-  const lookups = lookupKeys(dayKey, monthKey)
+/**
+ * Landstats answered 429 for this meter. Pin the local month counter at
+ * the cap so later requests stop before they reach the provider.
+ */
+export async function latchMeterExhausted(meter, { now, month } = {}) {
+  const name = normalizeMeter(meter) || meterFromProvider(meter)
+  if (!name) return null
+  const limits = meterLimits(name)
+  const keys = windowKeys(name, { now, month, ip: 'latch' })
+  const storedTarget = Math.max(0, limits.monthly - limits.offset)
+  try {
+    await setCounter(keys.monthly, storedTarget, MONTH_TTL_SEC)
+  } catch (error) {
+    console.warn('[parcel-upstream] could not latch meter', name, error?.message || error)
+    memorySet(keys.monthly, storedTarget, MONTH_TTL_SEC)
+  }
+  console.warn(`[parcel-upstream] ${name} latched at cap ${limits.monthly} until ${keys.month} resets`)
+  return { meter: name, cap: limits.monthly, month: keys.month }
+}
+
+/**
+ * Replace the stored month counter. The env offset is not written here;
+ * reported usage is stored + offset.
+ */
+export async function seedMeterCount(meter, count, { now, month } = {}) {
+  const name = normalizeMeter(meter)
+  if (!name) {
+    const error = new Error('meter must be tile, details, or query')
+    error.statusCode = 400
+    throw error
+  }
+  const value = Number.parseInt(count, 10)
+  if (!Number.isFinite(value) || value < 0) {
+    const error = new Error('count must be a non-negative integer')
+    error.statusCode = 400
+    throw error
+  }
+  const keys = windowKeys(name, { now, month, ip: 'seed' })
+  await setCounter(keys.monthly, value, MONTH_TTL_SEC)
+  return readUpstreamUsage({ now, month: keys.month, day: keys.day })
+}
+
+async function readMeter(meter, day, month) {
+  const limits = meterLimits(meter)
+  const stored = await readCount(monthKey(meter, month))
   return {
-    timeZone: BUDGET_TIME_ZONE,
-    month: monthKey,
-    day: dayKey,
-    monthlyCount: await readCount(`ratelimit:parcel-up:m:${monthKey}`),
+    meter,
+    monthlyCount: stored + limits.offset,
+    storedCount: stored,
+    offset: limits.offset,
     monthlyCap: limits.monthly,
-    dailyCount: await readCount(`ratelimit:parcel-up:g:${dayKey}`),
+    dailyCount: await readCount(dayKey(meter, day)),
     dailyCap: limits.daily,
     ipDailyCap: limits.ip,
-    lookupMonthlyCount: await readCount(lookups.month),
-    lookupDailyCount: await readCount(lookups.day),
-    lookupMonthlyCap: lookupMonthlyCap(),
+  }
+}
+
+/** Month-to-date usage for all three meters. Does not increment. */
+export async function readUpstreamUsage({ day, month, now } = {}) {
+  const clock = now instanceof Date ? now : new Date()
+  const dayKeyValue = day || providerDay(clock)
+  const monthKeyValue = month || (day ? String(day).slice(0, 7) : providerMonth(clock))
+  const [tile, details, query] = await Promise.all([
+    readMeter('tile', dayKeyValue, monthKeyValue),
+    readMeter('details', dayKeyValue, monthKeyValue),
+    readMeter('query', dayKeyValue, monthKeyValue),
+  ])
+  return {
+    reset: '00:05 UTC on the 1st',
+    month: monthKeyValue,
+    day: dayKeyValue,
+    tile,
+    details,
+    query,
   }
 }
 
@@ -416,6 +486,7 @@ export function resetUpstreamBudgetState() {
 export function sendParcelBudgetDenied(res, budget = {}) {
   const retryAfter = Math.max(60, Number(budget.retryAfter) || 3600)
   const status = budget.scope === 'monthly' || budget.status === 503 ? 503 : 429
+  const meter = normalizeMeter(budget.meter) || budget.meter || 'tile'
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
@@ -424,9 +495,12 @@ export function sendParcelBudgetDenied(res, budget = {}) {
   res.setHeader('Vercel-CDN-Cache-Control', 'no-store')
   res.setHeader('Retry-After', String(retryAfter))
   sendJson(res, status, {
-    error: 'Parcel data is temporarily unavailable.',
+    error: meter === 'details'
+      ? 'More details are unavailable right now.'
+      : 'Parcel data is temporarily unavailable.',
     code: 'parcel_budget',
     scope: budget.scope || 'daily',
+    meter,
     retryAfter,
   })
   return res

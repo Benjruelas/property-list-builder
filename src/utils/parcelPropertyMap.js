@@ -198,22 +198,54 @@ export function mapProperties(raw) {
   return canonical
 }
 
+/**
+ * Click card and details header, and whether the vector tile carries them.
+ * Landstats `@pbf` features (layer `parcels`, and the richer `parcel_us`
+ * layer this app also paints) include the first group. The second group is
+ * lookup-only. Missing a lookup-only field must not force /api/parcel.
+ */
+export const CLICK_PANEL_FIELDS = [
+  { key: 'SITUS_ADDR', label: 'Street address', pbf: 'parceladdr' },
+  { key: 'SITUS_CITY', label: 'City', pbf: 'parcelcity' },
+  { key: 'SITUS_STATE', label: 'State', pbf: 'parcelstate' },
+  { key: 'OWNER_NAME', label: 'Owner', pbf: 'ownername' },
+  { key: 'OWNER_TYPE', label: 'Owner type', pbf: 'ownertype' },
+  { key: 'MKT_VAL', label: 'Total assessed value', pbf: 'totalvalue' },
+  { key: 'LAND_VAL', label: 'Land value', pbf: 'landvalue' },
+  { key: 'IMPR_VAL', label: 'Improvement value', pbf: 'imprvalue' },
+  { key: 'USE_CODE', label: 'Land use code', pbf: 'usecode' },
+  { key: 'ZONING', label: 'Zoning', pbf: 'zoningcode' },
+  { key: 'CALC_AREA_SQM', label: 'Polygon area', pbf: 'calcarea' },
+  { key: 'SITUS_ZIP', label: 'ZIP', pbf: null },
+  { key: 'MAIL_ADDR', label: 'Mailing address', pbf: null },
+  { key: 'HOMESTEAD_EXEMPTION', label: 'Homestead exemption', pbf: null },
+  { key: 'YEAR_BUILT', label: 'Year built', pbf: null },
+  { key: 'BLDG_SQFT', label: 'Building sqft', pbf: null },
+  { key: 'USE_DESC', label: 'Land use description', pbf: null },
+  { key: 'SALE_PRICE', label: 'Last sale price', pbf: null },
+  { key: 'LEGAL_DESC', label: 'Legal description', pbf: null },
+]
+
 /** True when the tile already has an owner — skip WFS. Address-only tiles do not count. */
 export function tileHasOwnerName(properties = {}) {
   return !!String(properties.OWNER_NAME || properties.OWNER || properties.OWNERNME1 || '').trim()
 }
 
 /**
- * Reduced nationwide tiles often include situs + value but omit owner, mailing,
- * year built, beds, etc. Enrich whenever any of those assessor fields are missing.
+ * The click card can render from the tile when it already has an owner plus
+ * a street address or an assessed value. Year built, mailing, and homestead
+ * are not on the pbf, so they are not required here.
  */
+export function tileCoversClickPanel(properties = {}) {
+  if (!tileHasOwnerName(properties)) return false
+  const address = String(properties.SITUS_ADDR || properties.ADDRESS || properties.SITE_ADDR || '').trim()
+  const value = properties.MKT_VAL ?? properties.TOTAL_VALUE
+  return Boolean(address) || (value != null && value !== '')
+}
+
+/** Call /api/parcel only when the tile cannot fill the click card. */
 export function tileNeedsAssessorEnrichment(properties = {}) {
-  if (!tileHasOwnerName(properties)) return true
-  const mail = properties.MAIL_ADDR || properties.MAILING_ADDR || properties.PSTLADRESS
-  if (!String(mail || '').trim()) return true
-  const year = properties.YEAR_BUILT || properties.YEARBLT
-  if (year == null || year === '') return true
-  return false
+  return !tileCoversClickPanel(properties)
 }
 
 export function formatAssessorCurrency(value) {

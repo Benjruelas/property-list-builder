@@ -10,9 +10,12 @@ export const TRANSIENT_PARCEL_UPSTREAM_STATUSES = new Set([
   401, 403, 408, 429, 500, 502, 503, 504,
 ])
 
-/** Same-URL retry helps for these. 401/403 are WAF/auth — try the next origin URL. */
+/**
+ * Same-URL retry helps for these. 401/403 are WAF/auth — try the next origin URL.
+ * 429 is a spent Landstats meter: retrying it is a storm, so it is not in this set.
+ */
 export const RETRYABLE_PARCEL_UPSTREAM_STATUSES = new Set([
-  408, 429, 500, 502, 503, 504,
+  408, 500, 502, 503, 504,
 ])
 
 /** HTTP status for a cached/upstream empty parcel tile at zoom `zi`. */

@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const landRecordsFetch = vi.hoisted(() => vi.fn())
+const readParcelLookupCache = vi.hoisted(() => vi.fn(async () => null))
+const writeParcelLookupCache = vi.hoisted(() => vi.fn(async () => {}))
 
 vi.mock('../kvBootstrap.js', () => ({ kv: null, kvAvailable: false }))
 vi.mock('../landRecordsAuth.js', () => ({ landRecordsFetch }))
+vi.mock('../parcelLookupCache.js', () => ({
+  readParcelLookupCache,
+  writeParcelLookupCache,
+}))
 vi.mock('../auth.js', () => ({
   authenticate: async (req) => {
     if (!req.headers?.authorization) return { user: null }
@@ -51,8 +57,15 @@ describe('parcel lookup provider counting', () => {
   beforeEach(() => {
     resetUpstreamBudgetState()
     landRecordsFetch.mockReset()
+    readParcelLookupCache.mockReset()
+    readParcelLookupCache.mockResolvedValue(null)
+    writeParcelLookupCache.mockReset()
     vi.stubEnv('LANDRECORDS_API_KEY', 'test-key')
-    vi.stubEnv('PARCEL_LOOKUP_MONTHLY_CAP', '')
+    vi.stubEnv('PARCEL_DETAILS_MONTHLY_CAP', '')
+    vi.stubEnv('PARCEL_DETAILS_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_DETAILS_IP_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_QUERY_MONTHLY_CAP', '100')
+    vi.stubEnv('PARCEL_QUERY_DAILY_CAP', '100')
     vi.stubEnv('VERCEL_ENV', '')
     vi.stubEnv('NODE_ENV', 'test')
     vi.stubEnv('ADMIN_UIDS', 'admin@example.com')
@@ -70,13 +83,13 @@ describe('parcel lookup provider counting', () => {
     expect(res.body.properties.ownername).toBe('Ada')
     expect(landRecordsFetch).toHaveBeenCalledTimes(1)
     const usage = await readUpstreamUsage()
-    expect(usage.lookupMonthlyCount).toBe(1)
-    expect(usage.lookupDailyCount).toBe(1)
-    expect(usage.lookupMonthlyCap).toBeNull()
-    expect(usage.monthlyCount).toBe(0)
+    expect(usage.details.monthlyCount).toBe(1)
+    expect(usage.details.dailyCount).toBe(1)
+    expect(usage.tile.monthlyCount).toBe(0)
+    expect(usage.query.monthlyCount).toBe(0)
   })
 
-  it('counts each WFS attempt when the first response is empty', async () => {
+  it('uses one lrid request and does not also send the cql GET', async () => {
     landRecordsFetch
       .mockResolvedValueOnce(jsonResponse({ features: [] }))
       .mockResolvedValueOnce(jsonResponse({
@@ -86,11 +99,30 @@ describe('parcel lookup provider counting', () => {
     await parcelHandler(parcelReq({ lat: '32.7', lng: '-96.8', lrid: LRID }), res)
     expect(res.statusCode).toBe(200)
     expect(landRecordsFetch).toHaveBeenCalledTimes(2)
-    expect((await readUpstreamUsage()).lookupMonthlyCount).toBe(2)
+    const calls = landRecordsFetch.mock.calls.map((call) => JSON.stringify(call))
+    expect(calls.some((body) => body.includes('cql_filter'))).toBe(false)
+    expect(calls[0]).toContain('PropertyIsEqualTo')
+    expect(calls[1]).toContain('GetFeatureInfo')
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(2)
+    expect((await readUpstreamUsage()).query.monthlyCount).toBe(0)
   })
 
-  it('does not call the provider once PARCEL_LOOKUP_MONTHLY_CAP is spent', async () => {
-    vi.stubEnv('PARCEL_LOOKUP_MONTHLY_CAP', '1')
+  it('does not call the provider when the attribute cache hits', async () => {
+    readParcelLookupCache.mockResolvedValueOnce({
+      properties: { ownername: 'Cached' },
+      source: 'cache',
+    })
+    const res = mockRes()
+    await parcelHandler(parcelReq({ lat: '32.7', lng: '-96.8', lrid: LRID }), res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.properties.ownername).toBe('Cached')
+    expect(res.body.source).toBe('cache')
+    expect(landRecordsFetch).not.toHaveBeenCalled()
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(0)
+  })
+
+  it('does not call the provider once the details cap is spent', async () => {
+    vi.stubEnv('PARCEL_DETAILS_MONTHLY_CAP', '1')
     landRecordsFetch.mockResolvedValue(jsonResponse({
       features: [{ properties: { ownername: 'Ada' } }],
     }))
@@ -104,16 +136,20 @@ describe('parcel lookup provider counting', () => {
     expect(second.statusCode).toBe(503)
     expect(second.body).toMatchObject({
       code: 'parcel_budget',
-      scope: 'lookup',
-      error: 'Parcel data is temporarily unavailable.',
+      scope: 'monthly',
+      meter: 'details',
+      error: 'More details are unavailable right now.',
     })
     expect(second.headers['Access-Control-Allow-Origin']).toBe('*')
     expect(Number(second.headers['Retry-After'])).toBeGreaterThanOrEqual(60)
     expect(landRecordsFetch).toHaveBeenCalledTimes(1)
-    expect((await readUpstreamUsage()).lookupMonthlyCount).toBe(1)
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(1)
   })
 
   it('includes lookup usage on the admin read', async () => {
+    vi.stubEnv('PARCEL_DETAILS_MONTHLY_CAP', '')
+    vi.stubEnv('PARCEL_QUERY_MONTHLY_CAP', '')
+    vi.stubEnv('PARCEL_TILE_MONTHLY_CAP', '')
     landRecordsFetch.mockResolvedValue(jsonResponse({
       features: [{ properties: { ownername: 'Ada' } }],
     }))
@@ -125,8 +161,30 @@ describe('parcel lookup provider counting', () => {
       query: {},
     }, res)
     expect(res.statusCode).toBe(200)
-    expect(res.body.lookupMonthlyCount).toBe(1)
-    expect(res.body.lookupDailyCount).toBe(1)
-    expect(res.body.lookupMonthlyCap).toBeNull()
+    expect(res.body.details.monthlyCount).toBe(1)
+    expect(res.body.details.dailyCount).toBe(1)
+    expect(res.body.details.monthlyCap).toBe(19000)
+    expect(res.body.tile.monthlyCap).toBe(95000)
+    expect(res.body.query.monthlyCap).toBe(9500)
+  })
+
+  it('latches details when Landstats returns 429 and does not call again', async () => {
+    vi.stubEnv('PARCEL_DETAILS_MONTHLY_CAP', '50')
+    landRecordsFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({ meter: 'PARCEL_DETAILS', error: 'over' }),
+    })
+    const first = mockRes()
+    await parcelHandler(parcelReq({ lat: '32.7', lng: '-96.8' }), first)
+    expect(first.statusCode).toBe(503)
+    expect(first.body.meter).toBe('details')
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+
+    const second = mockRes()
+    await parcelHandler(parcelReq({ lat: '32.71', lng: '-96.81' }), second)
+    expect(second.statusCode).toBe(503)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(50)
   })
 })

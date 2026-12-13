@@ -14,7 +14,12 @@ import {
   TRANSIENT_CACHE_CONTROL,
 } from './_lib/parcelCachePolicy.js'
 import { getR2Object, putR2Object, readVersionedObject } from './_lib/r2ObjectCache.js'
-import { consumeUpstreamParcelCall, sendParcelBudgetDenied } from './_lib/parcelUpstreamBudget.js'
+import {
+  consumeMeter,
+  latchMeterExhausted,
+  meterFromProvider,
+  sendParcelBudgetDenied,
+} from './_lib/parcelUpstreamBudget.js'
 
 const EMPTY_MARKER = Buffer.alloc(0)
 const TRANSIENT_RETRY_DELAY_MS = 250
@@ -94,6 +99,8 @@ async function fetchLandRecordsPbf(zi, xi, yi) {
     }
 
     lastUpstream = upstream
+    // 429: the tile meter is spent. Do not try the next URL.
+    if (upstream.status === 429) return { upstream }
     // 401/403: next candidate URL (advertised XYZ). Other errors: stop.
     if (upstream.status !== 401 && upstream.status !== 403) {
       return { upstream }
@@ -155,7 +162,7 @@ export default async function handler(req, res) {
     console.error('R2 read error (falling through to origin):', e.message)
   }
 
-  const budget = await consumeUpstreamParcelCall({ ip: clientIp(req), kind: 'tile' })
+  const budget = await consumeMeter('tile', { ip: clientIp(req) })
   if (!budget.allowed) {
     try {
       // A zero TTL keeps an R2 object past its fresh lifetime. This is not a provider call.
@@ -177,6 +184,23 @@ export default async function handler(req, res) {
     writeTile(r2Key, EMPTY_MARKER).catch(() => {})
     res.setHeader('X-Parcel-Cache', 'miss')
     return sendEmptyTile(res, zi)
+  }
+
+  if (upstream.status === 429) {
+    let meter = 'tile'
+    try {
+      const text = await upstream.text()
+      if (text) meter = meterFromProvider(JSON.parse(text)?.meter) || 'tile'
+    } catch {
+      // Still latch the tile meter.
+    }
+    await latchMeterExhausted(meter)
+    return sendParcelBudgetDenied(res, {
+      meter,
+      scope: 'monthly',
+      status: 503,
+      retryAfter: 3600,
+    })
   }
 
   if (!upstream.ok) {

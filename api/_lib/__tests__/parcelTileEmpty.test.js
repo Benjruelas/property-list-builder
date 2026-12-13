@@ -31,9 +31,9 @@ describe('transient LandRecords upstream', () => {
     expect(isTransientParcelUpstreamStatus(200)).toBe(false)
   })
 
-  it('retries 429/5xx on the same URL but not Cloudflare/auth 403', () => {
-    expect(isRetryableParcelUpstreamStatus(429)).toBe(true)
+  it('retries 5xx on the same URL but not a spent-meter 429 or Cloudflare/auth 403', () => {
     expect(isRetryableParcelUpstreamStatus(502)).toBe(true)
+    expect(isRetryableParcelUpstreamStatus(429)).toBe(false)
     expect(isRetryableParcelUpstreamStatus(403)).toBe(false)
     expect(isRetryableParcelUpstreamStatus(401)).toBe(false)
   })
