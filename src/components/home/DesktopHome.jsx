@@ -41,7 +41,9 @@ export function DesktopHome({ model, onAction }) {
               <h2>{card.title}</h2>
               {card.summary ? <p>{card.summary}</p> : null}
             </header>
-            {card.empty ? (
+            {card.loading ? (
+              <p className="desktop-home-empty" role="status">{card.loadingText}</p>
+            ) : card.empty ? (
               <p className="desktop-home-empty">{card.emptyText}</p>
             ) : (
               <ul>

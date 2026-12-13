@@ -1453,6 +1453,7 @@ function App() {
     reports: homeRecords.reports,
     forms: homeRecords.forms,
     tasks: homeRecords.tasks,
+    tasksLoading: !!currentUser?.uid && canAccessFeature('tasks') && homeRecords.tasksReady !== true,
     activities: homeRecords.activities,
     billingLoading,
   }), [
@@ -1838,15 +1839,19 @@ function App() {
     if (!currentUser || isAuthSessionSignedOut()) return
 
     const snapshot = leadsSnapshot || leadsRef.current
-    const priority = (priorityLeadIds || [
-      leadsDetailLeadIdRef.current,
-      photoModeLeadRef.current?.id,
-    ]).filter(Boolean)
+    // The Home card reads the list payload. A full lead is loaded only when
+    // that lead is open, never once per row on the card.
+    const requested = [...new Set((priorityLeadIds?.length
+      ? priorityLeadIds
+      : [leadsDetailLeadIdRef.current, photoModeLeadRef.current?.id]
+    ).filter(Boolean))]
+    if (!requested.length) return
     const pendingUploadsByLeadId = countPendingUploadsByLeadId(photoUploadManager.getSnapshot())
     const leadIds = collectLeadsNeedingPhotoHydrate(snapshot, {
-      priorityLeadIds: priority,
+      priorityLeadIds: requested,
       pendingUploadsByLeadId,
-      limit: typeof limit === 'number' ? limit : 5,
+      limit: typeof limit === 'number' ? limit : requested.length,
+      onlyPriority: true,
     }).filter((leadId) => !deletedLeadIdsRef.current.has(leadId))
     if (!leadIds.length) return
 

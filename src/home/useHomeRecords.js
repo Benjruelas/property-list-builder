@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { fetchActivity } from '../utils/activity'
 import { fetchTemplates } from '../utils/forms'
 import { fetchPhotoReports } from '../utils/photoReports'
@@ -27,13 +27,16 @@ export function useHomeRecords({
   activity = false,
 } = {}) {
   const [records, setRecords] = useState(EMPTY)
+  const [tasksReady, setTasksReady] = useState(false)
 
   useEffect(() => {
     if (!enabled || typeof getToken !== 'function') {
       setRecords(EMPTY)
+      setTasksReady(false)
       return undefined
     }
     let cancelled = false
+    setTasksReady(false)
     ;(async () => {
       const [quoteRows, reportRows, formRows, taskRows, activityBody] = await Promise.all([
         quotes ? fetchQuotes(getToken).catch(() => []) : [],
@@ -50,11 +53,12 @@ export function useHomeRecords({
         tasks: taskRows || [],
         activities: activityBody?.activities || [],
       })
+      setTasksReady(true)
     })()
     return () => {
       cancelled = true
     }
   }, [enabled, getToken, quotes, reports, forms, tasks, activity])
 
-  return records
+  return useMemo(() => ({ ...records, tasksReady }), [records, tasksReady])
 }
