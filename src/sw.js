@@ -34,7 +34,10 @@ self.addEventListener('activate', (event) => {
       const keys = await caches.keys()
       await Promise.all(
         keys
-          .filter((k) => k.startsWith('knockscout-parcel-details-') && k !== PARCEL_CACHE)
+          .filter((k) => (
+            (k.startsWith('knockscout-parcel-details-') && k !== PARCEL_CACHE)
+            || (k.startsWith('knockscout-map-tiles-') && k !== TILE_CACHE)
+          ))
           .map((k) => caches.delete(k)),
       )
     } catch {
@@ -121,7 +124,8 @@ addRoute()
 
 // v6: parcel details must NetworkFirst — SWR was serving poisoned `{properties:null}`
 // from earlier failed lookups around the user, so clicks never showed owner/OO fields.
-const TILE_CACHE = 'knockscout-map-tiles-v5'
+// Tile cache v6 drops long-lived 410/204 entries that pinned parent-tile fallbacks.
+const TILE_CACHE = 'knockscout-map-tiles-v6'
 const PARCEL_CACHE = 'knockscout-parcel-details-v6'
 
 /** Only cache successful assessor payloads — never cache empty misses. */
@@ -158,7 +162,7 @@ registerRoute(
   new CacheFirst({
     cacheName: TILE_CACHE,
     plugins: [
-      new CacheableResponsePlugin({ statuses: [200, 204, 410] }),
+      new CacheableResponsePlugin({ statuses: [200] }),
       new ExpirationPlugin({
         maxEntries: 2500,
         // Same fresh lifetime as the tile CDN. Shorter would refetch tiles the edge still holds.

@@ -37,8 +37,8 @@ describe('parcelTiles', () => {
     expect(PARCEL_SOURCE_MIN_ZOOM).toBeLessThan(PARCEL_LAYER_MIN_ZOOM)
   })
 
-  it('requests z17 so metros that are empty at z16 (Duncanville) still load', () => {
-    expect(PARCEL_TILE_MAXZOOM).toBe(17)
+  it('overzooms z16 and does not request the older z17 dataset', () => {
+    expect(PARCEL_TILE_MAXZOOM).toBe(16)
     expect(PARCEL_TILE_MAXZOOM).toBeGreaterThan(PARCEL_LAYER_MIN_ZOOM)
   })
 })

@@ -7,6 +7,11 @@ export const PARCEL_LOOKUP_TTL_SEC = 30 * 24 * 60 * 60
 /** An empty lookup stays empty briefly, then a click may try again. */
 export const PARCEL_LOOKUP_NEGATIVE_TTL_MS = 60 * 60 * 1000
 export const PARCEL_LOOKUP_NEGATIVE_TTL_SEC = 60 * 60
+/**
+ * Bump when the tile dataset changes so cached attributes from an older
+ * extract are not reused. v2 matches the z16-only tiles (TILE_CACHE_VERSION v5).
+ */
+export const PARCEL_LOOKUP_DATA_VERSION = 'v2'
 
 function r2Configured() {
   return Boolean(
@@ -26,14 +31,14 @@ export function roundCoord(value) {
 export function lridCacheKey(lrid) {
   const id = String(lrid || '').trim().toLowerCase()
   if (!id) return null
-  return `parcels/lookup/v1/lrid/${id}.json`
+  return `parcels/lookup/${PARCEL_LOOKUP_DATA_VERSION}/lrid/${id}.json`
 }
 
 export function pointCacheKey(lat, lng) {
   const rlat = roundCoord(lat)
   const rlng = roundCoord(lng)
   if (rlat == null || rlng == null) return null
-  return `parcels/lookup/v1/pt/${rlat}/${rlng}.json`
+  return `parcels/lookup/${PARCEL_LOOKUP_DATA_VERSION}/pt/${rlat}/${rlng}.json`
 }
 
 function decode(raw) {

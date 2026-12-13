@@ -14,7 +14,13 @@
  */
 
 export const TILE_PROVIDER = 'landrecords'
-export const TILE_CACHE_VERSION = 'v4'
+export const TILE_CACHE_VERSION = 'v5'
+/**
+ * Older R2 prefixes for z16 and below. A hit is copied into the current
+ * version so a version bump does not call Landstats. z17 and above are not
+ * read from these prefixes: that zoom is a different, older dataset.
+ */
+export const TILE_CACHE_PREVIOUS_VERSIONS = ['v4']
 export const BBOX_CACHE_VERSION = 'v1'
 
 const DAY_SECONDS = 24 * 60 * 60
@@ -32,8 +38,11 @@ export const R2_BBOX_TTL_MS = 30 * DAY_MS
 
 export const TRANSIENT_CACHE_CONTROL = 'private, no-store'
 
-export function tileObjectKey(z, x, y) {
-  return `tiles/${TILE_PROVIDER}/${TILE_CACHE_VERSION}/${z}/${x}/${y}.pbf`
+/** 410/204 must not sit on the CDN for 30 days or they pin a parent-tile fallback. */
+export const EMPTY_TILE_SECONDS = 60
+
+export function tileObjectKey(z, x, y, version = TILE_CACHE_VERSION) {
+  return `tiles/${TILE_PROVIDER}/${version}/${z}/${x}/${y}.pbf`
 }
 
 /** Pre-version R2 keys. Read on miss so a deploy does not refetch the provider. */
@@ -59,6 +68,14 @@ export function applyTileCache(res) {
     cdnSeconds: TILE_CDN_SECONDS,
     swrSeconds: TILE_SWR_SECONDS,
   })
+}
+
+export function applyEmptyTileCache(res) {
+  const value = `public, max-age=${EMPTY_TILE_SECONDS}`
+  const cdn = `public, s-maxage=${EMPTY_TILE_SECONDS}`
+  res.setHeader('Cache-Control', value)
+  res.setHeader('CDN-Cache-Control', cdn)
+  res.setHeader('Vercel-CDN-Cache-Control', cdn)
 }
 
 export function applyBboxCache(res) {

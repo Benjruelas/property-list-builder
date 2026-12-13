@@ -11,6 +11,7 @@ vi.mock('../r2ObjectCache.js', () => ({
 }))
 
 import {
+  PARCEL_LOOKUP_DATA_VERSION,
   lridCacheKey,
   pointCacheKey,
   readParcelLookupCache,
@@ -41,6 +42,12 @@ describe('parcel lookup cache', () => {
     store.set(lridCacheKey(LRID), Buffer.from(JSON.stringify(raw)))
     store.set(pointCacheKey(32.7767, -96.797), Buffer.from(JSON.stringify(raw)))
     expect(await readParcelLookupCache({ lrid: LRID, lat: 32.7767, lng: -96.797 })).toBeNull()
+  })
+
+  it('keys details by the current parcel dataset version', () => {
+    expect(PARCEL_LOOKUP_DATA_VERSION).toBe('v2')
+    expect(lridCacheKey(LRID)).toBe(`parcels/lookup/v2/lrid/${LRID}.json`)
+    expect(pointCacheKey(32.7, -96.8)).toBe('parcels/lookup/v2/pt/32.70000/-96.80000.json')
   })
 
   it('prefers a stored parcel over a miss shape', async () => {
