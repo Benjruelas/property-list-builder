@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  ADDITIONAL_RECORDS_UNAVAILABLE,
   fetchLandRecordsParcel,
   resetParcelLookupDedupe,
 } from '../fetchLandRecordsParcel'
@@ -45,6 +46,31 @@ describe('fetchLandRecordsParcel', () => {
     const result = await fetchLandRecordsParcel({ lat: 32.7, lng: -96.8, lrid: LRID })
     expect(result.detailsUnavailable).toBe(true)
     expect(result.message).toBe('More details are unavailable right now.')
+  })
+
+  it('turns a null provider record into the additional-records message', async () => {
+    fetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ properties: null, source: 'none' }),
+    })
+    const result = await fetchLandRecordsParcel({
+      lat: 32.54212,
+      lng: -97.32011,
+      lrid: LRID,
+      address: '912 LINDEN DR',
+      owner: 'RUELAS SHERILYN',
+      value: 385000,
+    })
+    expect(result.properties).toBeNull()
+    expect(result.additionalRecordsUnavailable).toBe(true)
+    expect(result.message).toBe(ADDITIONAL_RECORDS_UNAVAILABLE)
+    expect(result.message).toBe('Additional records unavailable for this parcel')
+    const url = String(fetch.mock.calls[0][0])
+    expect(url).toContain('/api/parcel?')
+    expect(url).toContain('address=912+LINDEN+DR')
+    expect(url).toContain('owner=RUELAS+SHERILYN')
+    expect(url).toContain('value=385000')
   })
 
   it('does not need a lookup when the tile already has owner and address', () => {

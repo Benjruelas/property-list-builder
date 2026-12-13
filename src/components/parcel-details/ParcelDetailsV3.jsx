@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } f
 import { DirectionsPicker } from '../DirectionsPicker'
 import { cn } from '@/lib/utils'
 import { useParcelDetailsData, CATEGORIES } from './useParcelDetailsData'
+import { ADDITIONAL_RECORDS_UNAVAILABLE, DETAILS_UNAVAILABLE_MESSAGE } from '@/utils/fetchLandRecordsParcel'
 import { ContactSection } from './ContactSection'
 import { ParcelDetailsActionTile } from './ParcelDetailsActionTile'
 import { NotesSection } from './NotesSection'
@@ -62,6 +63,7 @@ export function ParcelDetailsV3({ isOpen, onClose, parcelData, onEmailClick, onP
         >
           <DialogHeader className="px-6 pt-5 pb-3 border-b-0 text-left">
             <PanelBackButton onClick={() => closeDetails(true)} className="mt-1" />
+            <p className="parcel-details-owner text-sm opacity-70 mt-3">{ADDITIONAL_RECORDS_UNAVAILABLE}</p>
           </DialogHeader>
         </DialogContent>
       </Dialog>
@@ -146,6 +148,12 @@ export function ParcelDetailsV3({ isOpen, onClose, parcelData, onEmailClick, onP
                 </div>
                 {quickStats.value && (
                   <p className="parcel-details-value text-lg font-semibold mt-1.5 leading-tight">{quickStats.value}</p>
+                )}
+                {(parcelData?.additionalRecordsUnavailable || parcelData?.detailsUnavailable) && (
+                  <p className="parcel-details-owner text-sm opacity-70 mt-2">
+                    {parcelData.additionalRecordsNote
+                      || (parcelData.detailsUnavailable ? DETAILS_UNAVAILABLE_MESSAGE : ADDITIONAL_RECORDS_UNAVAILABLE)}
+                  </p>
                 )}
               </div>
             </div>

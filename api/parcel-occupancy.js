@@ -128,7 +128,9 @@ export default async function handler(req, res) {
   }
   // A blank PROP_ID-only row is the failed FeatureServer parse. Treat it as a
   // miss so the next tap can overwrite it. A real details row still hits.
-  if (cached?.properties && !parcelRecordIsEmpty(cached.properties)) {
+  // A partial details row restored the tile owner and dropped mailing. It is
+  // not an occupancy answer, so the tap still does its own lookup.
+  if (cached?.scope !== 'partial' && cached?.properties && !parcelRecordIsEmpty(cached.properties)) {
     const cachedOwner = cached.properties.OWNER_NAME || cached.properties.ownername
     // A stored previous owner (the 912 DAVIS row) must not paint a 30-day icon.
     // Do not call the provider again for that row; the caller purges it.
