@@ -193,6 +193,31 @@ describe('home cards by role', () => {
       .toBe('3 active · 2 New · 1 Contacted · 1 Lost · 1 Converted')
   })
 
+  it('shows follow-ups as loading until the task request finishes', () => {
+    const waiting = buildHomeDashboard({
+      signedIn: true,
+      canAccess: soloAccess,
+      tasks: [],
+      tasksLoading: true,
+    })
+    const card = visibleCards(waiting).find((item) => item.id === 'tasks')
+    expect(card.loading).toBe(true)
+    expect(card.empty).toBe(false)
+    expect(card.loadingText).toBe('Loading follow-ups…')
+    expect(card.items).toEqual([])
+
+    const loaded = buildHomeDashboard({
+      signedIn: true,
+      canAccess: soloAccess,
+      tasks: [],
+      tasksLoading: false,
+    })
+    const empty = visibleCards(loaded).find((item) => item.id === 'tasks')
+    expect(empty.loading).toBe(false)
+    expect(empty.empty).toBe(true)
+    expect(empty.emptyText).toBe('No follow-ups scheduled.')
+  })
+
   it('formats follow-up times in the same local clock as the Tasks page', () => {
     const iso = '2026-12-14T05:54:00.000Z'
     const ms = Date.parse(iso)

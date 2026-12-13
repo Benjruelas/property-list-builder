@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { shouldIgnoreBootLoadError } from '../utils/authSession'
+import { shouldRefetchLeadsList } from '../utils/leads'
 
 const SYNC_BASE_MS = 30000
 const SYNC_JITTER_MS = 10000
@@ -26,7 +27,9 @@ export function useTeamDataSync({ enabled, refreshPipelines, refreshLeads, hydra
       const { refreshPipelines, refreshLeads, hydrateSharedAssets } = refreshRef.current
       try {
         await refreshPipelines?.()
-        await refreshLeads?.()
+        // Boot already requested the list. Skip a second view=list while that
+        // read is still the sign-in fetch. A later poll still hits the network.
+        if (shouldRefetchLeadsList()) await refreshLeads?.()
         if (!cancelled) await hydrateSharedAssets?.()
       } catch (error) {
         if (!shouldIgnoreBootLoadError(error)) console.warn('Team sync failed', error)

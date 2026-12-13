@@ -32,11 +32,25 @@ const LOCAL_LEADS_UID_KEY = 'user_leads_local_uid'
 const DELETED_LEADS_KEY = 'user_leads_deleted_ids'
 const MAX_LEAD_ACTIVITY = 200
 let leadsListVersion = null
+let lastLeadsListOkAt = 0
 const inflightLeadLists = new Map()
+
+/** Sign-in boot and the first sync tick land inside this window. A later poll does not. */
+export const SIGN_IN_LEADS_FRESH_MS = 15000
 
 export function resetLeadsListEtag() {
   leadsListVersion = null
+  lastLeadsListOkAt = 0
   inflightLeadLists.clear()
+}
+
+export function shouldRefetchLeadsList(now = Date.now(), freshMs = SIGN_IN_LEADS_FRESH_MS) {
+  if (!lastLeadsListOkAt) return true
+  return now - lastLeadsListOkAt >= freshMs
+}
+
+function noteLeadsListFetched() {
+  lastLeadsListOkAt = Date.now()
 }
 
 let currentLeadsUid = null
@@ -399,19 +413,24 @@ export function leadNeedsPhotoHydrate(lead, { pendingUploadCount = 0 } = {}) {
 
 /**
  * Collect lead ids that need photo hydration, prioritizing open/shared views first.
+ * onlyPriority limits the result to those ids. Home passes that so a list row
+ * is not fetched until the lead is opened.
  * @param {Array} leads
- * @param {{ priorityLeadIds?: string[], pendingUploadsByLeadId?: Map<string, number>, limit?: number }} options
+ * @param {{ priorityLeadIds?: string[], pendingUploadsByLeadId?: Map<string, number>, limit?: number, onlyPriority?: boolean }} options
  */
 export function collectLeadsNeedingPhotoHydrate(
   leads,
-  { priorityLeadIds = [], pendingUploadsByLeadId = new Map(), limit = 5 } = {},
+  { priorityLeadIds = [], pendingUploadsByLeadId = new Map(), limit = 5, onlyPriority = false } = {},
 ) {
   const list = Array.isArray(leads) ? leads : []
   const priority = [...new Set((priorityLeadIds || []).filter(Boolean))]
-  const ordered = [
-    ...priority.map((id) => list.find((lead) => lead.id === id)).filter(Boolean),
-    ...list.filter((lead) => !priority.includes(lead.id)),
-  ]
+  if (onlyPriority && priority.length === 0) return []
+  const ordered = onlyPriority
+    ? priority.map((id) => list.find((lead) => lead.id === id) || { id })
+    : [
+      ...priority.map((id) => list.find((lead) => lead.id === id)).filter(Boolean),
+      ...list.filter((lead) => !priority.includes(lead.id)),
+    ]
 
   const ids = []
   for (const lead of ordered) {
@@ -469,8 +488,12 @@ async function fetchLeadsRequest(getToken, { view = 'list', signal } = {}) {
   const version = res.headers.get('X-Data-Version')
   if (version) leadsListVersion = version.trim()
   const data = await res.json()
-  if (data?.notModified) return { notModified: true }
+  if (data?.notModified) {
+    noteLeadsListFetched()
+    return { notModified: true }
+  }
   const leads = data.leads || []
+  noteLeadsListFetched()
   return leads
 }
 

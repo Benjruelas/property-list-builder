@@ -30,6 +30,18 @@ describe('DesktopHome', () => {
     expect(screen.queryByRole('heading', { name: 'Team activity' })).toBeNull()
   })
 
+  it('shows follow-ups as loading instead of an empty list', () => {
+    const model = buildHomeDashboard({
+      signedIn: true,
+      canAccess: () => true,
+      tasks: [],
+      tasksLoading: true,
+    })
+    render(<DesktopHome model={model} onAction={() => {}} />)
+    expect(screen.getByRole('status').textContent).toBe('Loading follow-ups…')
+    expect(screen.queryByText('No follow-ups scheduled.')).toBeNull()
+  })
+
   it('opens the map from the sidebar and from a quick action', () => {
     const onNavigate = vi.fn()
     const model = buildHomeDashboard({ signedIn: false })

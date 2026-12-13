@@ -225,24 +225,27 @@ function taskWhen(task) {
   return at == null ? 'No date' : formatTaskScheduledDate(at)
 }
 
-function taskCard(tasks, visible) {
+function taskCard(tasks, visible, loading = false) {
   const open = (tasks || []).filter((task) => !task.completed)
   const now = Date.now()
   const overdue = open.filter((task) => {
     const at = getTaskDueTimestamp(task)
     return at != null && at < now
   })
+  const showLoading = !!loading && open.length === 0
   return {
     id: 'tasks',
     title: 'Follow-ups',
     visible,
     locked: false,
-    empty: open.length === 0,
+    loading: showLoading,
+    loadingText: 'Loading follow-ups…',
+    empty: !showLoading && open.length === 0,
     emptyText: 'No follow-ups scheduled.',
-    summary: open.length
-      ? `${open.length} open${overdue.length ? ` · ${overdue.length} overdue` : ''}`
-      : '',
-    items: recent(open).map((task) => ({
+    summary: showLoading || open.length === 0
+      ? ''
+      : `${open.length} open${overdue.length ? ` · ${overdue.length} overdue` : ''}`,
+    items: showLoading ? [] : recent(open).map((task) => ({
       id: task.id,
       primary: task.title || 'Untitled task',
       secondary: taskWhen(task),
@@ -357,6 +360,7 @@ export function buildHomeDashboard({
   reports = [],
   forms = [],
   tasks = [],
+  tasksLoading = false,
   activities = [],
   billingLoading = false,
 } = {}) {
@@ -387,7 +391,7 @@ export function buildHomeDashboard({
     listCard(lists, listsOn),
     leadCard(leads, leadStatuses, pipelines, leadsOn),
     dealCard(pipelines, dealsOn),
-    taskCard(tasks, tasksOn),
+    taskCard(tasks, tasksOn, tasksLoading),
     documentCard({
       id: 'quotes',
       title: 'Quotes',
