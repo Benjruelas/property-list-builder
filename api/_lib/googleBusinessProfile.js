@@ -5,7 +5,6 @@
 import crypto from 'node:crypto'
 import { kv, kvAvailable } from './kvBootstrap.js'
 import { getAllTeams, saveAllTeams, loadTeamsForUser } from './teams.js'
-import { sendJson } from './sendJson.js'
 
 export const GBP_SCOPE = 'https://www.googleapis.com/auth/business.manage'
 export const MAX_FEATURED_REVIEWS = 3
@@ -304,7 +303,7 @@ export async function exchangeCodeForTokens(code, redirectUri) {
       grant_type: 'authorization_code',
     }),
   })
-  const data = await sendJson(res, res.statusCode || 200, ).catch(() => ({}))
+  const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const err = new Error(data.error_description || data.error || 'Token exchange failed')
     err.status = 400
@@ -324,7 +323,7 @@ export async function refreshAccessToken(refreshToken) {
       grant_type: 'refresh_token',
     }),
   })
-  const data = await sendJson(res, res.statusCode || 200, ).catch(() => ({}))
+  const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const err = new Error(data.error_description || data.error || 'Token refresh failed')
     err.status = 401
@@ -349,7 +348,7 @@ async function googleGet(url, accessToken) {
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
   })
-  const data = await sendJson(res, res.statusCode || 200, ).catch(() => ({}))
+  const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const err = new Error(data.error?.message || data.error_description || data.error || `Google API ${res.status}`)
     err.status = res.status

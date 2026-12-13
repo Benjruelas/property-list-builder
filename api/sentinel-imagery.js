@@ -49,7 +49,7 @@ function putToR2(key, body, contentType = 'image/jpeg') {
 async function fetchWaybackVersions() {
   const res = await fetch('https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer?f=json')
   if (!res.ok) throw new Error(`Wayback metadata: ${res.status}`)
-  const data = await sendJson(res, res.statusCode || 200, )
+  const data = await res.json()
   const selection = data.Selection || []
 
   const byYear = {}

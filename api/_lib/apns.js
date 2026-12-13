@@ -4,7 +4,6 @@
  */
 
 import { SignJWT, importPKCS8 } from 'jose'
-import { sendJson } from './sendJson.js'
 
 let cachedKey = null
 let cachedJwt = null
@@ -109,7 +108,7 @@ export async function sendApnsNotification(deviceToken, payload) {
 
   let reason = `http_${res.status}`
   try {
-    const errBody = await sendJson(res, res.statusCode || 200, )
+    const errBody = await res.json()
     if (errBody?.reason) reason = errBody.reason
   } catch {
     /* ignore */
