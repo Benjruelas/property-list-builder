@@ -106,6 +106,11 @@ import { fetchTeamContext } from './utils/teams'
 import { getAllTeamMembers } from './utils/teamTaskUtils'
 import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEAM_FEATURE_ACCESS_DENIED_MESSAGE, featureIdForFeedNav, hiddenMenuFeatureIds } from './utils/teamFeatures'
 import { useBilling } from './hooks/useBilling'
+import { DesktopHome } from './components/home/DesktopHome'
+import { DesktopShell } from './components/home/DesktopShell'
+import { buildHomeDashboard } from './home/desktopHome'
+import { useDesktopShell } from './home/useDesktopShell'
+import { useHomeRecords } from './home/useHomeRecords'
 import { subscribeToWebPush } from './utils/pushNotifications'
 import { setNativePushActionHandler } from './utils/nativePush'
 import { isNativeApp, resolveApiUrl } from './utils/apiBase'
@@ -275,6 +280,8 @@ function App() {
   const skipTracingAvailable = isSkipTracingAvailable()
   const { currentUser, getToken, logout, loading: authLoading } = useAuth()
   const {
+    billing,
+    loading: billingLoading,
     canAccessQuotes,
     canAccessForms,
     canAccessReports,
@@ -287,6 +294,15 @@ function App() {
 
   const nav = useNavigation()
   const pp = nav.panelProps
+  const desktopShell = useDesktopShell()
+  const showDesktopMapRef = useRef(() => {})
+  showDesktopMapRef.current = () => {
+    if (desktopShell.enabled) desktopShell.setPage('map')
+  }
+  useEffect(() => {
+    if (!desktopShell.enabled) return
+    if ((nav.state.mapOverlayStack || []).length > 0) desktopShell.setPage('map')
+  }, [desktopShell.enabled, desktopShell.setPage, nav.state.mapOverlayStack])
 
   const {
     isActivityPanelOpen,
@@ -691,10 +707,20 @@ function App() {
     if (map.isStyleLoaded()) apply()
     else map.once('style.load', apply)
   }, [])
+  const welcomeTourActive = shouldShowWelcomeTour({
+    currentUser,
+    permissionsReady,
+    notificationsReady,
+    tourCompleted: settings.tourCompleted,
+    bootSplashVisible,
+  })
+  const showMap = !desktopShell.enabled || desktopShell.page === 'map' || welcomeTourActive
   const { mapStyle: basemapStyle, basemapStatus, retryBasemap } = useBasemapStyle(settings.mapStyle, {
     onTileUrlRefresh: refreshBasemapTiles,
+    enabled: showMap,
   })
   // Keep the logo splash up until the shell is painted — avoid black map → tiles → leads.
+  // Desktop Home does not mount the map, so the splash must not wait on basemap tiles.
   const bootAppReady = isBootAppReady({
     authLoading,
     basemapStatus,
@@ -702,6 +728,7 @@ function App() {
     currentUser,
     leadsBootSettled,
     leadsLoading,
+    mapRequired: showMap,
   })
   const showAppLoading = !bootAppReady
   const appLoadingMessage = useMemo(
@@ -1366,6 +1393,50 @@ function App() {
     },
     [teamMembership, teamMemberFeatures, canAccessQuotes, canAccessForms, canAccessReports]
   )
+
+  const homeRecords = useHomeRecords({
+    enabled: desktopShell.enabled && !!currentUser?.uid,
+    getToken,
+    quotes: canAccessFeature('quotes'),
+    reports: canAccessFeature('reports'),
+    forms: canAccessFeature('forms'),
+    tasks: canAccessFeature('tasks'),
+    activity: !!teamMembership?.teamId && canAccessFeature('activity'),
+  })
+
+  const homeModel = useMemo(() => buildHomeDashboard({
+    signedIn: !!currentUser?.uid,
+    billing,
+    teamMembership,
+    teams,
+    pendingInvites: pendingTeamInvites,
+    canAccessTeams,
+    canAccess: canAccessFeature,
+    lists,
+    leads,
+    leadStatuses,
+    pipelines,
+    quotes: homeRecords.quotes,
+    reports: homeRecords.reports,
+    forms: homeRecords.forms,
+    tasks: homeRecords.tasks,
+    activities: homeRecords.activities,
+    billingLoading,
+  }), [
+    currentUser?.uid,
+    billing,
+    teamMembership,
+    teams,
+    pendingTeamInvites,
+    canAccessTeams,
+    canAccessFeature,
+    lists,
+    leads,
+    leadStatuses,
+    pipelines,
+    homeRecords,
+    billingLoading,
+  ])
 
   const isTeamAdminViewer = teamMembership?.role === 'admin'
   const canPublishLivePath =
@@ -3481,6 +3552,7 @@ function App() {
   }, [])
 
   const handleGoToParcelOnMap = useCallback((raw) => {
+    showDesktopMapRef.current()
     if (!raw) return
     const parcelCenter = resolveParcelCenter(raw)
     if (!parcelCenter) {
@@ -4633,6 +4705,72 @@ function App() {
     })
   }, [currentUser, refreshPaths, refreshLists, refreshLeads])
 
+  const showHome = desktopShell.enabled && desktopShell.page === 'home' && !welcomeTourActive
+  const desktopActiveId = isListPanelOpen ? 'lists'
+    : isLeadsPanelOpen ? 'leads'
+    : (isDealsPanelOpen || isDealPipelineOpen) ? 'deals'
+    : isTasksPanelOpen ? 'tasks'
+    : isSchedulePanelOpen ? 'schedule'
+    : isQuotesPanelOpen ? 'quotes'
+    : isFormsPanelOpen ? 'forms'
+    : isReportsPanelOpen ? 'reports'
+    : isPathsPanelOpen ? 'paths'
+    : isOutreachPanelOpen ? 'outreach'
+    : isActivityPanelOpen ? 'activity'
+    : isSettingsPanelOpen ? 'settings'
+    : desktopShell.page
+
+  const handleDesktopNavigate = useCallback((id) => {
+    if (id === 'home') {
+      desktopShell.setPage('home')
+      nav.resetToMapFullState()
+      return
+    }
+    if (id === 'map') {
+      desktopShell.setPage('map')
+      nav.resetToMap()
+      return
+    }
+    if (id === 'login') {
+      nav.openLogin()
+      return
+    }
+    if (id === 'team') {
+      nav.openTeams()
+      return
+    }
+    const openers = {
+      lists: openListPanel,
+      leads: openLeadsPanel,
+      deals: openDealsPanel,
+      tasks: openTasks,
+      schedule: openSchedule,
+      quotes: openQuotesPanel,
+      forms: openFormsPanel,
+      reports: openReportsPanel,
+      paths: openPathsPanel,
+      outreach: handleOpenOutreach,
+      activity: () => guardFeature('activity', () => nav.toggleActivityFromActionBar()),
+      settings: openSettingsPanel,
+    }
+    openers[id]?.()
+  }, [
+    desktopShell,
+    nav,
+    openListPanel,
+    openLeadsPanel,
+    openDealsPanel,
+    openTasks,
+    openSchedule,
+    openQuotesPanel,
+    openFormsPanel,
+    openReportsPanel,
+    openPathsPanel,
+    handleOpenOutreach,
+    guardFeature,
+    openSettingsPanel,
+  ])
+
   return (
     <OfflineStatusProvider getToken={getToken}>
     <UserDataSyncProvider getToken={getToken}>
@@ -4645,6 +4783,16 @@ function App() {
     />
     <OfflineBanner />
     <div style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', minHeight: 'var(--vw-height, 100vh)' }}>
+      {desktopShell.enabled ? (
+        <DesktopShell
+          nav={homeModel.nav}
+          activeId={desktopActiveId}
+          onNavigate={handleDesktopNavigate}
+        />
+      ) : null}
+      {showHome ? (
+        <DesktopHome model={homeModel} onAction={handleDesktopNavigate} />
+      ) : null}
       {shouldShowLocationOnboarding({
         currentUser,
         permissionsReady,
@@ -4697,12 +4845,23 @@ function App() {
           showMenu={showMenu}
         />
       )}
-      {basemapStatus === 'error' && (
+      {showMap && basemapStatus === 'error' && (
         <BasemapErrorBanner onRetry={retryBasemap} />
       )}
       {/* Map layer - explicitly at z-index 0 so dialogs/panels appear above */}
-      <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
-        {basemapStatus === 'ready' && basemapStyle ? (
+      <div
+        className="desktop-map-stage"
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: desktopShell.enabled ? 'var(--desktop-nav-width)' : 0,
+          zIndex: 0,
+          visibility: showMap ? 'visible' : 'hidden',
+        }}
+      >
+        {showMap && basemapStatus === 'ready' && basemapStyle ? (
         <MapGL
           initialViewState={mapInitialViewState}
           maxTileCacheSize={80}
@@ -4832,6 +4991,7 @@ function App() {
         />
       </div>
 
+      {showMap ? (
       <ParcelPopupV1
         popupData={popupData}
         clickedParcelData={clickedParcelData}
@@ -4843,8 +5003,9 @@ function App() {
         onOpenPhotos={handleParcelPhotos}
         isLead={popupData ? isParcelALeadCheck(clickedParcelData || popupData) : false}
       />
+      ) : null}
 
-      {isTeamAdminViewer && teamLiveSessions.length > 0 ? (
+      {showMap && isTeamAdminViewer && teamLiveSessions.length > 0 ? (
         <button
           type="button"
           className="team-live-paths-chip"
@@ -4855,6 +5016,7 @@ function App() {
         </button>
       ) : null}
 
+      {showMap ? (
       <AddressSearch
         onLocationFound={(location) => {
           showToast(`Navigated to: ${location.address}`, 'success')
@@ -4940,7 +5102,9 @@ function App() {
         }}
         onOpenChange={setIsMapSearchOpen}
       />
+      ) : null}
 
+      {showMap ? (
       <MapControls
         onRecenter={handleRecenter}
         locationPermission={locationPermission}
@@ -4950,7 +5114,9 @@ function App() {
         onQuickPhotoMode={beginQuickPhotoCapture}
         faded={isMapSearchOpen}
       />
+      ) : null}
 
+      {desktopShell.enabled ? null : (
       <MobileActionBar
         activeId={
           isDealPipelineOpen ? 'pipes'
@@ -4990,6 +5156,7 @@ function App() {
         onLogin={openLogin}
         hiddenFeatureIds={hiddenMenuFeatureIds(teamMembership, teamMemberFeatures)}
       />
+      )}
 
       <ListPanel
         currentUser={currentUser}
