@@ -1,6 +1,6 @@
 /**
- * Admin read of month-to-date LandRecords usage. Does not call the provider
- * and does not increment the counters.
+ * Admin read of month-to-date LandRecords usage, including point/lrid
+ * lookups. Does not call the provider and does not increment the counters.
  *
  * Production requires MIGRATE_ADMIN_UIDS or ADMIN_UIDS (uid or email).
  * Outside production an authenticated caller can read it when no allowlist

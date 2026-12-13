@@ -7,9 +7,11 @@ import { sendJson } from './sendJson.js'
  * The provider allowance is 20,000 tiles per calendar month. Counters use
  * America/Chicago (US Central, CST/CDT) so the month and the day roll over
  * together. Keys:
- *   ratelimit:parcel-up:m:YYYY-MM       monthly total, hard cap
- *   ratelimit:parcel-up:g:YYYY-MM-DD    global daily total
- *   ratelimit:parcel-up:ip:<ip>:YYYY-MM-DD
+ *   ratelimit:parcel-up:m:YYYY-MM              tile and occupancy, hard cap
+ *   ratelimit:parcel-up:g:YYYY-MM-DD           tile and occupancy, daily cap
+ *   ratelimit:parcel-up:ip:<ip>:YYYY-MM-DD     tile and occupancy, per address
+ *   ratelimit:parcel-up:lookup:m:YYYY-MM       point/lrid lookups, count only
+ *   ratelimit:parcel-up:lookup:d:YYYY-MM-DD    point/lrid lookups, that day
  *
  * CDN hits never reach this module. Callers must run it only after an R2
  * miss, and only a call that is about to contact the provider is counted.
@@ -186,11 +188,27 @@ async function reserve(fullKey, limit, windowSec) {
   return { ok: true, count, fullKey, failed: false }
 }
 
+function isNativeRedis(client) {
+  return Boolean(client && typeof client.connect === 'function' && typeof client.hIncrBy === 'function')
+}
+
+/**
+ * node-redis applies only uppercase NX/EX. Lowercase nx/ex is ignored, so the
+ * warning flag would stay forever. @vercel/kv expects the lowercase names.
+ * kvBootstrap rewrites lowercase on the REDIS_URL client; this still passes
+ * the shape that client applies.
+ */
+function warnFlagSetOptions(ttlSec) {
+  const seconds = Math.max(1, Math.floor(Number(ttlSec) || 0))
+  if (isNativeRedis(kv)) return { NX: true, EX: seconds }
+  return { nx: true, ex: seconds }
+}
+
 async function warnOnce(flag, message, ttlSec) {
   if (warned.has(flag)) return
   if (kvAvailable && kv && typeof kv.set === 'function') {
     try {
-      const result = await kv.set(`ratelimit:${flag}`, '1', { nx: true, ex: ttlSec })
+      const result = await kv.set(`ratelimit:${flag}`, '1', warnFlagSetOptions(ttlSec))
       const won = result === 'OK' || result === true
       if (!won) {
         warned.add(flag)
@@ -288,12 +306,89 @@ export async function consumeUpstreamParcelCall({
   }
 }
 
+/**
+ * Point and lrid lookups are counted apart from tiles. Unset
+ * PARCEL_LOOKUP_MONTHLY_CAP means count only. A positive value is the
+ * monthly ceiling and can be turned on without a code change.
+ */
+export function lookupMonthlyCap() {
+  const raw = process.env.PARCEL_LOOKUP_MONTHLY_CAP
+  if (raw == null || String(raw).trim() === '') return null
+  const cap = Number.parseInt(String(raw), 10)
+  return Number.isFinite(cap) && cap > 0 ? cap : null
+}
+
+function lookupKeys(day, month) {
+  return {
+    month: `ratelimit:parcel-up:lookup:m:${month}`,
+    day: `ratelimit:parcel-up:lookup:d:${day}`,
+  }
+}
+
+/**
+ * Count one WMS/WFS lookup. With no monthly cap this always allows the
+ * provider call. A counter outage blocks the call only while a cap is set.
+ */
+export async function consumeParcelLookup({ day, month, now } = {}) {
+  const clock = now instanceof Date ? now : new Date()
+  const dayKey = day || upstreamDay(clock)
+  const monthKey = month || (day ? String(day).slice(0, 7) : upstreamMonth(clock))
+  const keys = lookupKeys(dayKey, monthKey)
+  const cap = lookupMonthlyCap()
+
+  if (cap == null) {
+    const count = await incrCounter(keys.month, MONTH_TTL_SEC)
+    const dailyCount = await incrCounter(keys.day, DAY_TTL_SEC)
+    return {
+      allowed: true,
+      scope: 'ok',
+      kind: 'lookup',
+      retryAfter: 0,
+      count: count ?? 0,
+      dailyCount: dailyCount ?? 0,
+      status: 200,
+    }
+  }
+
+  const monthly = await reserve(keys.month, cap, MONTH_TTL_SEC)
+  if (!monthly.ok) {
+    return {
+      allowed: false,
+      scope: 'lookup',
+      retryAfter: monthly.failed ? 60 : secondsUntilNextMonth(clock),
+      count: monthly.count,
+      status: 503,
+    }
+  }
+  const dailyCount = await incrCounter(keys.day, DAY_TTL_SEC)
+  if (dailyCount == null) {
+    await refund(keys.month)
+    return {
+      allowed: false,
+      scope: 'lookup',
+      retryAfter: 60,
+      count: Math.max(0, monthly.count - 1),
+      status: 503,
+    }
+  }
+  return {
+    allowed: true,
+    scope: 'ok',
+    kind: 'lookup',
+    retryAfter: 0,
+    count: monthly.count,
+    dailyCount,
+    status: 200,
+  }
+}
+
 /** Month-to-date and day-to-date provider calls. Does not increment. */
 export async function readUpstreamUsage({ day, month, now } = {}) {
   const clock = now instanceof Date ? now : new Date()
   const dayKey = day || upstreamDay(clock)
   const monthKey = month || upstreamMonth(clock)
   const limits = upstreamLimits()
+  const lookups = lookupKeys(dayKey, monthKey)
   return {
     timeZone: BUDGET_TIME_ZONE,
     month: monthKey,
@@ -303,6 +398,9 @@ export async function readUpstreamUsage({ day, month, now } = {}) {
     dailyCount: await readCount(`ratelimit:parcel-up:g:${dayKey}`),
     dailyCap: limits.daily,
     ipDailyCap: limits.ip,
+    lookupMonthlyCount: await readCount(lookups.month),
+    lookupDailyCount: await readCount(lookups.day),
+    lookupMonthlyCap: lookupMonthlyCap(),
   }
 }
 

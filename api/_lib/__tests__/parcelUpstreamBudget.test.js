@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('../kvBootstrap.js', () => ({ kv: null, kvAvailable: false }))
 
 import {
+  consumeParcelLookup,
   consumeUpstreamParcelCall,
   readUpstreamUsage,
   resetUpstreamBudgetState,
@@ -20,6 +21,7 @@ describe('parcel upstream budget', () => {
     vi.stubEnv('PARCEL_MONTHLY_CAP', '1000')
     vi.stubEnv('PARCEL_DAILY_CAP', '5')
     vi.stubEnv('PARCEL_IP_DAILY_CAP', '10')
+    vi.stubEnv('PARCEL_LOOKUP_MONTHLY_CAP', '')
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
@@ -149,5 +151,30 @@ describe('parcel upstream budget', () => {
     expect(headers['Retry-After']).toBe('120')
     expect(headers['Cache-Control']).toBe('private, no-store')
     expect(headers['CDN-Cache-Control']).toBe('no-store')
+  })
+
+  it('counts point lookups on their own keys and does not cap them unless configured', async () => {
+    const day = '2099-11-02'
+    expect((await consumeParcelLookup({ day })).allowed).toBe(true)
+    expect((await consumeParcelLookup({ day })).allowed).toBe(true)
+    const usage = await readUpstreamUsage({ day, month: '2099-11' })
+    expect(usage.lookupMonthlyCount).toBe(2)
+    expect(usage.lookupDailyCount).toBe(2)
+    expect(usage.lookupMonthlyCap).toBeNull()
+    expect(usage.monthlyCount).toBe(0)
+  })
+
+  it('stops lookups at PARCEL_LOOKUP_MONTHLY_CAP and does not count the refusal', async () => {
+    vi.stubEnv('PARCEL_LOOKUP_MONTHLY_CAP', '1')
+    const day = '2099-11-03'
+    expect((await consumeParcelLookup({ day })).allowed).toBe(true)
+    const blocked = await consumeParcelLookup({ day })
+    expect(blocked.allowed).toBe(false)
+    expect(blocked.status).toBe(503)
+    expect(blocked.scope).toBe('lookup')
+    const usage = await readUpstreamUsage({ day, month: '2099-11' })
+    expect(usage.lookupMonthlyCount).toBe(1)
+    expect(usage.lookupDailyCount).toBe(1)
+    expect(usage.lookupMonthlyCap).toBe(1)
   })
 })

@@ -18,6 +18,8 @@
  * - expire() is positional (key, seconds) in rateLimit.js and the
  *   cron-task-reminders fallback, so it has no options object to mis-case.
  *   cron-task-reminders markSentOnce already passes { NX, EX }
+ * - parcelUpstreamBudget warning flags: native Redis gets { NX, EX };
+ *   @vercel/kv gets { nx, ex }. Uppercase is what node-redis applies.
  */
 
 const SET_OPTION_NAMES = {
