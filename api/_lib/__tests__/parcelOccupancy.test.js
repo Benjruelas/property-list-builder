@@ -29,7 +29,7 @@ import {
   reserveOccupancyLookup,
   resetOccupancyLimitState,
 } from '../occupancyLimit.js'
-import { OCCUPANCY_OUT_FIELDS } from '../occupancyFields.js'
+import { OCCUPANCY_UNKNOWN_NOTE } from '../occupancyFields.js'
 
 const LRID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 
@@ -37,12 +37,20 @@ function lridFor(n) {
   return `aaaaaaaa-bbbb-4ccc-8ddd-${n.toString(16).padStart(12, '0')}`
 }
 
-function esri(attributes) {
+/** GeoJSON FeatureCollection, the shape /api/parcel reads from WFS. */
+function wfsFeature(properties) {
   return {
     ok: true,
     status: 200,
-    json: async () => ({ features: [{ attributes }] }),
-    text: async () => JSON.stringify({ features: [{ attributes }] }),
+    text: async () => JSON.stringify({
+      type: 'FeatureCollection',
+      features: [{
+        type: 'Feature',
+        id: properties.lrid,
+        geometry: null,
+        properties,
+      }],
+    }),
   }
 }
 
@@ -94,36 +102,52 @@ describe('tap occupancy', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
-  it('requests only the layer fields that exist and makes one provider call on a miss', async () => {
-    expect(OCCUPANCY_OUT_FIELDS).toBe('lrid,parceladdr,owneraddr,ownername,ownertype')
-    expect(OCCUPANCY_OUT_FIELDS).not.toContain('homestead')
-    landRecordsFetch.mockResolvedValue(esri({
+  it('parses the WFS GeoJSON the details path uses and makes one provider call', async () => {
+    landRecordsFetch.mockResolvedValueOnce(wfsFeature({
       lrid: LRID,
+      parceladdr: '123 Main St',
+      owneraddr: '123 Main Street',
+      ownername: 'Ada Lovelace',
+      ownertype: 'INDIVIDUAL',
+    }))
+    const occupied = mockRes()
+    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.10'), occupied)
+    expect(occupied.statusCode).toBe(200)
+    expect(occupied.body.ownerOccupied).toBe('Yes')
+    expect(occupied.body.cached).toBe(false)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    const [url, init] = landRecordsFetch.mock.calls[0]
+    expect(url).toBe('https://api.landrecords.us/pro/wfs')
+    expect(init.method).toBe('POST')
+    expect(init.contentType).toBe('application/xml')
+    expect(init.body).toContain('outputFormat="application/json"')
+    expect(init.body).toContain('<fes:ValueReference>lrid</fes:ValueReference>')
+    expect(init.body).toContain(`<fes:Literal>${LRID}</fes:Literal>`)
+    expect(init.body).not.toContain('homestead')
+    expect(init.body).not.toContain('outFields')
+    expect(url).not.toContain('FeatureServer')
+    expect(url).not.toContain('parcel-bbox')
+    expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
+      lrid: LRID,
+      scope: 'occupancy',
+      source: 'occupancy',
+      properties: expect.objectContaining({
+        SITUS_ADDR: '123 Main St',
+        MAIL_ADDR: '123 Main Street',
+        OWNER_NAME: 'Ada Lovelace',
+      }),
+    }))
+
+    landRecordsFetch.mockResolvedValueOnce(wfsFeature({
+      lrid: lridFor(9),
       parceladdr: '123 Main St',
       owneraddr: 'PO Box 9',
       ownername: 'Ada Lovelace',
       ownertype: 'INDIVIDUAL',
     }))
-    const res = mockRes()
-    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.10'), res)
-    expect(res.statusCode).toBe(200)
-    expect(res.body.ownerOccupied).toBe('No')
-    expect(res.body.cached).toBe(false)
-    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
-    const [url, init] = landRecordsFetch.mock.calls[0]
-    expect(url).toContain('/FeatureServer/0/query')
-    expect(url).not.toContain('parcel-bbox')
-    const params = new URLSearchParams(init.body)
-    expect(params.get('outFields')).toBe(OCCUPANCY_OUT_FIELDS)
-    expect(params.get('returnGeometry')).toBe('false')
-    expect(params.get('resultRecordCount')).toBe('1')
-    expect(params.get('where')).toBe(`lrid='${LRID}'`)
-    expect(init.body).not.toContain('homestead')
-    expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
-      lrid: LRID,
-      scope: 'occupancy',
-      source: 'occupancy',
-    }))
+    const absentee = mockRes()
+    await occupancyHandler(occReq({ lrid: lridFor(9), lat: '32.77', lng: '-96.8' }, '203.0.113.12'), absentee)
+    expect(absentee.body.ownerOccupied).toBe('No')
   })
 
   it('computes occupancy from the cache and makes zero provider calls', async () => {
@@ -138,7 +162,7 @@ describe('tap occupancy', () => {
     expect(landRecordsFetch).not.toHaveBeenCalled()
 
     readParcelLookupCache.mockResolvedValueOnce(null)
-    landRecordsFetch.mockResolvedValue(esri({
+    landRecordsFetch.mockResolvedValue(wfsFeature({
       lrid: lridFor(2),
       parceladdr: '9 Side St',
       owneraddr: '9 Side St',
@@ -154,7 +178,7 @@ describe('tap occupancy', () => {
 
   it('makes no provider call on the 51st uncached tap', async () => {
     expect(occupancyDailyLimit()).toBe(50)
-    landRecordsFetch.mockImplementation(async () => esri({
+    landRecordsFetch.mockImplementation(async () => wfsFeature({
       lrid: LRID,
       parceladdr: '1 Main St',
       owneraddr: 'PO Box 1',
@@ -197,7 +221,7 @@ describe('tap occupancy', () => {
     await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.70'), first)
     expect(first.statusCode).toBe(502)
     expect(landRecordsFetch).toHaveBeenCalledTimes(1)
-    landRecordsFetch.mockResolvedValueOnce(esri({
+    landRecordsFetch.mockResolvedValueOnce(wfsFeature({
       lrid: LRID,
       parceladdr: '1 Main St',
       owneraddr: '9 Other St',
@@ -209,6 +233,74 @@ describe('tap occupancy', () => {
     expect(landRecordsFetch).toHaveBeenCalledTimes(2)
     expect(second.body.limitReached).toBe(false)
     expect(second.body.ownerOccupied).toBe('No')
+  })
+
+  it('does not cache an empty provider response', async () => {
+    landRecordsFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ type: 'FeatureCollection', features: [] }),
+    })
+    const res = mockRes()
+    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.91'), res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toMatchObject({
+      ownerOccupied: null,
+      limitReached: false,
+      cached: false,
+      note: OCCUPANCY_UNKNOWN_NOTE,
+    })
+    expect(writeParcelLookupCache).not.toHaveBeenCalled()
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    const logged = console.error.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('featureCount=0')
+    expect(logged).toContain('keys=type,features')
+    expect(logged).not.toMatch(/Bearer|test-key|owneraddr|ownername/i)
+  })
+
+  it('does not cache a feature that has no properties', async () => {
+    landRecordsFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        features: [{ attributes: { lrid: LRID } }],
+      }),
+    })
+    const res = mockRes()
+    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.92'), res)
+    expect(res.body.ownerOccupied).toBeNull()
+    expect(res.body.note).toBe(OCCUPANCY_UNKNOWN_NOTE)
+    expect(writeParcelLookupCache).not.toHaveBeenCalled()
+    const logged = console.error.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('featureCount=1')
+  })
+
+  it('treats a PROP_ID-only cached record as a miss', async () => {
+    readParcelLookupCache.mockResolvedValue({
+      scope: 'occupancy',
+      properties: {
+        PROP_ID: LRID,
+        SITUS_ADDR: '',
+        OWNER_NAME: '',
+        MAIL_ADDR: '',
+        OWNER_TYPE: '',
+      },
+    })
+    landRecordsFetch.mockResolvedValue(wfsFeature({
+      lrid: LRID,
+      parceladdr: '912 Linden Dr',
+      owneraddr: 'PO Box 4',
+      ownername: 'Ada Lovelace',
+      ownertype: 'INDIVIDUAL',
+    }))
+    const res = mockRes()
+    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.93'), res)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    expect(res.body.cached).toBe(false)
+    expect(res.body.ownerOccupied).toBe('No')
+    expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
+      properties: expect.objectContaining({ SITUS_ADDR: '912 Linden Dr' }),
+    }))
   })
 
   it('does not call the provider for a negative cache hit', async () => {

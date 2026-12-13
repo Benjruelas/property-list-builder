@@ -3131,7 +3131,7 @@ function App() {
         })
       }).then((result) => {
         if (controller.signal.aborted || currentPopupRef.current !== requestId || !result) return
-        if (result.limitReached) {
+        if (result.limitReached || (!result.ownerOccupied && result.note)) {
           presentParcelOnMap(withOccupancy(buildTileParcelData(), {
             occupancyNote: result.note || OCCUPANCY_LIMIT_NOTE,
           }))
