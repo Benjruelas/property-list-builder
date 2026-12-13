@@ -60,6 +60,25 @@ describe('parcel chunk cache', () => {
     expect(result.retryAfter).toBe(90)
   })
 
+  it('serves a stale chunk when the budget is spent and does not call the provider', async () => {
+    let fetches = 0
+    const result = await loadOccupancyChunks({
+      tiles: [{ z: 16, x: 1, y: 2 }],
+      get: async () => null,
+      getStale: async () => JSON.stringify({ 'lrid-9': { owneraddr: '9 Oak' } }),
+      put: async () => {},
+      allowUpstream: async () => ({ allowed: false, retryAfter: 90, scope: 'monthly', status: 503 }),
+      fetchChunk: async () => {
+        fetches += 1
+        return {}
+      },
+    })
+    expect(fetches).toBe(0)
+    expect(result.limited).toBe(true)
+    expect(result.hits).toBe(1)
+    expect(result.occupancy['lrid-9'].owneraddr).toBe('9 Oak')
+  })
+
   it('reads a legacy tile key without a second provider fetch', async () => {
     const store = new Map()
     store.set('tiles/14/1/2.pbf', Buffer.from('pbf'))

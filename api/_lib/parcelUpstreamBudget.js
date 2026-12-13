@@ -1,10 +1,38 @@
-import { rateLimit } from './rateLimit.js'
+import { kv, kvAvailable } from './kvBootstrap.js'
+import { sendJson } from './sendJson.js'
 
-/** Combined daily upstream budget for tiles and occupancy. KV key is the counter. */
-export const DEFAULT_GLOBAL_DAILY = 5000
-export const DEFAULT_TILE_IP_DAILY = 2500
-export const DEFAULT_BBOX_IP_DAILY = 200
-export const UPSTREAM_WARN_RATIO = 0.8
+/**
+ * Upstream LandRecords budget for parcel tiles and occupancy lookups.
+ *
+ * The provider allowance is 20,000 tiles per calendar month. Counters use
+ * America/Chicago (US Central, CST/CDT) so the month and the day roll over
+ * together. Keys:
+ *   ratelimit:parcel-up:m:YYYY-MM       monthly total, hard cap
+ *   ratelimit:parcel-up:g:YYYY-MM-DD    global daily total
+ *   ratelimit:parcel-up:ip:<ip>:YYYY-MM-DD
+ *
+ * CDN hits never reach this module. Callers must run it only after an R2
+ * miss, and only a call that is about to contact the provider is counted.
+ * Redis stores these integer counters, not tile bodies.
+ *
+ * PARCEL_MONTHLY_CAP defaults to 19,000 (5% under the allowance).
+ * PARCEL_DAILY_CAP defaults to 1,500 so one day cannot spend the month.
+ * PARCEL_IP_DAILY_CAP defaults to 300 for a single address, tiles and
+ * occupancy together. These replace LANDRECORDS_DAILY_UPSTREAM_LIMIT,
+ * LANDRECORDS_TILE_IP_DAILY, and LANDRECORDS_BBOX_IP_DAILY.
+ */
+
+export const BUDGET_TIME_ZONE = 'America/Chicago'
+export const DEFAULT_MONTHLY = 19000
+export const DEFAULT_GLOBAL_DAILY = 1500
+export const DEFAULT_IP_DAILY = 300
+export const MONTHLY_WARN_RATIOS = [0.5, 0.8, 0.95]
+export const DAILY_WARN_RATIO = 0.8
+
+const MONTH_TTL_SEC = 40 * 86400
+const DAY_TTL_SEC = 3 * 86400
+const memory = new Map()
+const warned = new Set()
 
 function positiveInt(value, fallback) {
   const n = Number.parseInt(value, 10)
@@ -13,56 +41,295 @@ function positiveInt(value, fallback) {
 
 export function upstreamLimits() {
   return {
-    global: positiveInt(process.env.LANDRECORDS_DAILY_UPSTREAM_LIMIT, DEFAULT_GLOBAL_DAILY),
-    tileIp: positiveInt(process.env.LANDRECORDS_TILE_IP_DAILY, DEFAULT_TILE_IP_DAILY),
-    bboxIp: positiveInt(process.env.LANDRECORDS_BBOX_IP_DAILY, DEFAULT_BBOX_IP_DAILY),
+    monthly: positiveInt(process.env.PARCEL_MONTHLY_CAP, DEFAULT_MONTHLY),
+    daily: positiveInt(process.env.PARCEL_DAILY_CAP, DEFAULT_GLOBAL_DAILY),
+    ip: positiveInt(process.env.PARCEL_IP_DAILY_CAP, DEFAULT_IP_DAILY),
   }
 }
 
+export function zonedParts(now = new Date(), timeZone = BUDGET_TIME_ZONE) {
+  const fmt = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+  const bag = {
+    year: '1970', month: '01', day: '01', hour: '00', minute: '00', second: '00',
+  }
+  for (const part of fmt.formatToParts(now)) {
+    if (part.type !== 'literal') bag[part.type] = part.value
+  }
+  if (bag.hour === '24') bag.hour = '00'
+  return bag
+}
+
+/** Wall-clock YYYY-MM-DD in America/Chicago. */
 export function upstreamDay(now = new Date()) {
-  return now.toISOString().slice(0, 10)
+  const parts = zonedParts(now)
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+
+/** Wall-clock YYYY-MM in America/Chicago. */
+export function upstreamMonth(now = new Date()) {
+  return upstreamDay(now).slice(0, 7)
+}
+
+function wallTimeToUtc(year, month, day, hour, minute, second, timeZone) {
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, second)
+  const got = zonedParts(new Date(utcGuess), timeZone)
+  const gotUtc = Date.UTC(+got.year, +got.month - 1, +got.day, +got.hour, +got.minute, +got.second)
+  return new Date(utcGuess - (gotUtc - utcGuess))
+}
+
+export function secondsUntilNextDay(now = new Date(), timeZone = BUDGET_TIME_ZONE) {
+  const parts = zonedParts(now, timeZone)
+  const next = wallTimeToUtc(+parts.year, +parts.month, +parts.day + 1, 0, 0, 0, timeZone)
+  return Math.max(60, Math.ceil((next.getTime() - now.getTime()) / 1000))
+}
+
+export function secondsUntilNextMonth(now = new Date(), timeZone = BUDGET_TIME_ZONE) {
+  const parts = zonedParts(now, timeZone)
+  const next = wallTimeToUtc(+parts.year, +parts.month + 1, 1, 0, 0, 0, timeZone)
+  return Math.max(60, Math.ceil((next.getTime() - now.getTime()) / 1000))
+}
+
+function memoryIncr(fullKey, windowSec) {
+  const now = Date.now()
+  const entry = memory.get(fullKey)
+  if (!entry || entry.reset <= now) {
+    memory.set(fullKey, { count: 1, reset: now + windowSec * 1000 })
+    return 1
+  }
+  entry.count += 1
+  return entry.count
+}
+
+function memoryDecr(fullKey) {
+  const entry = memory.get(fullKey)
+  if (!entry) return 0
+  entry.count = Math.max(0, entry.count - 1)
+  return entry.count
+}
+
+function memoryRead(fullKey) {
+  const entry = memory.get(fullKey)
+  if (!entry || entry.reset <= Date.now()) return 0
+  return entry.count
+}
+
+async function incrCounter(fullKey, windowSec) {
+  if (!kvAvailable || !kv) return memoryIncr(fullKey, windowSec)
+  let count
+  try {
+    if (typeof kv.incr === 'function') count = await kv.incr(fullKey)
+    else if (typeof kv.incrBy === 'function') count = await kv.incrBy(fullKey, 1)
+    else throw new Error('KV has no INCR')
+  } catch (error) {
+    console.warn(
+      '[parcel-upstream] counter increment failed; refusing provider call',
+      error?.message || error,
+    )
+    return null
+  }
+  count = Number(count)
+  if (!Number.isFinite(count)) return null
+  if (count === 1 && typeof kv.expire === 'function') {
+    kv.expire(fullKey, windowSec).catch(() => {})
+  }
+  return count
+}
+
+async function refund(fullKey) {
+  if (!fullKey) return
+  if (!kvAvailable || !kv) {
+    memoryDecr(fullKey)
+    return
+  }
+  try {
+    if (typeof kv.decr === 'function') await kv.decr(fullKey)
+    else if (typeof kv.decrBy === 'function') await kv.decrBy(fullKey, 1)
+  } catch (error) {
+    console.warn('[parcel-upstream] counter refund failed', error?.message || error)
+  }
+}
+
+async function readCount(fullKey) {
+  if (!kvAvailable || !kv) return memoryRead(fullKey)
+  try {
+    const value = await kv.get(fullKey)
+    if (value == null || value === '') return 0
+    const count = Number(value)
+    return Number.isFinite(count) ? count : 0
+  } catch {
+    return memoryRead(fullKey)
+  }
 }
 
 /**
- * Count one provider call and refuse it when the daily global or per-IP
- * budget is spent. The global KV key `ratelimit:parcel-up:g:<day>` is the
- * day's upstream counter.
+ * Reserve one provider call. The increment is refunded when the cap is
+ * already spent, so a refusal does not count as a provider call.
+ * A counter outage refuses the call (fail closed) so a Redis blip cannot
+ * walk past the monthly allowance.
  */
-export async function consumeUpstreamParcelCall({ ip = 'unknown', kind = 'tile', day } = {}) {
-  const stamp = day || upstreamDay()
-  const limits = upstreamLimits()
-  const ipLimit = kind === 'bbox' ? limits.bboxIp : limits.tileIp
-  const ipResult = await rateLimit({
-    key: `parcel-up:${kind}:${ip}:${stamp}`,
-    limit: ipLimit,
-    windowSec: 2 * 86400,
-  })
-  if (!ipResult.allowed) {
-    return {
-      allowed: false,
-      scope: 'ip',
-      retryAfter: ipResult.retryAfter || 3600,
-      count: ipResult.count,
+async function reserve(fullKey, limit, windowSec) {
+  const count = await incrCounter(fullKey, windowSec)
+  if (count == null) return { ok: false, count: limit, fullKey, failed: true }
+  if (count > limit) {
+    await refund(fullKey)
+    return { ok: false, count: limit, fullKey, failed: false }
+  }
+  return { ok: true, count, fullKey, failed: false }
+}
+
+async function warnOnce(flag, message, ttlSec) {
+  if (warned.has(flag)) return
+  if (kvAvailable && kv && typeof kv.set === 'function') {
+    try {
+      const result = await kv.set(`ratelimit:${flag}`, '1', { nx: true, ex: ttlSec })
+      const won = result === 'OK' || result === true
+      if (!won) {
+        warned.add(flag)
+        return
+      }
+    } catch {
+      // A missed log is safer than refusing to notice the threshold.
     }
   }
-  const globalResult = await rateLimit({
-    key: `parcel-up:g:${stamp}`,
-    limit: limits.global,
-    windowSec: 8 * 86400,
-  })
-  const warnAt = Math.max(1, Math.ceil(limits.global * UPSTREAM_WARN_RATIO))
-  if (globalResult.count === warnAt) {
-    console.warn(
-      `[parcel-upstream] ${globalResult.count} provider calls on ${stamp}, daily budget ${limits.global}`,
+  warned.add(flag)
+  console.warn(message)
+}
+
+async function warnMonthly(month, count, limit) {
+  for (const ratio of MONTHLY_WARN_RATIOS) {
+    const mark = Math.max(1, Math.ceil(limit * ratio))
+    if (count < mark) continue
+    const pct = Math.round(ratio * 100)
+    await warnOnce(
+      `parcel-up:m:${month}:warn:${pct}`,
+      `[parcel-upstream] monthly provider usage reached ${pct}% (${count}/${limit}) for ${month} ${BUDGET_TIME_ZONE}`,
+      MONTH_TTL_SEC,
     )
   }
-  if (!globalResult.allowed) {
-    return {
-      allowed: false,
-      scope: 'global',
-      retryAfter: globalResult.retryAfter || 3600,
-      count: globalResult.count,
-    }
+}
+
+async function warnDaily(day, count, limit) {
+  const mark = Math.max(1, Math.ceil(limit * DAILY_WARN_RATIO))
+  if (count < mark) return
+  await warnOnce(
+    `parcel-up:g:${day}:warn:80`,
+    `[parcel-upstream] ${count} provider calls on ${day} ${BUDGET_TIME_ZONE}, daily budget ${limit}`,
+    DAY_TTL_SEC,
+  )
+}
+
+function deny(scope, retryAfter, count) {
+  return {
+    allowed: false,
+    scope,
+    retryAfter: Math.max(60, Number(retryAfter) || 3600),
+    count,
+    status: scope === 'monthly' ? 503 : 429,
   }
-  return { allowed: true, scope: 'ok', retryAfter: 0, count: globalResult.count }
+}
+
+/**
+ * Count one provider call (tile or occupancy) and refuse it when the
+ * monthly, daily, or per-IP budget is spent.
+ */
+export async function consumeUpstreamParcelCall({
+  ip = 'unknown',
+  kind = 'tile',
+  day,
+  month,
+  now,
+} = {}) {
+  const clock = now instanceof Date ? now : new Date()
+  const dayKey = day || upstreamDay(clock)
+  const monthKey = month || (day ? String(day).slice(0, 7) : upstreamMonth(clock))
+  const limits = upstreamLimits()
+
+  const monthly = await reserve(`ratelimit:parcel-up:m:${monthKey}`, limits.monthly, MONTH_TTL_SEC)
+  if (!monthly.ok) {
+    return deny('monthly', monthly.failed ? 60 : secondsUntilNextMonth(clock), monthly.count)
+  }
+
+  const daily = await reserve(`ratelimit:parcel-up:g:${dayKey}`, limits.daily, DAY_TTL_SEC)
+  if (!daily.ok) {
+    await refund(monthly.fullKey)
+    return deny('daily', daily.failed ? 60 : secondsUntilNextDay(clock), daily.count)
+  }
+
+  const ipResult = await reserve(
+    `ratelimit:parcel-up:ip:${ip}:${dayKey}`,
+    limits.ip,
+    DAY_TTL_SEC,
+  )
+  if (!ipResult.ok) {
+    await refund(daily.fullKey)
+    await refund(monthly.fullKey)
+    return deny('ip', ipResult.failed ? 60 : secondsUntilNextDay(clock), ipResult.count)
+  }
+
+  await warnMonthly(monthKey, monthly.count, limits.monthly)
+  await warnDaily(dayKey, daily.count, limits.daily)
+  return {
+    allowed: true,
+    scope: 'ok',
+    kind,
+    retryAfter: 0,
+    count: monthly.count,
+    dailyCount: daily.count,
+    status: 200,
+  }
+}
+
+/** Month-to-date and day-to-date provider calls. Does not increment. */
+export async function readUpstreamUsage({ day, month, now } = {}) {
+  const clock = now instanceof Date ? now : new Date()
+  const dayKey = day || upstreamDay(clock)
+  const monthKey = month || upstreamMonth(clock)
+  const limits = upstreamLimits()
+  return {
+    timeZone: BUDGET_TIME_ZONE,
+    month: monthKey,
+    day: dayKey,
+    monthlyCount: await readCount(`ratelimit:parcel-up:m:${monthKey}`),
+    monthlyCap: limits.monthly,
+    dailyCount: await readCount(`ratelimit:parcel-up:g:${dayKey}`),
+    dailyCap: limits.daily,
+    ipDailyCap: limits.ip,
+  }
+}
+
+export function resetUpstreamBudgetState() {
+  memory.clear()
+  warned.clear()
+}
+
+/**
+ * Cap refusal. 503 when the month is spent, 429 for the daily and per-IP
+ * caps. Cache-Control is no-store so the CDN does not keep the refusal.
+ */
+export function sendParcelBudgetDenied(res, budget = {}) {
+  const retryAfter = Math.max(60, Number(budget.retryAfter) || 3600)
+  const status = budget.scope === 'monthly' || budget.status === 503 ? 503 : 429
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
+  res.setHeader('Cache-Control', 'private, no-store')
+  res.setHeader('CDN-Cache-Control', 'no-store')
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store')
+  res.setHeader('Retry-After', String(retryAfter))
+  sendJson(res, status, {
+    error: 'Parcel data is temporarily unavailable.',
+    code: 'parcel_budget',
+    scope: budget.scope || 'daily',
+    retryAfter,
+  })
+  return res
 }

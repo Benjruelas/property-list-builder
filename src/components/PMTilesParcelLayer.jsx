@@ -2,6 +2,8 @@ import { useEffect, useRef, useCallback } from 'react'
 import { mapProperties } from '@/utils/parcelPropertyMap'
 import { resolveFeatureLrid } from '@/utils/parcelLookup'
 import { parcelTileUrl } from '@/config/mapProviders'
+import { showToast } from '@/components/ui/toast'
+import { handleParcelTileBudgetError, takeParcelBudgetNotice } from '@/utils/parcelBudget'
 import {
   PARCEL_SOURCE_MIN_ZOOM,
   PARCEL_LAYER_MIN_ZOOM,
@@ -778,6 +780,11 @@ export function PMTilesParcelLayer({
           previousKey: '',
           signal: controller.signal,
         })
+        if (result.unavailable) {
+          const message = takeParcelBudgetNotice()
+          if (message) showToast(message, 'info', 6000)
+          return
+        }
         if (!result.fetched) lastOccupancyKey = ''
         if (cancelled || controller.signal.aborted) return
         const live = currentLabelFeatures()
@@ -986,6 +993,12 @@ export function PMTilesParcelLayer({
       map.on('mouseleave', fillId, onLeave)
     }
 
+    const onMapError = (event) => {
+      const message = handleParcelTileBudgetError(event?.error)
+      if (message) showToast(message, 'info', 6000)
+    }
+    map.on('error', onMapError)
+
     return () => {
       cancelled = true
       occupancyAbort?.abort()
@@ -1006,6 +1019,7 @@ export function PMTilesParcelLayer({
       map.off('styledata', onStyleData)
       map.off('style.load', registerOoIcon)
       map.off('load', registerOoIcon)
+      map.off('error', onMapError)
       try {
         removeParcelStyle(map)
       } catch { /* ignore */ }

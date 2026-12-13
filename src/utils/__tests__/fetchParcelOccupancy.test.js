@@ -5,10 +5,12 @@ vi.mock('../apiBase', () => ({
 }))
 
 import { clearOccupancyCache, fetchViewportOccupancy } from '../fetchParcelOccupancy.js'
+import { resetParcelBudgetClient } from '../parcelBudget.js'
 
 describe('fetchViewportOccupancy', () => {
   beforeEach(() => {
     clearOccupancyCache()
+    resetParcelBudgetClient()
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
       json: async () => ({
@@ -41,5 +43,26 @@ describe('fetchViewportOccupancy', () => {
     })
     expect(result.fetched).toBe(false)
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('pauses occupancy after a cap response and does not refetch', async () => {
+    const bounds = { west: -96.8, south: 32.77, east: -96.798, north: 32.772, zoom: 18 }
+    fetch.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      headers: { get: (name) => (name === 'Retry-After' ? '120' : null) },
+      json: async () => ({
+        error: 'Parcel data is temporarily unavailable.',
+        code: 'parcel_budget',
+        retryAfter: 120,
+      }),
+    })
+    const first = await fetchViewportOccupancy(bounds)
+    expect(first.unavailable).toBe(true)
+    expect(first.fetched).toBe(false)
+    const moved = { ...bounds, east: -96.79, previousKey: 'other-view' }
+    const second = await fetchViewportOccupancy(moved)
+    expect(second.unavailable).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
