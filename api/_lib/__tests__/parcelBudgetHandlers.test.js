@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { store, getR2Object } = vi.hoisted(() => {
+const { store, getR2Object, putR2Object } = vi.hoisted(() => {
   const store = new Map()
   const getR2Object = vi.fn(async (key, ttlMs) => {
     const row = store.get(key)
@@ -8,7 +8,8 @@ const { store, getR2Object } = vi.hoisted(() => {
     if (ttlMs && row.stale) return null
     return row.body
   })
-  return { store, getR2Object }
+  const putR2Object = vi.fn(async () => {})
+  return { store, getR2Object, putR2Object }
 })
 
 vi.mock('../kvBootstrap.js', () => ({ kv: null, kvAvailable: false }))
@@ -18,7 +19,7 @@ vi.mock('../r2ObjectCache.js', async (importOriginal) => {
   return {
     ...actual,
     getR2Object,
-    putR2Object: vi.fn(async () => {}),
+    putR2Object,
   }
 })
 
@@ -35,7 +36,7 @@ vi.mock('../auth.js', () => ({
 import tilesHandler from '../../tiles.js'
 import bboxHandler from '../../parcel-bbox.js'
 import budgetHandler from '../../parcel-budget.js'
-import { bboxObjectKey, tileObjectKey } from '../parcelCachePolicy.js'
+import { bboxObjectKey, EMPTY_TILE_SECONDS, tileObjectKey } from '../parcelCachePolicy.js'
 import {
   consumeUpstreamParcelCall,
   readUpstreamUsage,
@@ -79,6 +80,7 @@ describe('parcel cap handlers', () => {
   beforeEach(() => {
     store.clear()
     getR2Object.mockClear()
+    putR2Object.mockClear()
     resetUpstreamBudgetState()
     vi.stubEnv('PARCEL_TILE_MONTHLY_CAP', '100')
     vi.stubEnv('PARCEL_TILE_DAILY_CAP', '100')
@@ -107,6 +109,58 @@ describe('parcel cap handlers', () => {
     expect(Buffer.from(res.sent).toString()).toBe('fresh-pbf')
     expect(fetch).not.toHaveBeenCalled()
     expect((await readUpstreamUsage()).tile.monthlyCount).toBe(0)
+  })
+
+  it('answers z17 from the parent dataset and does not call the provider', async () => {
+    store.set(tileObjectKey(17, 1, 2), { body: Buffer.from('stale-z17'), stale: false })
+    store.set(tileObjectKey(17, 1, 2, 'v4'), { body: Buffer.from('older-z17'), stale: false })
+    store.set('tiles/17/1/2.pbf', { body: Buffer.from('legacy-z17'), stale: false })
+    const res = mockRes()
+    await tilesHandler({
+      ...tileReq(),
+      query: { z: '17', x: '1', y: '2' },
+    }, res)
+    expect(res.statusCode).toBe(410)
+    expect(res.headers['X-Parcel-Cache']).toBe('overzoom')
+    expect(res.headers['Cache-Control']).toBe(`public, max-age=${EMPTY_TILE_SECONDS}`)
+    expect(res.headers['Vercel-CDN-Cache-Control']).toBe(`public, s-maxage=${EMPTY_TILE_SECONDS}`)
+    expect(EMPTY_TILE_SECONDS).toBeLessThanOrEqual(60)
+    expect(fetch).not.toHaveBeenCalled()
+    expect(getR2Object).not.toHaveBeenCalled()
+    expect(putR2Object).not.toHaveBeenCalled()
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(0)
+  })
+
+  it('copies a previous-version z16 tile forward without calling the provider', async () => {
+    store.set(tileObjectKey(16, 3, 4, 'v4'), { body: Buffer.from('z16-current'), stale: false })
+    const res = mockRes()
+    await tilesHandler({
+      ...tileReq(),
+      query: { z: '16', x: '3', y: '4' },
+    }, res)
+    expect(res.statusCode).toBe(200)
+    expect(Buffer.from(res.sent).toString()).toBe('z16-current')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(putR2Object).toHaveBeenCalledWith(
+      tileObjectKey(16, 3, 4),
+      expect.any(Buffer),
+      'application/x-protobuf',
+    )
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(0)
+  })
+
+  it('keeps empty tile responses on a short cache', async () => {
+    store.set(tileObjectKey(15, 1, 2), { body: Buffer.alloc(0), stale: false })
+    const res = mockRes()
+    await tilesHandler({
+      ...tileReq(),
+      query: { z: '15', x: '1', y: '2' },
+    }, res)
+    expect(res.statusCode).toBe(410)
+    expect(res.headers['Cache-Control']).toBe(`public, max-age=${EMPTY_TILE_SECONDS}`)
+    expect(res.headers['CDN-Cache-Control']).toBe(`public, s-maxage=${EMPTY_TILE_SECONDS}`)
+    expect(res.headers['Vercel-CDN-Cache-Control']).not.toContain('stale-while-revalidate')
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('does not count an R2 occupancy hit or call upstream', async () => {

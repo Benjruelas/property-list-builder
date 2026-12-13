@@ -85,16 +85,16 @@ describe('parcel chunk cache', () => {
     const body = await readVersionedObject({
       get: async (key) => (store.has(key) ? store.get(key) : null),
       put: async (key, value) => { store.set(key, value) },
-      key: 'tiles/landrecords/v4/14/1/2.pbf',
+      key: 'tiles/landrecords/v5/14/1/2.pbf',
       legacyKey: 'tiles/14/1/2.pbf',
     })
     expect(body.toString()).toBe('pbf')
-    expect(store.get('tiles/landrecords/v4/14/1/2.pbf').toString()).toBe('pbf')
+    expect(store.get('tiles/landrecords/v5/14/1/2.pbf').toString()).toBe('pbf')
   })
 
   it('keeps production lifetimes and uses the version keys as the purge', () => {
     const day = 24 * 60 * 60
-    expect(TILE_CACHE_VERSION).toBe('v4')
+    expect(TILE_CACHE_VERSION).toBe('v5')
     expect(BBOX_CACHE_VERSION).toBe('v1')
     expect(TILE_BROWSER_SECONDS).toBe(7 * day)
     expect(TILE_CDN_SECONDS).toBe(30 * day)
@@ -121,6 +121,9 @@ describe('parcel chunk cache', () => {
     )
 
     const sw = readFileSync(new URL('../../../src/sw.js', import.meta.url), 'utf8')
+    expect(sw).toContain("const TILE_CACHE = 'knockscout-map-tiles-v6'")
+    expect(sw).not.toContain('knockscout-map-tiles-v5')
+    expect(sw).not.toMatch(/statuses:\s*\[\s*200\s*,\s*204\s*,\s*410\s*\]/)
     expect(sw).toContain('maxAgeSeconds: TILE_CDN_SECONDS')
     expect(sw).toContain('maxAgeSeconds: BBOX_CDN_SECONDS')
     expect(TILE_CDN_SECONDS).toBeGreaterThanOrEqual(TILE_BROWSER_SECONDS)

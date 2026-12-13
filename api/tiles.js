@@ -6,14 +6,17 @@ import {
   transientParcelTileStatus,
 } from './_lib/parcelTileEmpty.js'
 import { landRecordsAuthHeaders, originParcelTileUrls } from './_lib/landRecordsAuth.js'
+import { PARCEL_TILE_MAXZOOM } from '../src/config/parcelTiles.js'
 import {
+  applyEmptyTileCache,
   applyTileCache,
   legacyTileObjectKey,
   R2_TILE_TTL_MS,
+  TILE_CACHE_PREVIOUS_VERSIONS,
   tileObjectKey,
   TRANSIENT_CACHE_CONTROL,
 } from './_lib/parcelCachePolicy.js'
-import { getR2Object, putR2Object, readVersionedObject } from './_lib/r2ObjectCache.js'
+import { getR2Object, putR2Object } from './_lib/r2ObjectCache.js'
 import {
   budgetFromUpstream429,
   consumeMeter,
@@ -35,7 +38,7 @@ const TRANSIENT_RETRY_DELAY_MS = 250
  * minzoom is 14 — see api/_lib/parcelTileEmpty.js.
  */
 function sendEmptyTile(res, zi) {
-  applyTileCache(res)
+  applyEmptyTileCache(res)
   return res.status(emptyParcelTileStatus(zi)).end()
 }
 
@@ -125,13 +128,26 @@ function readTile(key, ttlMs = R2_TILE_TTL_MS) {
   return getR2Object(key, ttlMs)
 }
 
-function readCachedTile(zi, xi, yi, ttlMs) {
-  return readVersionedObject({
-    get: (key) => readTile(key, ttlMs),
-    put: (key, body) => writeTile(key, body).catch(() => {}),
-    key: tileObjectKey(zi, xi, yi),
-    legacyKey: legacyTileObjectKey(zi, xi, yi),
-  })
+/**
+ * z16 and below: current R2 key, then the previous version, then the
+ * unversioned key. A hit is copied forward so the version bump does not
+ * call Landstats. z17+ is not read here.
+ */
+async function readCachedTile(zi, xi, yi, ttlMs) {
+  const currentKey = tileObjectKey(zi, xi, yi)
+  const current = await readTile(currentKey, ttlMs)
+  if (current != null) return current
+  const fallbacks = [
+    ...TILE_CACHE_PREVIOUS_VERSIONS.map((version) => tileObjectKey(zi, xi, yi, version)),
+    legacyTileObjectKey(zi, xi, yi),
+  ]
+  for (const key of fallbacks) {
+    const body = await readTile(key, ttlMs)
+    if (body == null) continue
+    writeTile(currentKey, body).catch(() => {})
+    return body
+  }
+  return null
 }
 
 function sendTileBytes(res, zi, body, cacheState) {
@@ -164,6 +180,15 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'z, x, y required' })
   }
   const r2Key = tileObjectKey(zi, xi, yi)
+
+  // z17+ is an older Landstats extract. Do not read it from R2 and do not
+  // call the provider. MapLibre overzooms z16; a direct request gets 410 so
+  // an old client keeps that parent instead of painting the stale tile.
+  if (zi > PARCEL_TILE_MAXZOOM) {
+    res.setHeader('X-Parcel-Cache', 'overzoom')
+    applyEmptyTileCache(res)
+    return res.status(410).end()
+  }
 
   try {
     const cached = await readCachedTile(zi, xi, yi, R2_TILE_TTL_MS)
