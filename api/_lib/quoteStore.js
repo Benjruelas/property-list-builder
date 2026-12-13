@@ -173,3 +173,70 @@ export async function updateQuoteAtIndex(_all, _index, quote) {
   if (!stored) throw new Error('Could not save quotes')
   return stored
 }
+
+/**
+ * Accept, decline, or request a change. Refuses the write when the quote
+ * already has a terminal status, so a parallel request cannot also succeed.
+ */
+export async function commitQuoteClientResponse(quote) {
+  if (!quote?.id) throw new Error('Could not save quotes')
+  let conflict = null
+  const saved = await mutateQuotes((fresh) => {
+    const idx = fresh.findIndex((row) => row.id === quote.id)
+    const current = idx === -1 ? null : fresh[idx]
+    if (!current) {
+      conflict = { missing: true }
+      return undefined
+    }
+    if (TERMINAL_QUOTE_STATUSES.has(current.status)) {
+      conflict = current
+      return undefined
+    }
+    const next = fresh.slice()
+    next[idx] = mergeStoredQuote(current, quote)
+    return next
+  })
+  if (conflict?.missing) throw new Error('Could not save quotes')
+  if (conflict) return { ok: false, quote: conflict }
+  const stored = saved.find((row) => row.id === quote.id)
+  if (!stored) throw new Error('Could not save quotes')
+  return { ok: true, quote: stored }
+}
+
+/**
+ * Store a checkout session only while the quote is still accepted.
+ * A paid or declined quote read inside the lock is left unchanged.
+ */
+export async function commitQuoteCheckoutSession(quote) {
+  if (!quote?.id || !quote.stripeSessionId) throw new Error('Could not save quotes')
+  let blocked = null
+  const saved = await mutateQuotes((fresh) => {
+    const idx = fresh.findIndex((row) => row.id === quote.id)
+    const current = idx === -1 ? null : fresh[idx]
+    if (!current) {
+      blocked = { status: 404, error: 'Quote not found' }
+      return undefined
+    }
+    if (current.status === 'paid') {
+      blocked = { status: 400, error: 'Quote is already paid', quote: current }
+      return undefined
+    }
+    if (current.status !== 'accepted') {
+      blocked = TERMINAL_QUOTE_STATUSES.has(current.status)
+        ? { status: 410, error: 'This quote has already been responded to', quote: current }
+        : { status: 400, error: 'Quote must be accepted before payment', quote: current }
+      return undefined
+    }
+    const next = fresh.slice()
+    next[idx] = {
+      ...current,
+      stripeSessionId: quote.stripeSessionId,
+      updatedAt: quote.updatedAt || current.updatedAt,
+    }
+    return next
+  })
+  if (blocked) return { ok: false, ...blocked }
+  const stored = saved.find((row) => row.id === quote.id)
+  if (!stored) throw new Error('Could not save quotes')
+  return { ok: true, quote: stored }
+}
