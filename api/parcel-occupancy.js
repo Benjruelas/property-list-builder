@@ -9,6 +9,7 @@ import { normalizeParcelLookupLrid } from './_lib/parcelLookup.js'
 import { mapProperties } from '../src/utils/parcelPropertyMap.js'
 import { computeOwnerOccupied } from '../src/utils/ownerOccupied.js'
 import {
+  budgetFromUpstream429,
   consumeMeter,
   sendParcelBudgetDenied,
 } from './_lib/parcelUpstreamBudget.js'
@@ -19,9 +20,8 @@ import {
   parcelRecordIsEmpty,
 } from './_lib/occupancyFields.js'
 import {
-  PARCEL_WFS_URL,
   parseGeoJsonFeatureProperties,
-  wfsGetFeatureByLridXml,
+  wfsResourceIdRequestUrl,
 } from './_lib/parcelWfs.js'
 import { refundOccupancyLookup, reserveOccupancyLookup } from './_lib/occupancyLimit.js'
 
@@ -41,6 +41,36 @@ function occupancyFromProperties(properties) {
  * situs address when the feature actually has one. No token, no owner name,
  * no mailing address.
  */
+/** Strip keys and tokens, then keep the first 200 characters of a provider body. */
+export function redactProviderSnippet(text, apiKey = process.env.LANDRECORDS_API_KEY) {
+  let out = String(text || '')
+  if (apiKey) out = out.split(apiKey).join('[redacted]')
+  out = out
+    .replace(/Bearer\s+\S+/gi, 'Bearer [redacted]')
+    .replace(/([?&](?:token|key|api_key|apikey)=)[^&\s"'<]+/gi, '$1[redacted]')
+    .replace(/("(?:token|apiKey|api_key|authorization)"\s*:\s*")[^"]*/gi, '$1[redacted]')
+  return out.replace(/\s+/g, ' ').trim().slice(0, 200)
+}
+
+function responseContentType(upstream) {
+  const headers = upstream?.headers
+  if (!headers) return ''
+  if (typeof headers.get === 'function') return headers.get('content-type') || ''
+  return headers['content-type'] || headers['Content-Type'] || ''
+}
+
+/**
+ * One line for every provider failure. Status, content-type, and a short
+ * redacted body so the next 502 is readable in the Vercel log.
+ */
+function logProviderFailure(upstream, text) {
+  const status = upstream?.status ?? 'none'
+  const contentType = responseContentType(upstream)
+  console.error(
+    `[parcel-occupancy] provider failure status=${status} content-type=${contentType} body=${redactProviderSnippet(text)}`,
+  )
+}
+
 function logUnusableOccupancyResponse(data) {
   const keys = data && typeof data === 'object' ? Object.keys(data) : []
   const features = Array.isArray(data?.features) ? data.features : []
@@ -115,18 +145,17 @@ export default async function handler(req, res) {
 
   let upstream
   try {
-    upstream = await landRecordsFetch(PARCEL_WFS_URL, {
+    // GET resourceId, not the Filter XML POST. That POST is what /api/parcel
+    // sends first, and Landstats answers a filter it cannot compile with
+    // 400 and an ows:ExceptionReport. Parcel then falls through to WMS.
+    // Occupancy has one request, so it uses the documented lrid lookup.
+    // Accept JSON: a GET otherwise advertises protobuf ahead of JSON.
+    upstream = await landRecordsFetch(wfsResourceIdRequestUrl(lrid), {
       apiKey,
-      method: 'POST',
-      body: wfsGetFeatureByLridXml(lrid),
-      contentType: 'application/xml',
+      accept: 'application/json, application/geo+json, */*',
     })
-  } catch {
-    await refundOccupancyLookup({ uid: user.uid })
-    return sendJson(res, 502, { error: 'Occupancy lookup failed' })
-  }
-
-  if (!upstream?.ok) {
+  } catch (error) {
+    logProviderFailure(null, error?.message || 'fetch failed')
     await refundOccupancyLookup({ uid: user.uid })
     return sendJson(res, 502, { error: 'Occupancy lookup failed' })
   }
@@ -137,13 +166,24 @@ export default async function handler(req, res) {
   } catch {
     text = ''
   }
-  let data = null
-  try {
-    data = text ? JSON.parse(text) : null
-  } catch {
-    data = null
+
+  if (upstream?.status === 429) {
+    logProviderFailure(upstream, text)
+    const { budget: quota } = await budgetFromUpstream429(text, 'details')
+    await refundOccupancyLookup({ uid: user.uid })
+    return sendParcelBudgetDenied(res, quota)
   }
-  if (!data || data.error) {
+
+  let data = null
+  if (upstream?.ok && text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = null
+    }
+  }
+  if (!upstream?.ok || !data || data.error) {
+    logProviderFailure(upstream, text)
     await refundOccupancyLookup({ uid: user.uid })
     return sendJson(res, 502, { error: 'Occupancy lookup failed' })
   }

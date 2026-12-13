@@ -18,7 +18,7 @@ vi.mock('../auth.js', () => ({
   },
 }))
 
-import occupancyHandler from '../../parcel-occupancy.js'
+import occupancyHandler, { redactProviderSnippet } from '../../parcel-occupancy.js'
 import bboxHandler from '../../parcel-bbox.js'
 import parcelHandler from '../../parcel.js'
 import { resetUpstreamBudgetState } from '../parcelUpstreamBudget.js'
@@ -117,14 +117,18 @@ describe('tap occupancy', () => {
     expect(occupied.body.cached).toBe(false)
     expect(landRecordsFetch).toHaveBeenCalledTimes(1)
     const [url, init] = landRecordsFetch.mock.calls[0]
-    expect(url).toBe('https://api.landrecords.us/pro/wfs')
-    expect(init.method).toBe('POST')
-    expect(init.contentType).toBe('application/xml')
-    expect(init.body).toContain('outputFormat="application/json"')
-    expect(init.body).toContain('<fes:ValueReference>lrid</fes:ValueReference>')
-    expect(init.body).toContain(`<fes:Literal>${LRID}</fes:Literal>`)
-    expect(init.body).not.toContain('homestead')
-    expect(init.body).not.toContain('outFields')
+    const parsed = new URL(url)
+    expect(parsed.origin + parsed.pathname).toBe('https://api.landrecords.us/pro/wfs')
+    expect(parsed.searchParams.get('request')).toBe('GetFeature')
+    expect(parsed.searchParams.get('resourceId')).toBe(LRID)
+    expect(parsed.searchParams.get('outputFormat')).toBe('application/json')
+    expect(parsed.searchParams.get('cql_filter')).toBeNull()
+    expect(parsed.search).not.toContain('ValueReference')
+    expect(parsed.search).not.toContain('outFields')
+    expect(init.method).toBeUndefined()
+    expect(init.body).toBeUndefined()
+    expect(init.contentType).toBeUndefined()
+    expect(init.accept).toContain('application/json')
     expect(url).not.toContain('FeatureServer')
     expect(url).not.toContain('parcel-bbox')
     expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
@@ -233,6 +237,109 @@ describe('tap occupancy', () => {
     expect(landRecordsFetch).toHaveBeenCalledTimes(2)
     expect(second.body.limitReached).toBe(false)
     expect(second.body.ownerOccupied).toBe('No')
+  })
+
+  it('parses the FeatureCollection /api/parcel accepts from a resourceId lookup', async () => {
+    const body = {
+      type: 'FeatureCollection',
+      numberMatched: 1,
+      numberReturned: 1,
+      features: [{
+        type: 'Feature',
+        id: LRID,
+        geometry: null,
+        properties: {
+          lrid: LRID,
+          parceladdr: '912 Linden Dr',
+          owneraddr: '912 Linden Dr',
+          ownername: 'Ada Lovelace',
+          ownertype: 'INDIVIDUAL',
+        },
+      }],
+    }
+    const providerResponse = () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/geo+json' },
+      text: async () => JSON.stringify(body),
+    })
+    landRecordsFetch.mockResolvedValueOnce(providerResponse())
+    const occupied = mockRes()
+    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.94'), occupied)
+    expect(occupied.statusCode).toBe(200)
+    expect(occupied.body.ownerOccupied).toBe('Yes')
+    expect(occupied.body.cached).toBe(false)
+    expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
+      properties: expect.objectContaining({
+        SITUS_ADDR: '912 Linden Dr',
+        OWNER_NAME: 'Ada Lovelace',
+      }),
+    }))
+
+    landRecordsFetch.mockResolvedValueOnce(providerResponse())
+    const details = mockRes()
+    await parcelHandler({
+      method: 'GET',
+      headers: { 'x-forwarded-for': '203.0.113.94' },
+      query: { lat: '32.77', lng: '-96.8', lrid: LRID },
+      socket: {},
+    }, details)
+    expect(details.statusCode).toBe(200)
+    expect(details.body.source).toBe('wfs')
+    expect(details.body.properties).toMatchObject({
+      lrid: LRID,
+      parceladdr: '912 Linden Dr',
+      ownername: 'Ada Lovelace',
+    })
+    expect(landRecordsFetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('logs a redacted line when the provider returns an ExceptionReport', async () => {
+    const secret = 'super-secret-landrecords-key'
+    vi.stubEnv('LANDRECORDS_API_KEY', secret)
+    landRecordsFetch.mockResolvedValue({
+      ok: false,
+      status: 400,
+      headers: { get: () => 'text/xml; charset=utf-8' },
+      text: async () => `<?xml version="1.0"?><ows:ExceptionReport xmlns:ows="http://www.opengis.net/ows/1.1"><ows:Exception exceptionCode="InvalidParameterValue"><ows:ExceptionText>Could not compile filter token=${secret}</ows:ExceptionText></ows:Exception></ows:ExceptionReport>`,
+    })
+    const res = mockRes()
+    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.95'), res)
+    expect(res.statusCode).toBe(502)
+    expect(res.body).toEqual({ error: 'Occupancy lookup failed' })
+    expect(writeParcelLookupCache).not.toHaveBeenCalled()
+    const logged = console.error.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('[parcel-occupancy] provider failure status=400')
+    expect(logged).toContain('content-type=text/xml; charset=utf-8')
+    expect(logged).toContain('Could not compile filter')
+    expect(logged).not.toContain(secret)
+    expect(redactProviderSnippet(`token=${secret} Bearer ${secret}`, secret)).not.toContain(secret)
+  })
+
+  it('logs a quota 429 and does not call the provider again after the month latches', async () => {
+    vi.stubEnv('PARCEL_DETAILS_MONTHLY_CAP', '50')
+    landRecordsFetch.mockResolvedValueOnce({
+      ok: false,
+      status: 429,
+      headers: { get: () => 'application/json' },
+      text: async () => JSON.stringify({
+        error: 'This key is over its monthly PARCEL_DETAILS limit.',
+        meter: 'PARCEL_DETAILS',
+      }),
+    })
+    const first = mockRes()
+    await occupancyHandler(occReq({ lrid: LRID, lat: '32.77', lng: '-96.8' }, '203.0.113.96'), first)
+    expect(first.statusCode).toBe(503)
+    expect(first.body.meter).toBe('details')
+    const logged = console.error.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('status=429')
+    expect(logged).toContain('content-type=application/json')
+    expect(logged).toContain('PARCEL_DETAILS')
+
+    const second = mockRes()
+    await occupancyHandler(occReq({ lrid: lridFor(4), lat: '32.78', lng: '-96.81' }, '203.0.113.96'), second)
+    expect(second.statusCode).toBe(503)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
   })
 
   it('does not cache an empty provider response', async () => {

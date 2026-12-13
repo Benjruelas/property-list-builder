@@ -1,6 +1,27 @@
 /** Same WFS endpoint /api/parcel uses for a single-parcel details lookup. */
 export const PARCEL_WFS_URL = 'https://api.landrecords.us/pro/wfs'
 
+/**
+ * Documented lrid lookup: GET GetFeature with resourceId.
+ * https://landstats.com/documentation/web-api ("Look up a parcel by id")
+ *
+ * outputFormat is required. Without it the default body is GML, which is
+ * not the GeoJSON FeatureCollection /api/parcel parses. No cql_filter and
+ * no FILTER XML: a query string that looks like SQL trips Cloudflare, and
+ * a POST of fes:ValueReference is not this lookup. Landstats answers a
+ * filter it cannot compile with HTTP 400 and an ows:ExceptionReport.
+ */
+export function wfsResourceIdRequestUrl(lrid) {
+  const url = new URL(PARCEL_WFS_URL)
+  url.searchParams.set('service', 'WFS')
+  url.searchParams.set('version', '2.0.0')
+  url.searchParams.set('request', 'GetFeature')
+  url.searchParams.set('typeNames', 'pro:parcel_us')
+  url.searchParams.set('resourceId', String(lrid))
+  url.searchParams.set('outputFormat', 'application/json')
+  return url.toString()
+}
+
 /** Escape a parcel id for WFS Filter XML (CQL in a query string trips Cloudflare WAF). */
 export function escapeWfsLiteral(value) {
   return String(value ?? '')
