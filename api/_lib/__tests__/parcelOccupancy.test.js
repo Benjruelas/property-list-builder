@@ -118,19 +118,21 @@ describe('tap occupancy', () => {
     expect(landRecordsFetch).toHaveBeenCalledTimes(1)
     const [url, init] = landRecordsFetch.mock.calls[0]
     const parsed = new URL(url)
-    expect(parsed.origin + parsed.pathname).toBe('https://api.landrecords.us/pro/wfs')
-    expect(parsed.searchParams.get('request')).toBe('GetFeature')
-    expect(parsed.searchParams.get('resourceId')).toBe(LRID)
-    expect(parsed.searchParams.get('outputFormat')).toBe('application/json')
+    expect(parsed.origin + parsed.pathname).toBe('https://api.landrecords.us/pro/wms')
+    expect(parsed.searchParams.get('request')).toBe('GetFeatureInfo')
+    expect(parsed.searchParams.get('info_format')).toBe('application/json')
+    expect(parsed.searchParams.get('layers')).toBe('pro:parcel_us')
+    expect(parsed.searchParams.get('resourceId')).toBeNull()
     expect(parsed.searchParams.get('cql_filter')).toBeNull()
     expect(parsed.search).not.toContain('ValueReference')
     expect(parsed.search).not.toContain('outFields')
     expect(init.method).toBeUndefined()
     expect(init.body).toBeUndefined()
     expect(init.contentType).toBeUndefined()
-    expect(init.accept).toContain('application/json')
+    expect(init.accept).toBeUndefined()
     expect(url).not.toContain('FeatureServer')
     expect(url).not.toContain('parcel-bbox')
+    expect(url).not.toContain('/pro/wfs')
     expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
       lrid: LRID,
       scope: 'occupancy',
@@ -239,7 +241,67 @@ describe('tap occupancy', () => {
     expect(second.body.ownerOccupied).toBe('No')
   })
 
-  it('parses the FeatureCollection /api/parcel accepts from a resourceId lookup', async () => {
+  it('uses one GetFeatureInfo when resourceId of the tile lrid is an empty collection', async () => {
+    const tileLrid = 'dae996d1-9fb2-49f3-3998-b9fc486291e0'
+    const providerLrid = '11111111-2222-4333-8444-555555555555'
+    landRecordsFetch.mockImplementation(async (url) => {
+      const href = String(url)
+      if (href.includes('resourceId') || href.includes('/pro/wfs')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({
+            type: 'FeatureCollection',
+            numberMatched: 0,
+            numberReturned: 0,
+            features: [],
+          }),
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({
+          type: 'FeatureCollection',
+          numberMatched: 1,
+          numberReturned: 1,
+          features: [{
+            type: 'Feature',
+            id: providerLrid,
+            properties: {
+              lrid: providerLrid,
+              parceladdr: '912 LINDEN DR',
+              owneraddr: '912 LINDEN DR',
+              ownername: 'RUELAS SHERILYN',
+              ownertype: 'INDIVIDUAL',
+            },
+          }],
+        }),
+      }
+    })
+    const occupied = mockRes()
+    await occupancyHandler(occReq({ lrid: tileLrid, lat: '32.77', lng: '-96.8' }, '203.0.113.94'), occupied)
+    expect(occupied.statusCode).toBe(200)
+    expect(occupied.body.ownerOccupied).toBe('Yes')
+    expect(occupied.body.cached).toBe(false)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    const href = String(landRecordsFetch.mock.calls[0][0])
+    expect(href).toContain('/pro/wms')
+    expect(href).toContain('GetFeatureInfo')
+    expect(href).not.toContain('resourceId')
+    expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
+      lrid: tileLrid,
+      properties: expect.objectContaining({
+        SITUS_ADDR: '912 LINDEN DR',
+        MAIL_ADDR: '912 LINDEN DR',
+        OWNER_NAME: 'RUELAS SHERILYN',
+      }),
+    }))
+  })
+
+  it('parses the FeatureCollection /api/parcel accepts from the point lookup', async () => {
     const body = {
       type: 'FeatureCollection',
       numberMatched: 1,
