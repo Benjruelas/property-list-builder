@@ -50,7 +50,12 @@ export default async function handler(req, res) {
     if (method === 'GET') {
       const [all, allTeams] = await Promise.all([getAllLists(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
-      const lists = filterVisibleResources(all, user, ctx)
+      const lists = filterVisibleResources(all, user, ctx).map((list) => ({
+        ...list,
+        parcelCount: Array.isArray(list?.parcels) ? list.parcels.length : (
+          Number.isFinite(Number(list?.parcelCount)) ? Number(list.parcelCount) : 0
+        ),
+      }))
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(lists, req.query || {})
       if (page.paginated) {

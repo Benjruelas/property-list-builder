@@ -4,8 +4,11 @@
  */
 
 import { PLAN_LABELS, trialRemainingLabel } from '../utils/billing'
+import { buildDealCountByLeadId } from '../utils/deals'
+import { formatTaskScheduledDate, getTaskDueTimestamp } from '../utils/leadTasks'
 import { getLeadStatus, getLeadStatusMeta } from '../utils/leadStatuses'
 import { displayLeadName } from '../utils/leads'
+import { listParcelCount, parcelCountLabel } from '../utils/listParcelCount'
 import { QUOTE_STATUS_LABELS } from '../utils/quoteMath'
 
 export const DESKTOP_HOME_MIN_WIDTH = 1024
@@ -143,7 +146,7 @@ function planCard(billing, billingLoading) {
 
 function listCard(lists, visible) {
   const rows = lists || []
-  const parcels = rows.reduce((sum, list) => sum + (Array.isArray(list.parcels) ? list.parcels.length : 0), 0)
+  const parcels = rows.reduce((sum, list) => sum + listParcelCount(list), 0)
   return {
     id: 'lists',
     title: 'Lists',
@@ -152,25 +155,29 @@ function listCard(lists, visible) {
     empty: rows.length === 0,
     emptyText: 'No lists yet. Create one to start saving parcels.',
     summary: rows.length
-      ? `${rows.length} ${rows.length === 1 ? 'list' : 'lists'} · ${parcels} ${parcels === 1 ? 'parcel' : 'parcels'}`
+      ? `${rows.length} ${rows.length === 1 ? 'list' : 'lists'} · ${parcelCountLabel(parcels)}`
       : '',
     items: recent(rows).map((list) => ({
       id: list.id,
       primary: list.name || 'Untitled list',
-      secondary: `${Array.isArray(list.parcels) ? list.parcels.length : 0} parcels`,
+      secondary: parcelCountLabel(listParcelCount(list)),
     })),
   }
 }
 
-function leadCard(leads, leadStatuses, visible) {
+function leadCard(leads, leadStatuses, pipelines, visible) {
   const rows = leads || []
+  const dealCounts = buildDealCountByLeadId(pipelines)
   const counts = new Map()
+  let active = 0
   for (const lead of rows) {
-    const id = getLeadStatus(lead, 0, leadStatuses)
+    const id = getLeadStatus(lead, dealCounts.get(lead.id) || 0, leadStatuses)
     const label = getLeadStatusMeta(id, leadStatuses)?.label || id
     counts.set(label, (counts.get(label) || 0) + 1)
+    if (id !== 'converted' && id !== 'lost') active += 1
   }
-  const summary = [...counts.entries()].map(([label, n]) => `${n} ${label}`).join(' · ')
+  const breakdown = [...counts.entries()].map(([label, n]) => `${n} ${label}`).join(' · ')
+  const summary = rows.length ? [`${active} active`, breakdown].filter(Boolean).join(' · ') : ''
   return {
     id: 'leads',
     title: 'Leads',
@@ -180,7 +187,7 @@ function leadCard(leads, leadStatuses, visible) {
     emptyText: 'No leads yet. Convert a parcel from the map when you are ready.',
     summary,
     items: recent(rows).map((lead) => {
-      const statusId = getLeadStatus(lead, 0, leadStatuses)
+      const statusId = getLeadStatus(lead, dealCounts.get(lead.id) || 0, leadStatuses)
       return {
         id: lead.id,
         primary: displayLeadName(lead),
@@ -213,12 +220,17 @@ function dealCard(pipelines, visible) {
   }
 }
 
+function taskWhen(task) {
+  const at = getTaskDueTimestamp(task)
+  return at == null ? 'No date' : formatTaskScheduledDate(at)
+}
+
 function taskCard(tasks, visible) {
   const open = (tasks || []).filter((task) => !task.completed)
   const now = Date.now()
   const overdue = open.filter((task) => {
-    const at = Date.parse(task.scheduledAt || '')
-    return Number.isFinite(at) && at < now
+    const at = getTaskDueTimestamp(task)
+    return at != null && at < now
   })
   return {
     id: 'tasks',
@@ -233,7 +245,7 @@ function taskCard(tasks, visible) {
     items: recent(open).map((task) => ({
       id: task.id,
       primary: task.title || 'Untitled task',
-      secondary: task.scheduledAt ? new Date(task.scheduledAt).toLocaleString() : 'No date',
+      secondary: taskWhen(task),
     })),
   }
 }
@@ -373,7 +385,7 @@ export function buildHomeDashboard({
   const cards = [
     planCard(billing, billingLoading),
     listCard(lists, listsOn),
-    leadCard(leads, leadStatuses, leadsOn),
+    leadCard(leads, leadStatuses, pipelines, leadsOn),
     dealCard(pipelines, dealsOn),
     taskCard(tasks, tasksOn),
     documentCard({
@@ -426,4 +438,35 @@ export function buildHomeDashboard({
 
 export function visibleCards(model) {
   return (model?.cards || []).filter((card) => card.visible)
+}
+
+/**
+ * Home must not call a stored endpoint until team membership is known.
+ * A missing membership looks like a solo user, and that default was requesting
+ * quotes, forms, and outreach templates a restricted member cannot read.
+ */
+export function homeRecordRequestFlags({
+  teamContextReady = false,
+  canAccess = () => false,
+  teamId = null,
+} = {}) {
+  if (!teamContextReady) {
+    return {
+      quotes: false,
+      reports: false,
+      forms: false,
+      tasks: false,
+      activity: false,
+      outreach: false,
+    }
+  }
+  const allow = (feature) => canAccess(feature) === true
+  return {
+    quotes: allow('quotes'),
+    reports: allow('reports'),
+    forms: allow('forms'),
+    tasks: allow('tasks'),
+    activity: !!teamId && allow('activity'),
+    outreach: allow('outreach'),
+  }
 }
