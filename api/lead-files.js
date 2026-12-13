@@ -2,6 +2,7 @@ import { S3Client, GetObjectCommand, PutObjectCommand, DeleteObjectCommand } fro
 import { requireAuth } from './_lib/apiAuth.js'
 import { getLeadWithAccess, canEditLead } from './_lib/leadAccess.js'
 import { presignedPhotosEnabled, createPresignedPutUrl, createPresignedGetUrl } from './_lib/photoPresign.js'
+import { sendJson } from './_lib/sendJson.js'
 
 import {
   ENTITY_STORAGE_LIMITS,
@@ -63,28 +64,28 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const { leadId, fileName, fileBase64, contentType, action, size } = req.body || {}
       const lid = sanitizeId(leadId)
-      if (!lid) return res.status(400).json({ error: 'leadId is required' })
+      if (!lid) return sendJson(res, 400, { error: 'leadId is required' })
 
       // Presigned direct-to-R2 upload (no base64 proxying through the function).
       if (action === 'presign') {
         if (!presignedPhotosEnabled()) {
-          return res.status(503).json({ error: 'Direct upload not configured' })
+          return sendJson(res, 503, { error: 'Direct upload not configured' })
         }
         const declaredSize = Number(size) || 0
-        if (declaredSize <= 0) return res.status(400).json({ error: 'size is required' })
+        if (declaredSize <= 0) return sendJson(res, 400, { error: 'size is required' })
         if (declaredSize > MAX_SINGLE_UPLOAD_BYTES) {
-          return res.status(413).json({
+          return sendJson(res, 413, {
             error: `Single upload must be ${formatStorageBytes(MAX_SINGLE_UPLOAD_BYTES)} or smaller`,
           })
         }
 
         const { lead, access } = await getLeadWithAccess(user, lid)
-        if (!lead) return res.status(404).json({ error: 'Lead not found' })
-        if (!canEditLead(access)) return res.status(403).json({ error: 'Forbidden' })
+        if (!lead) return sendJson(res, 404, { error: 'Lead not found' })
+        if (!canEditLead(access)) return sendJson(res, 403, { error: 'Forbidden' })
 
         const existingBytes = sumDealFileBytes(lead.files)
         if (existingBytes + declaredSize > ENTITY_STORAGE_LIMITS.leadFiles) {
-          return res.status(413).json({ error: entityStorageError('leadFiles', ENTITY_STORAGE_LIMITS.leadFiles) })
+          return sendJson(res, 413, { error: entityStorageError('leadFiles', ENTITY_STORAGE_LIMITS.leadFiles) })
         }
 
         const safeName = sanitizeFileName(fileName)
@@ -101,7 +102,7 @@ export default async function handler(req, res) {
           contentType: contentType || 'application/octet-stream',
           uploadedAt: new Date().toISOString(),
         }
-        return res.status(200).json({
+        return sendJson(res, 200, {
           uploadUrl,
           file: fileRecord,
           key,
@@ -110,32 +111,32 @@ export default async function handler(req, res) {
       }
 
       if (!fileBase64 || typeof fileBase64 !== 'string') {
-        return res.status(400).json({ error: 'fileBase64 is required' })
+        return sendJson(res, 400, { error: 'fileBase64 is required' })
       }
 
       const { lead, access } = await getLeadWithAccess(user, lid)
-      if (!lead) return res.status(404).json({ error: 'Lead not found' })
-      if (!canEditLead(access)) return res.status(403).json({ error: 'Forbidden' })
+      if (!lead) return sendJson(res, 404, { error: 'Lead not found' })
+      if (!canEditLead(access)) return sendJson(res, 403, { error: 'Forbidden' })
 
       const cleaned = fileBase64.replace(/^data:[^;]+;base64,/, '')
       let buf
       try {
         buf = Buffer.from(cleaned, 'base64')
       } catch {
-        return res.status(400).json({ error: 'Invalid base64 file' })
+        return sendJson(res, 400, { error: 'Invalid base64 file' })
       }
       if (!buf.length) {
-        return res.status(400).json({ error: 'Empty file' })
+        return sendJson(res, 400, { error: 'Empty file' })
       }
       if (buf.length > MAX_SINGLE_UPLOAD_BYTES) {
-        return res.status(413).json({
+        return sendJson(res, 413, {
           error: `Single upload must be ${formatStorageBytes(MAX_SINGLE_UPLOAD_BYTES)} or smaller`,
         })
       }
 
       const existingBytes = sumDealFileBytes(lead.files)
       if (existingBytes + buf.length > ENTITY_STORAGE_LIMITS.leadFiles) {
-        return res.status(413).json({ error: entityStorageError('leadFiles', ENTITY_STORAGE_LIMITS.leadFiles) })
+        return sendJson(res, 413, { error: entityStorageError('leadFiles', ENTITY_STORAGE_LIMITS.leadFiles) })
       }
 
       const safeName = sanitizeFileName(fileName)
@@ -178,13 +179,13 @@ export default async function handler(req, res) {
         console.warn('lead file activity log', e.message)
       }
 
-      return res.status(200).json({ file: fileRecord, key, url })
+      return sendJson(res, 200, { file: fileRecord, key, url })
     }
 
     if (req.method === 'GET') {
       const key = String(req.query.key || '')
-      if (!key) return res.status(400).json({ error: 'key is required' })
-      if (!key.startsWith('lead-files/')) return res.status(400).json({ error: 'Malformed key' })
+      if (!key) return sendJson(res, 400, { error: 'key is required' })
+      if (!key.startsWith('lead-files/')) return sendJson(res, 400, { error: 'Malformed key' })
 
       const parts = key.split('/')
       const ownerUid = parts[1]
@@ -195,13 +196,13 @@ export default async function handler(req, res) {
         const { lead, access } = await getLeadWithAccess(user, leadId)
         allowed = !!lead && !!access
       }
-      if (!allowed) return res.status(403).json({ error: 'Forbidden' })
+      if (!allowed) return sendJson(res, 403, { error: 'Forbidden' })
 
       // Presigned GET: short-lived direct R2 URL instead of proxying bytes.
       if (req.query.format === 'url' && presignedPhotosEnabled()) {
         const url = await createPresignedGetUrl(key, 3600)
         res.setHeader('Cache-Control', 'private, max-age=300')
-        return res.status(200).json({ url })
+        return sendJson(res, 200, { url })
       }
 
       try {
@@ -217,7 +218,7 @@ export default async function handler(req, res) {
         return res.status(200).send(body)
       } catch (e) {
         if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
-          return res.status(404).json({ error: 'File not found' })
+          return sendJson(res, 404, { error: 'File not found' })
         }
         throw e
       }
@@ -225,8 +226,8 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       const { key, leadId } = req.body || {}
-      if (!key || typeof key !== 'string') return res.status(400).json({ error: 'key is required' })
-      if (!key.startsWith('lead-files/')) return res.status(400).json({ error: 'Malformed key' })
+      if (!key || typeof key !== 'string') return sendJson(res, 400, { error: 'key is required' })
+      if (!key.startsWith('lead-files/')) return sendJson(res, 400, { error: 'Malformed key' })
       const lid = sanitizeId(leadId)
 
       // Validate the key belongs to the referenced lead so a collaborator can't
@@ -237,12 +238,12 @@ export default async function handler(req, res) {
 
       if (lid) {
         const { lead, access } = await getLeadWithAccess(user, lid)
-        if (!lead || !canEditLead(access)) return res.status(403).json({ error: 'Forbidden' })
+        if (!lead || !canEditLead(access)) return sendJson(res, 403, { error: 'Forbidden' })
         if (leadIdFromKey !== lid || ownerFromKey !== String(lead.ownerId)) {
-          return res.status(403).json({ error: 'Forbidden' })
+          return sendJson(res, 403, { error: 'Forbidden' })
         }
       } else if (ownerFromKey !== String(user.uid)) {
-        return res.status(403).json({ error: 'Forbidden' })
+        return sendJson(res, 403, { error: 'Forbidden' })
       }
 
       try {
@@ -275,12 +276,12 @@ export default async function handler(req, res) {
         }
       }
 
-      return res.status(200).json({ message: 'File deleted' })
+      return sendJson(res, 200, { message: 'File deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('lead-files error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

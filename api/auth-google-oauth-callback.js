@@ -23,6 +23,7 @@ import {
   verifyGoogleIdTokenClaims,
 } from './_lib/googleHandoff.js'
 import { getAppOrigin } from './_lib/firebaseAdmin.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function escapeHtml(value) {
   return String(value || '')
@@ -242,7 +243,7 @@ function sendHtml(res, status, html) {
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET')
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const appOrigin = getAppOrigin()

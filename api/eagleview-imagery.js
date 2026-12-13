@@ -1,5 +1,6 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const SANDBOX_BASE = 'https://sandbox.apis.eagleview.com'
 const PROD_BASE = 'https://apis.eagleview.com'
@@ -23,18 +24,18 @@ export default async function handler(req, res) {
 
   const { lat, lng, zoom: zoomParam } = req.query
   if (!lat || !lng) {
-    return res.status(400).json({ error: 'lat and lng required' })
+    return sendJson(res, 400, { error: 'lat and lng required' })
   }
 
   const apiKey = process.env.EAGLEVIEW_API_KEY
   if (!apiKey) {
-    return res.status(500).json({ error: 'EAGLEVIEW_API_KEY not configured' })
+    return sendJson(res, 500, { error: 'EAGLEVIEW_API_KEY not configured' })
   }
 
   const latF = parseFloat(lat)
   const lngF = parseFloat(lng)
   if (isNaN(latF) || isNaN(lngF)) {
-    return res.status(400).json({ error: 'Invalid lat/lng' })
+    return sendJson(res, 400, { error: 'Invalid lat/lng' })
   }
 
   const zoom = Math.min(23, Math.max(9, parseInt(zoomParam) || 20))
@@ -82,14 +83,14 @@ export default async function handler(req, res) {
 
     if (tiles.length === 0) {
       res.setHeader('Cache-Control', 'public, max-age=3600')
-      return res.status(200).json({
+      return sendJson(res, 200, {
         lat: latF, lng: lngF, zoom, tiles: [],
         message: 'No EagleView imagery available at this location',
       })
     }
 
     res.setHeader('Cache-Control', 'public, max-age=86400')
-    return res.status(200).json({
+    return sendJson(res, 200, {
       lat: latF,
       lng: lngF,
       zoom,
@@ -99,6 +100,6 @@ export default async function handler(req, res) {
     })
   } catch (e) {
     console.error('EagleView WMTS error:', e.message)
-    return res.status(500).json({ error: 'EagleView API request failed', detail: e.message })
+    return sendJson(res, 500, { error: 'EagleView API request failed', detail: e.message })
   }
 }

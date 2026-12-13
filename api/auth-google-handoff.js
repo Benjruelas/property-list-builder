@@ -13,6 +13,7 @@ import { applyCors } from './_lib/cors.js'
 import { rateLimit, clientIp } from './_lib/rateLimit.js'
 import { getFirebaseAdminAuth } from './_lib/firebaseAdmin.js'
 import { verifyFirebaseTokenLocal, verifyFirebaseTokenRest } from './_lib/auth.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   HANDOFF_TTL_SEC,
   MAX_AUTH_AGE_SEC,
@@ -76,21 +77,21 @@ async function handleStart(req, res) {
   const rl = await rateLimit({ key: `google-handoff:start:${ip}`, limit: 30, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter || 60))
-    return res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' })
+    return sendJson(res, 429, { error: 'Too many sign-in attempts. Try again later.' })
   }
 
   if (!storageAvailable()) {
-    return res.status(503).json({ error: 'Sign-in handoff temporarily unavailable.' })
+    return sendJson(res, 503, { error: 'Sign-in handoff temporarily unavailable.' })
   }
 
   const clientId = await resolveGoogleOAuthWebClientId()
   if (!clientId) {
-    return res.status(503).json({
+    return sendJson(res, 503, {
       error: 'Google sign-in is not configured. Set GOOGLE_OAUTH_WEB_CLIENT_ID.',
     })
   }
   if (!resolveGoogleOAuthWebClientSecret()) {
-    return res.status(503).json({
+    return sendJson(res, 503, {
       error: 'Google sign-in is not configured. Set GOOGLE_OAUTH_WEB_CLIENT_SECRET.',
     })
   }
@@ -122,10 +123,10 @@ async function handleStart(req, res) {
     HANDOFF_TTL_SEC,
   )
   if (!ok) {
-    return res.status(503).json({ error: 'Sign-in handoff temporarily unavailable.' })
+    return sendJson(res, 503, { error: 'Sign-in handoff temporarily unavailable.' })
   }
 
-  return res.status(200).json({
+  return sendJson(res, 200, {
     handoffId,
     pollToken,
     authUrl,
@@ -138,35 +139,35 @@ async function handleComplete(req, res) {
   const rl = await rateLimit({ key: `google-handoff:complete:${ip}`, limit: 40, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter || 60))
-    return res.status(429).json({ error: 'Too many requests. Try again later.' })
+    return sendJson(res, 429, { error: 'Too many requests. Try again later.' })
   }
 
   const handoffId = String(req.body?.handoffId || '').trim()
   const idToken = String(req.body?.idToken || '').trim()
   if (!handoffId || !idToken) {
-    return res.status(400).json({ error: 'handoffId and idToken are required.' })
+    return sendJson(res, 400, { error: 'handoffId and idToken are required.' })
   }
 
   if (!storageAvailable()) {
-    return res.status(503).json({ error: 'Sign-in handoff temporarily unavailable.' })
+    return sendJson(res, 503, { error: 'Sign-in handoff temporarily unavailable.' })
   }
 
   const key = handoffKvKey(handoffId)
   const session = await kvGetJson(key)
   if (!session || session.status !== 'pending') {
-    return res.status(410).json({ error: 'This sign-in session expired. Try again from the Home Screen app.' })
+    return sendJson(res, 410, { error: 'This sign-in session expired. Try again from the Home Screen app.' })
   }
 
   const verified = await verifyGoogleIdToken(idToken)
   if (!verified?.uid) {
-    return res.status(401).json({ error: 'Invalid Google sign-in token.' })
+    return sendJson(res, 401, { error: 'Invalid Google sign-in token.' })
   }
   if (verified.provider && verified.provider !== 'google.com') {
-    return res.status(400).json({ error: 'Google sign-in required.' })
+    return sendJson(res, 400, { error: 'Google sign-in required.' })
   }
   const nowSec = Math.floor(Date.now() / 1000)
   if (verified.authTime && nowSec - verified.authTime > MAX_AUTH_AGE_SEC) {
-    return res.status(401).json({ error: 'Google sign-in expired. Try again.' })
+    return sendJson(res, 401, { error: 'Google sign-in expired. Try again.' })
   }
 
   let customToken
@@ -175,7 +176,7 @@ async function handleComplete(req, res) {
     customToken = await adminAuth.createCustomToken(verified.uid)
   } catch (err) {
     console.error('[auth-google-handoff] createCustomToken failed', err?.message || err)
-    return res.status(503).json({ error: 'Unable to finish Google sign-in. Try again.' })
+    return sendJson(res, 503, { error: 'Unable to finish Google sign-in. Try again.' })
   }
 
   const saved = await kvSetJsonEx(
@@ -191,10 +192,10 @@ async function handleComplete(req, res) {
     HANDOFF_TTL_SEC,
   )
   if (!saved) {
-    return res.status(503).json({ error: 'Sign-in handoff temporarily unavailable.' })
+    return sendJson(res, 503, { error: 'Sign-in handoff temporarily unavailable.' })
   }
 
-  return res.status(200).json({ ok: true })
+  return sendJson(res, 200, { ok: true })
 }
 
 async function handleStatus(req, res) {
@@ -207,45 +208,45 @@ async function handleStatus(req, res) {
   const handoffId = String(req.query?.handoffId || '').trim()
   const pollToken = String(req.query?.pollToken || '').trim()
   if (!handoffId || !pollToken) {
-    return res.status(400).json({ error: 'handoffId and pollToken are required.' })
+    return sendJson(res, 400, { error: 'handoffId and pollToken are required.' })
   }
 
   if (!storageAvailable()) {
-    return res.status(503).json({ error: 'Sign-in handoff temporarily unavailable.' })
+    return sendJson(res, 503, { error: 'Sign-in handoff temporarily unavailable.' })
   }
 
   const key = handoffKvKey(handoffId)
   const session = await kvGetJson(key)
   if (!session) {
-    return res.status(200).json({ status: 'expired' })
+    return sendJson(res, 200, { status: 'expired' })
   }
 
   if (!safeEqualHex(session.pollTokenHash, hashPollToken(pollToken))) {
-    return res.status(403).json({ error: 'Invalid poll token.' })
+    return sendJson(res, 403, { error: 'Invalid poll token.' })
   }
 
   // Handle status polls for exchanging (in-flight code exchange)
   if (session.status === 'exchanging') {
-    return res.status(200).json({ status: 'pending' })
+    return sendJson(res, 200, { status: 'pending' })
   }
 
   if (session.status === 'pending') {
-    return res.status(200).json({ status: 'pending' })
+    return sendJson(res, 200, { status: 'pending' })
   }
 
   if (session.status === 'failed') {
     const error = String(session.error || 'Google sign-in failed.')
     await kvDelKey(key)
-    return res.status(200).json({ status: 'failed', error })
+    return sendJson(res, 200, { status: 'failed', error })
   }
 
   if (session.status === 'ready' && session.customToken) {
     const token = session.customToken
     await kvDelKey(key)
-    return res.status(200).json({ status: 'ready', customToken: token })
+    return sendJson(res, 200, { status: 'ready', customToken: token })
   }
 
-  return res.status(200).json({ status: 'expired' })
+  return sendJson(res, 200, { status: 'expired' })
 }
 
 export default async function handler(req, res) {
@@ -264,12 +265,12 @@ export default async function handler(req, res) {
       const action = String(req.body?.action || '').trim()
       if (action === 'start') return await handleStart(req, res)
       if (action === 'complete') return await handleComplete(req, res)
-      return res.status(400).json({ error: 'Unknown action. Use start or complete.' })
+      return sendJson(res, 400, { error: 'Unknown action. Use start or complete.' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('[auth-google-handoff]', err)
-    return res.status(500).json({ error: 'Google handoff failed.' })
+    return sendJson(res, 500, { error: 'Google handoff failed.' })
   }
 }

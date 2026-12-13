@@ -4,6 +4,7 @@ import { getPhotoReportById } from './_lib/reportStore.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
 import { mintQuotePreviewToken, mintReportPreviewToken } from './_lib/previewToken.js'
 import { buildQuotePublicUrl, buildReportPublicUrl, resolvePublicAppOrigin } from './_lib/publicLinks.js'
+import { sendJson } from './_lib/sendJson.js'
 
 async function getOrCreateQuotePreviewUrl(user, quoteId, origin) {
   const { quote } = await getQuoteById(quoteId)
@@ -38,7 +39,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -47,7 +48,7 @@ export default async function handler(req, res) {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
     const type = String(body.type || '').trim()
     const id = String(body.id || '').trim()
-    if (!type || !id) return res.status(400).json({ error: 'type and id are required' })
+    if (!type || !id) return sendJson(res, 400, { error: 'type and id are required' })
 
     const origin = resolvePublicAppOrigin(req)
     let result
@@ -56,16 +57,16 @@ export default async function handler(req, res) {
     } else if (type === 'report') {
       result = await getOrCreateReportPreviewUrl(user, id, origin)
     } else {
-      return res.status(400).json({ error: 'type must be quote or report' })
+      return sendJson(res, 400, { error: 'type must be quote or report' })
     }
 
     if (result.error) {
-      return res.status(result.status || 400).json({ error: result.error })
+      return sendJson(res, result.status || 400, { error: result.error })
     }
 
-    return res.status(200).json({ publicUrl: result.publicUrl })
+    return sendJson(res, 200, { publicUrl: result.publicUrl })
   } catch (err) {
     console.error('client-preview-link error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

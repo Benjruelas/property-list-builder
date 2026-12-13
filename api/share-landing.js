@@ -10,6 +10,7 @@ import {
   normalizePublicOrigin,
 } from './_lib/publicLinks.js'
 import { escapeHtml, sharePreviewUnavailable } from './_lib/resourceShareInvites.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function resolveOrigin(req) {
   const proto = req.headers['x-forwarded-proto'] || 'https'
@@ -67,7 +68,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const token = String(req.query?.token || '').trim()
   if (!token || token.length < 8) {

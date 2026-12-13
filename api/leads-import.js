@@ -26,6 +26,7 @@ import { getLeadsForUser } from './_lib/leadRepo.js'
 import { kv } from './_lib/kvBootstrap.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { prepareImportedLeads, MAX_IMPORT_BATCH, MAX_IMPORT_LEADS_PER_HOUR } from './_lib/importLeadsBatch.js'
+import { sendJson } from './_lib/sendJson.js'
 
 export const config = {
   maxDuration: 30,
@@ -37,20 +38,20 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const { user } = await authenticate(req)
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   const body = req.body || {}
   const inputs = body.leads
   if (!Array.isArray(inputs) || inputs.length === 0) {
-    return res.status(400).json({ error: 'leads must be a non-empty array' })
+    return sendJson(res, 400, { error: 'leads must be a non-empty array' })
   }
   if (inputs.length > MAX_IMPORT_BATCH) {
-    return res.status(400).json({
+    return sendJson(res, 400, {
       error: `Import up to ${MAX_IMPORT_BATCH} leads per request`,
     })
   }
@@ -75,7 +76,7 @@ export default async function handler(req, res) {
     }
     if (!rl.allowed) {
       res.setHeader('Retry-After', String(rl.retryAfter))
-      return res.status(429).json({
+      return sendJson(res, 429, {
         error: 'Import limit reached for this hour. Please wait and retry.',
         retryAfter: rl.retryAfter,
         rateLimit: rateLimitInfo,
@@ -165,10 +166,10 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ created, errors, rateLimit: rateLimitInfo })
+    return sendJson(res, 200, { created, errors, rateLimit: rateLimitInfo })
   } catch (err) {
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('leads-import API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

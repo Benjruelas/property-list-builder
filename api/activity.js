@@ -10,6 +10,7 @@ import {
 } from './_lib/activityStore.js'
 import { mergeActivityFeeds } from './_lib/activityLog.js'
 import { filterActivitiesForUser } from './_lib/activityAccess.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Team activity feed API.
@@ -23,19 +24,19 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end()
 
   const { user } = await authenticate(req)
-  if (!user) return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+  if (!user) return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
 
   if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   if (!isActivityStoreAvailable()) {
-    return res.status(200).json({ activities: [], teams: [] })
+    return sendJson(res, 200, { activities: [], teams: [] })
   }
 
   const storeReady = await ensureActivityStoreReady()
   if (!storeReady) {
-    return res.status(200).json({ activities: [], teams: [] })
+    return sendJson(res, 200, { activities: [], teams: [] })
   }
 
   try {
@@ -50,7 +51,7 @@ export default async function handler(req, res) {
     const userTeamIds = new Set(userTeams.map((t) => t.id))
 
     if (teamIdFilter && !userTeamIds.has(teamIdFilter)) {
-      return res.status(403).json({ error: 'Not a member of this team' })
+      return sendJson(res, 403, { error: 'Not a member of this team' })
     }
 
     const targetTeamIds = teamIdFilter
@@ -68,9 +69,9 @@ export default async function handler(req, res) {
 
     const teams = userTeams.map((t) => ({ id: t.id, name: t.name || 'Team' }))
 
-    return res.status(200).json({ activities, teams })
+    return sendJson(res, 200, { activities, teams })
   } catch (err) {
     console.error('activity API error', err)
-    return res.status(500).json({ error: 'Internal server error' })
+    return sendJson(res, 500, { error: 'Internal server error' })
   }
 }

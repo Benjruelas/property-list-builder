@@ -19,6 +19,7 @@ import { quoteVisibleToUser } from './_lib/quoteVisibility.js'
 import { getAllTeams } from './_lib/teams.js'
 import { userHasTeamMembership } from './_lib/access.js'
 import { stripDealAmounts, viewerCanSeeDealAmounts } from './_lib/dealAmountVisibility.js'
+import { sendJson } from './_lib/sendJson.js'
 
 async function rejectForeignLead(user, res, leadId) {
   if (!leadId) return false
@@ -26,7 +27,7 @@ async function rejectForeignLead(user, res, leadId) {
   const found = await getLeadWithAccess(user, leadId)
   const error = quoteLeadLinkError(found)
   if (!error) return false
-  res.status(404).json({ error })
+  sendJson(res, 404, { error })
   return true
 }
 
@@ -141,8 +142,8 @@ export default async function handler(req, res) {
 
       if (quoteId) {
         const q = quotes.find((x) => x.id === quoteId)
-        if (!q) return res.status(404).json({ error: 'Quote not found' })
-        return res.status(200).json({ quote: q })
+        if (!q) return sendJson(res, 404, { error: 'Quote not found' })
+        return sendJson(res, 200, { quote: q })
       }
 
       if (dealId) {
@@ -153,9 +154,9 @@ export default async function handler(req, res) {
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(quotes, req.query || {})
       if (page.paginated) {
-        return res.status(200).json({ quotes: page.items, nextCursor: page.nextCursor })
+        return sendJson(res, 200, { quotes: page.items, nextCursor: page.nextCursor })
       }
-      return res.status(200).json({ quotes })
+      return sendJson(res, 200, { quotes })
     }
 
     if (method === 'POST') {
@@ -182,9 +183,9 @@ export default async function handler(req, res) {
       if (await rejectForeignLead(user, res, seed.leadId || body.leadId)) return
 
       const invalid = validateQuoteInput(seed)
-      if (invalid) return res.status(400).json({ error: invalid })
+      if (invalid) return sendJson(res, 400, { error: invalid })
       if (quoteValidUntilExpired(seed.validUntil, DEFAULT_BUSINESS_TIMEZONE)) {
-        return res.status(400).json({ error: 'Valid until date is in the past' })
+        return sendJson(res, 400, { error: 'Valid until date is in the past' })
       }
 
       const branding = await resolveSenderBranding(user)
@@ -194,14 +195,14 @@ export default async function handler(req, res) {
         return [...fresh, quote]
       })
       if (!saved.some((row) => row.id === quote.id)) {
-        return res.status(500).json({ error: 'Quote was not saved' })
+        return sendJson(res, 500, { error: 'Quote was not saved' })
       }
-      return res.status(201).json({ quote })
+      return sendJson(res, 201, { quote })
     }
 
     if (method === 'PATCH') {
       const { quoteId } = body
-      if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
+      if (!quoteId) return sendJson(res, 400, { error: 'quoteId is required' })
 
       if (body.leadId !== undefined && await rejectForeignLead(user, res, body.leadId)) return
 
@@ -243,15 +244,15 @@ export default async function handler(req, res) {
         return next
       })
       if (missing || !saved.some((row) => row.id === quoteId)) {
-        return res.status(404).json({ error: 'Quote not found' })
+        return sendJson(res, 404, { error: 'Quote not found' })
       }
-      if (rejected) return res.status(400).json({ error: rejected })
-      return res.status(200).json({ quote: updated })
+      if (rejected) return sendJson(res, 400, { error: rejected })
+      return sendJson(res, 200, { quote: updated })
     }
 
     if (method === 'DELETE') {
       const { quoteId } = body
-      if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
+      if (!quoteId) return sendJson(res, 400, { error: 'quoteId is required' })
 
       let missing = false
       await mutateQuotes((fresh) => {
@@ -264,18 +265,18 @@ export default async function handler(req, res) {
         next.splice(idx, 1)
         return next
       })
-      if (missing) return res.status(404).json({ error: 'Quote not found' })
+      if (missing) return sendJson(res, 404, { error: 'Quote not found' })
       try {
         await deleteQuoteInvitesForQuote(quoteId)
       } catch {
         /* ignore */
       }
-      return res.status(200).json({ message: 'Quote deleted' })
+      return sendJson(res, 200, { message: 'Quote deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('quotes API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

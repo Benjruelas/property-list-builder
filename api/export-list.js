@@ -11,6 +11,7 @@ import { requireAuth } from './_lib/apiAuth.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { escapeHtml, sanitizeHeader, isValidEmail } from './_lib/emailSafety.js'
 import { applyCors } from './_lib/cors.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
@@ -28,7 +29,7 @@ export default async function handler(req, res) {
   }
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const user = await requireAuth(req, res)
@@ -38,30 +39,30 @@ export default async function handler(req, res) {
   // address — so this endpoint cannot be used as an open email relay.
   const recipient = user.email
   if (!recipient || !isValidEmail(recipient)) {
-    return res.status(400).json({ error: 'Your account has no valid email address to send to.' })
+    return sendJson(res, 400, { error: 'Your account has no valid email address to send to.' })
   }
 
   const rl = await rateLimit({ key: `export-list:${user.uid}`, limit: 30, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many exports. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many exports. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
     const { listName, csvContent } = req.body || {}
 
     if (!listName || !csvContent) {
-      return res.status(400).json({
+      return sendJson(res, 400, {
         error: 'Missing required fields: listName and csvContent are required'
       })
     }
 
     if (typeof csvContent !== 'string' || csvContent.length > 5_000_000) {
-      return res.status(413).json({ error: 'Export is too large.' })
+      return sendJson(res, 413, { error: 'Export is too large.' })
     }
 
     if (!process.env.RESEND_API_KEY) {
-      return res.status(500).json({
+      return sendJson(res, 500, {
         error: 'Email service not configured. Please set RESEND_API_KEY.'
       })
     }
@@ -85,20 +86,20 @@ export default async function handler(req, res) {
 
     if (error) {
       console.error('Resend error:', error)
-      return res.status(500).json({
+      return sendJson(res, 500, {
         error: 'Failed to send email',
         message: error.message
       })
     }
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       success: true,
       message: `Export sent to ${recipient}`,
       id: data?.id
     })
   } catch (err) {
     console.error('Export list error:', err)
-    return res.status(500).json({
+    return sendJson(res, 500, {
       error: 'Internal server error',
       message: err.message
     })

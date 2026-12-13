@@ -19,6 +19,7 @@ import { canChangeVisibility, getResourceAccess, buildAccessContext, externalSha
 import { getAllTeams } from './_lib/teams.js'
 import { findPipelineById } from './_lib/pipelineRepo.js'
 import { getAllPipelines } from './_lib/pipelineStoreFull.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function resolveOrigin(req) {
   const proto = req.headers['x-forwarded-proto'] || 'https'
@@ -51,7 +52,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
   if (req.method !== 'POST' && req.method !== 'DELETE') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const user = await requireAuth(req, res)
@@ -60,22 +61,22 @@ export default async function handler(req, res) {
   const rl = await rateLimit({ key: `resource-share-links:${user.uid}`, limit: 60, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many share links. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many share links. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
     if (req.method === 'DELETE' || body.action === 'revoke') {
       const token = String(body.token || '').trim()
-      if (!token) return res.status(400).json({ error: 'token is required' })
+      if (!token) return sendJson(res, 400, { error: 'token is required' })
       const result = await revokeResourceShareInvites({ token, ownerId: user.uid })
-      if (!result.found) return res.status(404).json({ error: 'Share link not found' })
-      return res.status(200).json({ revoked: true })
+      if (!result.found) return sendJson(res, 404, { error: 'Share link not found' })
+      return sendJson(res, 200, { revoked: true })
     }
 
     const type = String(body.type || '').trim()
     if (type !== 'lead' && type !== 'deal') {
-      return res.status(400).json({ error: 'type must be lead or deal' })
+      return sendJson(res, 400, { error: 'type must be lead or deal' })
     }
 
     let resourceId = ''
@@ -86,10 +87,10 @@ export default async function handler(req, res) {
 
     if (type === 'lead') {
       const leadId = String(body.leadId || body.id || '').trim()
-      if (!leadId) return res.status(400).json({ error: 'leadId is required' })
+      if (!leadId) return sendJson(res, 400, { error: 'leadId is required' })
       const { lead, access } = await getLeadWithAccess(user, leadId)
       // Any user with access to the lead (owner or collaborator) can mint a share link.
-      if (!lead || !access) return res.status(404).json({ error: 'Lead not found' })
+      if (!lead || !access) return sendJson(res, 404, { error: 'Lead not found' })
       resourceId = lead.id
       ownerId = lead.ownerId || user.uid
       ownerEmail = (lead.ownerEmail || user.email || '').toLowerCase()
@@ -97,12 +98,12 @@ export default async function handler(req, res) {
     } else {
       const dealId = String(body.dealId || body.id || '').trim()
       const pipeId = String(body.pipelineId || '').trim() || null
-      if (!dealId) return res.status(400).json({ error: 'dealId is required' })
+      if (!dealId) return sendJson(res, 400, { error: 'dealId is required' })
       const { deal, pipeline, access } = await resolveDeal(user, dealId, pipeId)
-      if (!deal || !pipeline || !access) return res.status(404).json({ error: 'Deal not found' })
+      if (!deal || !pipeline || !access) return sendJson(res, 404, { error: 'Deal not found' })
       // Only pipeline owner mints external deal share links.
       if (!canChangeVisibility(access)) {
-        return res.status(403).json({ error: 'Only the pipeline owner can create a deal share link' })
+        return sendJson(res, 403, { error: 'Only the pipeline owner can create a deal share link' })
       }
       resourceId = deal.id
       pipelineId = pipeline.id
@@ -112,7 +113,7 @@ export default async function handler(req, res) {
     }
 
     const shareBlock = externalShareLinkBlock(await getAllTeams(), user, shareResource)
-    if (shareBlock) return res.status(403).json({ error: shareBlock })
+    if (shareBlock) return sendJson(res, 403, { error: shareBlock })
 
     const origin = resolveOrigin(req)
     const allInvites = await getAllResourceShareInvites()
@@ -123,7 +124,7 @@ export default async function handler(req, res) {
     })
 
     if (reusable) {
-      return res.status(200).json({
+      return sendJson(res, 200, {
         shareLink: buildResourceSharePublicUrl(origin, reusable.token),
         token: reusable.token,
         expiresAt: reusable.expiresAt,
@@ -156,7 +157,7 @@ export default async function handler(req, res) {
 
     await saveAllResourceShareInvites([...allInvites, invite])
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       shareLink: buildResourceSharePublicUrl(origin, token),
       token,
       expiresAt,
@@ -167,6 +168,6 @@ export default async function handler(req, res) {
     })
   } catch (err) {
     console.error('resource-share-links error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

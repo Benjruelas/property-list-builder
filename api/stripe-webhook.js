@@ -2,6 +2,7 @@ import Stripe from 'stripe'
 import { markQuotePaidFromStripe } from './public-quote.js'
 import { claimStripeEvent } from './_lib/idempotency.js'
 import { normalizePlanId } from './_lib/billingPlans.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   applySubscriptionToUser,
   clearSubscriptionKeepTrial,
@@ -79,11 +80,11 @@ async function syncSubscription(stripe, sub) {
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   if (!stripeKey || !webhookSecret) {
-    return res.status(503).json({ error: 'Stripe webhook not configured' })
+    return sendJson(res, 503, { error: 'Stripe webhook not configured' })
   }
 
   const stripe = new Stripe(stripeKey)
@@ -95,12 +96,12 @@ export default async function handler(req, res) {
     event = stripe.webhooks.constructEvent(rawBody, sig, webhookSecret)
   } catch (err) {
     console.error('Stripe webhook signature error', err.message)
-    return res.status(400).json({ error: `Webhook Error: ${err.message}` })
+    return sendJson(res, 400, { error: `Webhook Error: ${err.message}` })
   }
 
   try {
     if (!(await claimStripeEvent(event.id))) {
-      return res.status(200).json({ received: true, duplicate: true })
+      return sendJson(res, 200, { received: true, duplicate: true })
     }
 
     if (event.type === 'checkout.session.completed') {
@@ -148,9 +149,9 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ received: true })
+    return sendJson(res, 200, { received: true })
   } catch (err) {
     console.error('stripe-webhook handler error', err)
-    return res.status(500).json({ error: 'Webhook handler failed' })
+    return sendJson(res, 500, { error: 'Webhook handler failed' })
   }
 }

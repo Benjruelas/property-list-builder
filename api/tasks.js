@@ -12,6 +12,7 @@ import { taskVisibleToUser, canManageTask, canDeleteTask, sharedViewerMayPatch, 
 import { paginateArray } from './_lib/pagination.js'
 import { getAllLeads } from './_lib/leadStore.js'
 import { getAllPipelines } from './_lib/pipelineStoreFull.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function leadDisplayName(lead) {
   if (!lead) return null
@@ -54,7 +55,7 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end()
 
   const { user } = await authenticate(req)
-  if (!user) return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+  if (!user) return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
 
   const { method, body = {} } = req
 
@@ -69,19 +70,19 @@ export default async function handler(req, res) {
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(tasks, req.query || {})
       if (page.paginated) {
-        return res.status(200).json({ tasks: page.items, nextCursor: page.nextCursor, teamId: membership?.id || null })
+        return sendJson(res, 200, { tasks: page.items, nextCursor: page.nextCursor, teamId: membership?.id || null })
       }
-      return res.status(200).json({ tasks, teamId: membership?.id || null })
+      return sendJson(res, 200, { tasks, teamId: membership?.id || null })
     }
 
     if (method === 'POST') {
       const title = String(body.title || '').trim()
-      if (!title) return res.status(400).json({ error: 'title is required' })
+      if (!title) return sendJson(res, 400, { error: 'title is required' })
       let assignedUids
       try {
         assignedUids = normalizeAssignedUids(body, null, membership)
       } catch (e) {
-        return res.status(400).json({ error: e.message })
+        return sendJson(res, 400, { error: e.message })
       }
       const now = new Date().toISOString()
       const teamId = membership?.id || body.teamId || null
@@ -136,21 +137,21 @@ export default async function handler(req, res) {
         }
       }
 
-      return res.status(201).json({ task })
+      return sendJson(res, 201, { task })
     }
 
     if (method === 'PATCH') {
       const { taskId } = body
-      if (!taskId) return res.status(400).json({ error: 'taskId is required' })
+      if (!taskId) return sendJson(res, 400, { error: 'taskId is required' })
       const idx = all.findIndex((t) => t.id === taskId)
-      if (idx === -1) return res.status(404).json({ error: 'Task not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Task not found' })
       const task = all[idx]
       if (!taskVisibleToUser(task, user, membership)) {
-        return res.status(403).json({ error: 'No access to this task' })
+        return sendJson(res, 403, { error: 'No access to this task' })
       }
       const isManager = canManageTask(task, user, membership)
       if (!isManager && !sharedViewerMayPatch(body)) {
-        return res.status(403).json({ error: 'You can only mark this shared task complete or incomplete' })
+        return sendJson(res, 403, { error: 'You can only mark this shared task complete or incomplete' })
       }
       if (isManager) {
         if (body.title !== undefined) task.title = String(body.title || '').trim() || task.title
@@ -162,7 +163,7 @@ export default async function handler(req, res) {
           try {
             task.assignedUids = normalizeAssignedUids(body, task, membership)
           } catch (e) {
-            return res.status(400).json({ error: e.message })
+            return sendJson(res, 400, { error: e.message })
           }
           const newlyAssigned = (task.assignedUids || []).filter(
             (uid) => uid !== user.uid && !prevAssigned.has(uid)
@@ -204,29 +205,29 @@ export default async function handler(req, res) {
         })
       }
 
-      return res.status(200).json({ task })
+      return sendJson(res, 200, { task })
     }
 
     if (method === 'DELETE') {
       const { taskId } = body
-      if (!taskId) return res.status(400).json({ error: 'taskId is required' })
+      if (!taskId) return sendJson(res, 400, { error: 'taskId is required' })
       const idx = all.findIndex((t) => t.id === taskId)
-      if (idx === -1) return res.status(404).json({ error: 'Task not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Task not found' })
       const task = all[idx]
       if (!taskVisibleToUser(task, user, membership)) {
-        return res.status(403).json({ error: 'No access to this task' })
+        return sendJson(res, 403, { error: 'No access to this task' })
       }
       if (!canDeleteTask(task, user, membership)) {
-        return res.status(403).json({ error: 'You do not have permission to delete this task' })
+        return sendJson(res, 403, { error: 'You do not have permission to delete this task' })
       }
       all.splice(idx, 1)
       await saveAllTasks(all)
-      return res.status(200).json({ message: 'Task deleted' })
+      return sendJson(res, 200, { message: 'Task deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('tasks API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

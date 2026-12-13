@@ -6,6 +6,7 @@ import PDFDocument from 'pdfkit'
 import crypto from 'crypto'
 import { requireAuth } from './_lib/apiAuth.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const CACHE_TTL = 30 * 24 * 3600 * 1000
 const M_FT = 3.28084
@@ -1459,14 +1460,14 @@ async function buildPDF({ branding, address, reportDate, totalSqFt, roofData, di
 
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'POST required' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST required' })
 
   const user = await requireAuth(req, res)
   if (!user) return
   if (await enforceIpRateLimit(req, res, { name: 'roof-report', limit: 60, windowSec: 3600 })) return
 
   const { lat, lng, address, branding } = req.body || {}
-  if (!lat || !lng) return res.status(400).json({ error: 'lat and lng required' })
+  if (!lat || !lng) return sendJson(res, 400, { error: 'lat and lng required' })
 
   const latF = parseFloat(lat), lngF = parseFloat(lng)
   const bHash = crypto.createHash('md5').update(JSON.stringify(branding || {})).digest('hex').slice(0, 8)
@@ -1475,12 +1476,12 @@ export default async function handler(req, res) {
   try {
     if (await r2FreshExists(cacheKey)) {
       const pdfUrl = await createPresignedGetUrl(cacheKey, 3600)
-      return res.status(200).json({ pdf_url: pdfUrl })
+      return sendJson(res, 200, { pdf_url: pdfUrl })
     }
   } catch (e) { console.error('Cache read:', e.message) }
 
   const apiKey = process.env.GOOGLE_SOLAR_API_KEY
-  if (!apiKey) return res.status(500).json({ error: 'GOOGLE_SOLAR_API_KEY not configured' })
+  if (!apiKey) return sendJson(res, 500, { error: 'GOOGLE_SOLAR_API_KEY not configured' })
 
   let insights = null
   try {
@@ -1497,14 +1498,14 @@ export default async function handler(req, res) {
     } catch (e) { console.error(`Layers (${q}):`, e.message) }
   }
 
-  if (!layers?.dsmUrl || !layers?.maskUrl) return res.status(502).json({ error: 'Could not retrieve Solar data layers' })
+  if (!layers?.dsmUrl || !layers?.maskUrl) return sendJson(res, 502, { error: 'Could not retrieve Solar data layers' })
 
   const [dsmBuf, maskBuf, rgbBuf] = await Promise.all([
     fetch(`${layers.dsmUrl}&key=${apiKey}`).then(r => r.ok ? r.arrayBuffer().then(Buffer.from) : null).catch(() => null),
     fetch(`${layers.maskUrl}&key=${apiKey}`).then(r => r.ok ? r.arrayBuffer().then(Buffer.from) : null).catch(() => null),
     layers.rgbUrl ? fetch(`${layers.rgbUrl}&key=${apiKey}`).then(r => r.ok ? r.arrayBuffer().then(Buffer.from) : null).catch(() => null) : null,
   ])
-  if (!dsmBuf || !maskBuf) return res.status(502).json({ error: 'Could not fetch GeoTIFFs' })
+  if (!dsmBuf || !maskBuf) return sendJson(res, 502, { error: 'Could not fetch GeoTIFFs' })
 
   const dsmT = await parseTiff(dsmBuf), maskT = await parseTiff(maskBuf)
   const w = dsmT.w, h = dsmT.h, pxM = requestedPxM
@@ -1562,7 +1563,7 @@ export default async function handler(req, res) {
   const tot = roofData?.totals || {}
   const drv = roofData?.derived || {}
   res.setHeader('Cache-Control', 'public, max-age=3600')
-  return res.status(200).json({
+  return sendJson(res, 200, {
     pdf_url: pdfUrl,
     // Fallback only when R2 persistence failed so callers still get the PDF.
     ...(pdfUrl ? {} : { pdf_base64: `data:application/pdf;base64,${pdfBuf.toString('base64')}` }),

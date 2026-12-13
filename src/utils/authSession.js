@@ -157,6 +157,19 @@ export function isPublicApiRequest(input) {
   return PUBLIC_API_PATHS.has(requestPathname(input))
 }
 
+/** Tiles and parcel reads are public and cacheable. Do not mark them no-store. */
+export function isCacheablePublicApi(input) {
+  const path = requestPathname(input)
+  return path.startsWith('/api/tiles')
+    || path.startsWith('/api/parcel')
+    || path.startsWith('/api/google-tiles-proxy')
+    || path.startsWith('/api/google-tiles-session')
+}
+
+function isAuthedJsonApi(input) {
+  return isAppApiRequest(input) && !isPublicApiRequest(input) && !isCacheablePublicApi(input)
+}
+
 /**
  * End the session without aborting in-flight fetches. WebKit turns those
  * aborts into uncaught "access control checks" errors. Callers ignore the
@@ -229,7 +242,7 @@ export function installAuthSessionFetch(target = globalThis) {
   installed = true
   const original = fetchImpl.bind(target)
   const wrapped = (input, init = {}) => {
-    const [nextInput, nextInit] = isAppApiRequest(input)
+    const [nextInput, nextInit] = isAuthedJsonApi(input)
       ? withoutConditionalRevalidation(input, init)
       : [input, init]
     if (!isAppApiRequest(nextInput) || isPublicApiRequest(nextInput)) return original(nextInput, nextInit)

@@ -3,11 +3,12 @@
  * Sends a 401 and returns null when authentication fails.
  */
 import { authenticate } from './auth.js'
+import { sendJson } from './sendJson.js'
 
 export async function requireAuth(req, res) {
   const { user } = await authenticate(req)
   if (!user) {
-    res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
     return null
   }
   return user

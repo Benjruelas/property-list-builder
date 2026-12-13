@@ -1,6 +1,7 @@
 import { DEV_BYPASS_KNOWN_EMAILS } from './_lib/devBypassUsers.js'
 import { authenticate } from './_lib/auth.js'
 import { rateLimit } from './_lib/rateLimit.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Validates that an email belongs to a known user (owner or shared-with in our lists).
@@ -85,24 +86,24 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const { user, allowDevBypass } = await authenticate(req)
 
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   // Throttle to blunt email-enumeration via repeated probes.
   const rl = await rateLimit({ key: `validate-email:${user.uid}`, limit: 120, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ valid: false, error: 'Too many lookups. Please slow down.' })
+    return sendJson(res, 429, { valid: false, error: 'Too many lookups. Please slow down.' })
   }
 
   const email = (req.query?.email || '').toLowerCase().trim()
   if (!email) {
-    return res.status(400).json({ valid: false, error: 'Email is required' })
+    return sendJson(res, 400, { valid: false, error: 'Email is required' })
   }
 
   try {
@@ -114,9 +115,9 @@ export default async function handler(req, res) {
     }
     const valid = knownEmails.has(email)
 
-    return res.status(200).json({ valid })
+    return sendJson(res, 200, { valid })
   } catch (err) {
     console.error('validate-share-email error', err)
-    return res.status(500).json({ valid: false, error: err.message })
+    return sendJson(res, 500, { valid: false, error: err.message })
   }
 }

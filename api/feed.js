@@ -20,6 +20,7 @@ import {
 import { mergeActivityFeeds } from './_lib/activityLog.js'
 import { filterActivitiesForUser } from './_lib/activityAccess.js'
 import { collapseFeedItems, expandActivityIdsForMarkSeen, collectActivityIdsFromFeedItems } from './_lib/feedCoalesce.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Unified notifications + team activity feed.
@@ -103,7 +104,7 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end()
 
   const { user } = await authenticate(req)
-  if (!user) return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+  if (!user) return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
 
   try {
     if (req.method === 'GET') {
@@ -123,7 +124,7 @@ export default async function handler(req, res) {
       const items = buildFeedItems(notifications, activities, seenActivityIds).slice(0, limit)
       const unreadCount = items.filter((i) => i.unseen).length
 
-      return res.status(200).json({ items, unreadCount, teams })
+      return sendJson(res, 200, { items, unreadCount, teams })
     }
 
     if (req.method === 'PATCH') {
@@ -146,7 +147,7 @@ export default async function handler(req, res) {
           : new Set(activityIds)
 
         const items = buildFeedItems(notifications, activities, seenActivityIds).slice(0, limit)
-        return res.status(200).json({ items, unreadCount: 0, teams: [] })
+        return sendJson(res, 200, { items, unreadCount: 0, teams: [] })
       }
 
       const rawItems = Array.isArray(body.items) ? body.items : []
@@ -172,12 +173,12 @@ export default async function handler(req, res) {
       const items = buildFeedItems(notifications, activities, seenActivityIds).slice(0, 50)
       const unreadCount = items.filter((i) => i.unseen).length
 
-      return res.status(200).json({ items, unreadCount, teams })
+      return sendJson(res, 200, { items, unreadCount, teams })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('feed API error', err)
-    return res.status(500).json({ error: 'Internal server error' })
+    return sendJson(res, 500, { error: 'Internal server error' })
   }
 }

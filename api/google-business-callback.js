@@ -21,6 +21,7 @@ import {
 } from './_lib/googleBusinessProfile.js'
 import { getAllTeams, loadTeamsForUser } from './_lib/teams.js'
 import { isTeamAdmin } from './_lib/access.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function redirect(res, origin, params) {
   const url = new URL('/', origin)
@@ -34,7 +35,7 @@ function redirect(res, origin, params) {
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const origin = resolveAppOrigin(req)

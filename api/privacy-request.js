@@ -8,6 +8,7 @@
  */
 import { rateLimit, clientIp } from './_lib/rateLimit.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const KEY = 'privacy_requests'
 
@@ -26,24 +27,24 @@ async function writeRequests(next) {
 }
 
 export default async function handler(req, res) {
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
   const ip = clientIp(req)
   const limited = await rateLimit({ key: `privacy-request:${ip}`, limit: 5, windowSec: 3600 })
-  if (!limited.allowed) return res.status(429).json({ error: 'Try again later' })
+  if (!limited.allowed) return sendJson(res, 429, { error: 'Try again later' })
 
   const email = String(req.body?.email || '').trim().toLowerCase()
   const message = String(req.body?.message || '').trim().slice(0, 2000)
   const kind = ['access', 'deletion', 'correction'].includes(req.body?.kind) ? req.body.kind : 'access'
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || message.length < 8) {
-    return res.status(400).json({ error: 'A valid email and a short description are required' })
+    return sendJson(res, 400, { error: 'A valid email and a short description are required' })
   }
 
-  if (!kvAvailable || !kv) return res.status(503).json({ error: 'Privacy requests are not available right now' })
+  if (!kvAvailable || !kv) return sendJson(res, 503, { error: 'Privacy requests are not available right now' })
   const existing = readRequests(await kv.get(KEY))
   const next = [
     { id: `pr_${Date.now()}`, kind, email, message, createdAt: new Date().toISOString() },
     ...existing,
   ].slice(0, 200)
   await writeRequests(next)
-  return res.status(200).json({ ok: true })
+  return sendJson(res, 200, { ok: true })
 }

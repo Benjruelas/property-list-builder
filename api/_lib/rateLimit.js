@@ -7,6 +7,7 @@
  *   if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded', retryAfter: rl.retryAfter })
  */
 import { kv, kvAvailable } from './kvBootstrap.js'
+import { sendJson } from './sendJson.js'
 
 const memory = new Map()
 
@@ -89,7 +90,7 @@ export async function enforceIpRateLimit(req, res, { name, limit, windowSec }) {
   const rl = await rateLimit({ key: `ip:${name}:${ip}`, limit, windowSec })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    res.status(429).json({ error: 'Rate limit exceeded. Please slow down.', retryAfter: rl.retryAfter })
+    sendJson(res, 429, { error: 'Rate limit exceeded. Please slow down.', retryAfter: rl.retryAfter })
     return true
   }
   return false

@@ -9,6 +9,7 @@ import {
 import { rateLimit } from './_lib/rateLimit.js'
 import { sanitizeHeader } from './_lib/emailSafety.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 const DEFAULT_FROM = 'KnockScout <onboarding@resend.dev>'
@@ -74,7 +75,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -83,12 +84,12 @@ export default async function handler(req, res) {
   const rl = await rateLimit({ key: `outreach-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
     if (!process.env.RESEND_API_KEY) {
-      return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
+      return sendJson(res, 500, { error: 'Email service not configured. Please set RESEND_API_KEY.' })
     }
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
@@ -102,7 +103,7 @@ export default async function handler(req, res) {
     } = body
 
     if (!isValidEmail(recipientEmail)) {
-      return res.status(400).json({ error: 'Valid recipientEmail is required' })
+      return sendJson(res, 400, { error: 'Valid recipientEmail is required' })
     }
 
     const to = recipientEmail.trim().toLowerCase()
@@ -113,7 +114,7 @@ export default async function handler(req, res) {
       decodedAttachments = decodeAttachments(attachmentsRaw)
     } catch (err) {
       const status = err.message.includes('bytes or less') ? 413 : 400
-      return res.status(status).json({ error: err.message })
+      return sendJson(res, status, { error: err.message })
     }
 
     const safeSubject = sanitizeHeader(subject || 'Message from KnockScout', 200)
@@ -154,16 +155,16 @@ export default async function handler(req, res) {
 
     if (error) {
       console.error('Resend outreach error:', error)
-      return res.status(500).json({ error: 'Failed to send email', message: error.message })
+      return sendJson(res, 500, { error: 'Failed to send email', message: error.message })
     }
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       success: true,
       id: data?.id,
       sentCopyToSender: !!bccList,
     })
   } catch (err) {
     console.error('outreach-send error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

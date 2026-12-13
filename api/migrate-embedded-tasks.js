@@ -8,6 +8,7 @@ import { buildAccessContext, getResourceAccess, canEdit } from './_lib/resourceC
 import { getAllPipelines, mutatePipelines } from './_lib/pipelineStoreFull.js'
 import { getAllTasks, saveAllTasks } from './_lib/taskStore.js'
 import { userHasTeamMembership } from './_lib/access.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function numToIso(v) {
   if (v == null) return null
@@ -74,10 +75,10 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const { user } = await authenticate(req)
-  if (!user) return res.status(401).json({ error: 'Unauthorized' })
+  if (!user) return sendJson(res, 401, { error: 'Unauthorized' })
 
   try {
     const [pipelines, allTeams, existingTasks] = await Promise.all([
@@ -128,7 +129,7 @@ export default async function handler(req, res) {
       return all.map((p) => (byId.has(p.id) ? byId.get(p.id) : p))
     })
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       added,
       clearedPipeline,
       clearedTeam,
@@ -136,6 +137,6 @@ export default async function handler(req, res) {
     })
   } catch (err) {
     console.error('migrate-embedded-tasks error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

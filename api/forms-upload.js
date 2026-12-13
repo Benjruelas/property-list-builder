@@ -5,6 +5,7 @@ import { getAllFormTemplates } from './_lib/formTemplateStore.js'
 import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceContext.js'
 import { canonicalFormPdfKey, isWellFormedFormPdfKey } from './_lib/formPdfKey.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - form PDF upload/download via R2.
@@ -70,29 +71,29 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end()
 
   const { user } = await authenticate(req)
-  if (!user) return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+  if (!user) return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   if (await denyMemberFeature(user, res, 'forms')) return
 
   try {
     if (req.method === 'POST') {
       const { templateId, pdfBase64 } = req.body || {}
       const tid = sanitizeId(templateId)
-      if (!tid) return res.status(400).json({ error: 'templateId is required' })
+      if (!tid) return sendJson(res, 400, { error: 'templateId is required' })
       if (!pdfBase64 || typeof pdfBase64 !== 'string') {
-        return res.status(400).json({ error: 'pdfBase64 is required' })
+        return sendJson(res, 400, { error: 'pdfBase64 is required' })
       }
       const cleaned = pdfBase64.replace(/^data:application\/pdf;base64,/, '')
       let buf
       try {
         buf = Buffer.from(cleaned, 'base64')
       } catch (e) {
-        return res.status(400).json({ error: 'Invalid base64 PDF' })
+        return sendJson(res, 400, { error: 'Invalid base64 PDF' })
       }
       if (!buf.length || buf.length > MAX_PDF_BYTES) {
-        return res.status(413).json({ error: `PDF must be between 1 byte and ${MAX_PDF_BYTES} bytes` })
+        return sendJson(res, 413, { error: `PDF must be between 1 byte and ${MAX_PDF_BYTES} bytes` })
       }
       if (buf.slice(0, 4).toString('utf-8') !== '%PDF') {
-        return res.status(400).json({ error: 'File is not a valid PDF' })
+        return sendJson(res, 400, { error: 'File is not a valid PDF' })
       }
 
       const key = canonicalFormPdfKey(user.uid, tid)
@@ -104,14 +105,14 @@ export default async function handler(req, res) {
       }))
 
       const url = `/api/forms-upload?key=${encodeURIComponent(key)}`
-      return res.status(200).json({ key, url, size: buf.length })
+      return sendJson(res, 200, { key, url, size: buf.length })
     }
 
     if (req.method === 'GET') {
       const key = String(req.query.key || '').trim()
-      if (!key) return res.status(400).json({ error: 'key is required' })
+      if (!key) return sendJson(res, 400, { error: 'key is required' })
       if (!isWellFormedFormPdfKey(key)) {
-        return res.status(400).json({ error: 'Malformed key' })
+        return sendJson(res, 400, { error: 'Malformed key' })
       }
 
       const parts = key.split('/')
@@ -125,7 +126,7 @@ export default async function handler(req, res) {
           return await streamPdf(res, key)
         } catch (e) {
           if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
-            return res.status(404).json({ error: 'PDF not found' })
+            return sendJson(res, 404, { error: 'PDF not found' })
           }
           throw e
         }
@@ -138,27 +139,27 @@ export default async function handler(req, res) {
       ])
       const template = templates.find((t) => t.id === templateId)
       if (!template || !keyBelongsToTemplate(key, template)) {
-        return res.status(403).json({ error: 'Forbidden' })
+        return sendJson(res, 403, { error: 'Forbidden' })
       }
       const ctx = buildAccessContext(allTeams, user)
       const access = getResourceAccess(template, user, ctx)
       if (!canView(access)) {
-        return res.status(403).json({ error: 'Forbidden' })
+        return sendJson(res, 403, { error: 'Forbidden' })
       }
 
       try {
         return await streamPdf(res, key)
       } catch (e) {
         if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
-          return res.status(404).json({ error: 'PDF not found' })
+          return sendJson(res, 404, { error: 'PDF not found' })
         }
         throw e
       }
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('forms-upload error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

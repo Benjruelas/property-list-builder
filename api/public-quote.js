@@ -32,6 +32,7 @@ import {
   serverAcceptanceConsent,
 } from './_lib/quoteAcceptance.js'
 import { getAllTeams, loadTeamsForUser } from './_lib/teams.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const stripeKey = process.env.STRIPE_SECRET_KEY
 const stripe = stripeKey ? new Stripe(stripeKey) : null
@@ -244,17 +245,17 @@ export default async function handler(req, res) {
   if (await enforceIpRateLimit(req, res, { name: 'public-quote', limit: 120, windowSec: 60 })) return
 
   const token = req.query?.token || (typeof req.body === 'object' ? req.body?.token : null)
-  if (!token) return res.status(400).json({ error: 'token is required' })
+  if (!token) return sendJson(res, 400, { error: 'token is required' })
 
   try {
     if (req.method === 'GET') {
       const ctx = await loadQuoteContext(token)
-      if (ctx.error) return res.status(ctx.status).json({ error: ctx.error })
+      if (ctx.error) return sendJson(res, ctx.status, { error: ctx.error })
 
       const download = req.query.download === '1'
       if (download) {
         if (ctx.invite.preview) {
-          return res.status(403).json({ error: 'PDF download is disabled for preview links' })
+          return sendJson(res, 403, { error: 'PDF download is disabled for preview links' })
         }
 
         const { quote, invite } = ctx
@@ -299,7 +300,7 @@ export default async function handler(req, res) {
       })
         ? await recordQuoteView(ctx.quote, ctx.index, ctx.all, ctx.invite)
         : ctx.quote
-      return res.status(200).json(await publicQuotePayload(updated, ctx.invite, { token }))
+      return sendJson(res, 200, await publicQuotePayload(updated, ctx.invite, { token }))
     }
 
     if (req.method === 'POST') {
@@ -307,10 +308,10 @@ export default async function handler(req, res) {
       const action = body.action
 
       const ctx = await loadQuoteContext(body.token || token)
-      if (ctx.error) return res.status(ctx.status).json({ error: ctx.error })
+      if (ctx.error) return sendJson(res, ctx.status, { error: ctx.error })
 
       if (ctx.invite.preview) {
-        return res.status(403).json({ error: 'This preview link is read-only' })
+        return sendJson(res, 403, { error: 'This preview link is read-only' })
       }
 
       let { quote, index, all, invite } = ctx
@@ -318,26 +319,26 @@ export default async function handler(req, res) {
 
       if (action === 'checkout') {
         if (quoteValidUntilExpired(quote.validUntil, brandingTimeZone(null)) && quote.status !== 'accepted' && quote.status !== 'paid') {
-          return res.status(410).json({ error: 'This quote has expired' })
+          return sendJson(res, 410, { error: 'This quote has expired' })
         }
         if (quote.status !== 'accepted' && quote.status !== 'paid') {
-          return res.status(400).json({ error: 'Quote must be accepted before payment' })
+          return sendJson(res, 400, { error: 'Quote must be accepted before payment' })
         }
         if (quote.status === 'paid') {
-          return res.status(400).json({ error: 'Quote is already paid' })
+          return sendJson(res, 400, { error: 'Quote is already paid' })
         }
         if (!quote.paymentEnabled) {
-          return res.status(400).json({ error: 'Payment is not enabled for this quote' })
+          return sendJson(res, 400, { error: 'Payment is not enabled for this quote' })
         }
         if (!stripe) {
-          return res.status(503).json({ error: 'Online payment is not configured' })
+          return sendJson(res, 503, { error: 'Online payment is not configured' })
         }
 
         const origin = resolveOrigin(req)
         const quoteToken = invite.token
         const amountCents = Math.round(Number(quote.acceptedTotal ?? quote.total ?? 0) * 100)
         if (amountCents < 50) {
-          return res.status(400).json({ error: 'Quote total is too low for payment' })
+          return sendJson(res, 400, { error: 'Quote total is too low for payment' })
         }
 
         const session = await stripe.checkout.sessions.create({
@@ -370,16 +371,16 @@ export default async function handler(req, res) {
         quote = { ...quote, stripeSessionId: session.id, updatedAt: now }
         quote = await updateQuoteAtIndex(all, index, quote)
 
-        return res.status(200).json({ checkoutUrl: session.url })
+        return sendJson(res, 200, { checkoutUrl: session.url })
       }
 
       const validActions = new Set(['accept', 'decline', 'request_change'])
       if (!validActions.has(action)) {
-        return res.status(400).json({ error: 'Invalid action' })
+        return sendJson(res, 400, { error: 'Invalid action' })
       }
 
       if (['accepted', 'declined', 'paid'].includes(quote.status)) {
-        return res.status(410).json({
+        return sendJson(res, 410, {
           error: 'This quote has already been responded to',
           status: quote.status,
           clientResponse: quote.clientResponse,
@@ -399,21 +400,21 @@ export default async function handler(req, res) {
 
       const acceptConsent = action === 'accept' ? serverAcceptanceConsent(body.consent) : null
       if (action === 'accept' && !acceptConsent) {
-        return res.status(400).json({ error: 'Consent is required to accept this quote' })
+        return sendJson(res, 400, { error: 'Consent is required to accept this quote' })
       }
       const signerName = action === 'accept' ? normalizeSignerName(body.signerName) : null
       if (action === 'accept' && !signerName) {
-        return res.status(400).json({ error: 'Type your full name to accept this quote' })
+        return sendJson(res, 400, { error: 'Type your full name to accept this quote' })
       }
       if (action === 'accept' && quoteValidUntilExpired(quote.validUntil, brandingTimeZone(null))) {
-        return res.status(410).json({ error: 'This quote has expired' })
+        return sendJson(res, 410, { error: 'This quote has expired' })
       }
 
       if (action === 'accept') {
         const optionalIds = new Set((quote.lineItems || []).filter((l) => l.isOptional).map((l) => l.id))
         for (const id of selectedOptionalIds) {
           if (!optionalIds.has(id)) {
-            return res.status(400).json({ error: 'Invalid optional line selection' })
+            return sendJson(res, 400, { error: 'Invalid optional line selection' })
           }
         }
       }
@@ -515,7 +516,7 @@ export default async function handler(req, res) {
       }
 
       const canPay = action === 'accept' && quote.paymentEnabled && quote.status !== 'paid' && !!stripeKey
-      return res.status(200).json({
+      return sendJson(res, 200, {
         ok: true,
         status: quote.status,
         canPay,
@@ -524,10 +525,10 @@ export default async function handler(req, res) {
       })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('public-quote error', err)
-    return res.status(500).json({ error: 'Internal server error' })
+    return sendJson(res, 500, { error: 'Internal server error' })
   }
 }
 

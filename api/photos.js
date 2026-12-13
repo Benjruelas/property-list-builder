@@ -4,6 +4,7 @@
 
 import { S3Client, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { authenticate } from './_lib/auth.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   presignedPhotosEnabled,
   createPresignedPutUrl,
@@ -120,7 +121,7 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(200).end()
 
   const { user } = await authenticate(req)
-  if (!user) return res.status(401).json({ error: 'Unauthorized' })
+  if (!user) return sendJson(res, 401, { error: 'Unauthorized' })
 
   try {
     photoLog('request', `${req.method} /api/photos`, {
@@ -138,17 +139,17 @@ export default async function handler(req, res) {
       if (action === 'presign' || action === 'presign-annotation') {
         if (!presignedPhotosEnabled() && !localPhotoStorageEnabled()) {
           photoLog('presign', 'Photo storage not configured')
-          return res.status(503).json({ error: 'Photo storage is not configured' })
+          return sendJson(res, 503, { error: 'Photo storage is not configured' })
         }
 
         const ctx = await resolvePhotoContext(user, body)
         if (ctx.error) {
           photoLog('presign', 'Context error', { status: ctx.error.status, error: ctx.error.message })
-          return res.status(ctx.error.status).json({ error: ctx.error.message })
+          return sendJson(res, ctx.error.status, { error: ctx.error.message })
         }
         if (!ctx.canAdd()) {
           photoLog('presign', 'Permission denied')
-          return res.status(403).json({ error: 'No permission to add photos' })
+          return sendJson(res, 403, { error: 'No permission to add photos' })
         }
 
         const entityType = ctx.entityType
@@ -161,7 +162,7 @@ export default async function handler(req, res) {
         if (action === 'presign-annotation') {
           const presignStarted = Date.now()
           const existingPhotoId = sanitizePhotoId(body.photoId)
-          if (!existingPhotoId) return res.status(400).json({ error: 'photoId is required' })
+          if (!existingPhotoId) return sendJson(res, 400, { error: 'photoId is required' })
           const annotatedKey = buildPhotoKey(entityType, ownerUid, entityId, existingPhotoId, 'annotated')
           const annotatedThumbnailKey = buildPhotoKey(entityType, ownerUid, entityId, existingPhotoId, 'annotated-thumb')
           let annotatedUploadUrl = ''
@@ -177,7 +178,7 @@ export default async function handler(req, res) {
             ms: Date.now() - presignStarted,
             entityType,
           })
-          return res.status(200).json({
+          return sendJson(res, 200, {
             photoId: existingPhotoId,
             annotatedKey,
             annotatedThumbnailKey,
@@ -197,7 +198,7 @@ export default async function handler(req, res) {
           ])
         }
         photoLog('presign', 'Presigned URLs created', { photoId, key, entityType })
-        return res.status(200).json({
+        return sendJson(res, 200, {
           photoId,
           key,
           thumbnailKey,
@@ -209,26 +210,26 @@ export default async function handler(req, res) {
       if (action === 'upload-bytes') {
         const uploadStarted = Date.now()
         if (!presignedPhotosEnabled() && !localPhotoStorageEnabled()) {
-          return res.status(503).json({ error: 'Photo storage is not configured' })
+          return sendJson(res, 503, { error: 'Photo storage is not configured' })
         }
         const ctx = await resolvePhotoContext(user, body)
-        if (ctx.error) return res.status(ctx.error.status).json({ error: ctx.error.message })
-        if (!ctx.canAdd()) return res.status(403).json({ error: 'No permission to add photos' })
+        if (ctx.error) return sendJson(res, ctx.error.status, { error: ctx.error.message })
+        if (!ctx.canAdd()) return sendJson(res, 403, { error: 'No permission to add photos' })
 
         const key = String(body.key || '')
-        if (!key) return res.status(400).json({ error: 'key is required' })
-        if (!keyMatchesEntity(key, ctx)) return res.status(403).json({ error: 'Forbidden key' })
+        if (!key) return sendJson(res, 400, { error: 'key is required' })
+        if (!keyMatchesEntity(key, ctx)) return sendJson(res, 403, { error: 'Forbidden key' })
 
         const raw = String(body.dataBase64 || '').replace(/^data:[^;]+;base64,/, '')
-        if (!raw) return res.status(400).json({ error: 'dataBase64 is required' })
+        if (!raw) return sendJson(res, 400, { error: 'dataBase64 is required' })
 
         let buf
         try {
           buf = Buffer.from(raw, 'base64')
         } catch {
-          return res.status(400).json({ error: 'Invalid base64' })
+          return sendJson(res, 400, { error: 'Invalid base64' })
         }
-        if (!buf.length) return res.status(400).json({ error: 'Empty upload' })
+        if (!buf.length) return sendJson(res, 400, { error: 'Empty upload' })
 
         await writePhotoBytes(key, buf, body.contentType || 'image/jpeg')
         photoLog('upload-bytes', 'Stored via API proxy', {
@@ -236,7 +237,7 @@ export default async function handler(req, res) {
           bytes: buf.length,
           ms: Date.now() - uploadStarted,
         })
-        return res.status(200).json({ ok: true, key, size: buf.length })
+        return sendJson(res, 200, { ok: true, key, size: buf.length })
       }
 
       if (action === 'complete' || body.recordOnly) {
@@ -245,27 +246,27 @@ export default async function handler(req, res) {
           key: body.key,
         })
         const ctx = await resolvePhotoContext(user, body)
-        if (ctx.error) return res.status(ctx.error.status).json({ error: ctx.error.message })
-        if (!ctx.canAdd()) return res.status(403).json({ error: 'No permission to add photos' })
+        if (ctx.error) return sendJson(res, ctx.error.status, { error: ctx.error.message })
+        if (!ctx.canAdd()) return sendJson(res, 403, { error: 'No permission to add photos' })
 
         const key = String(body.key || '')
         const thumbnailKey = String(body.thumbnailKey || key)
-        if (!key) return res.status(400).json({ error: 'key is required' })
+        if (!key) return sendJson(res, 400, { error: 'key is required' })
 
         const prefix = photoKeyPrefix(ctx.entityType)
-        if (!key.startsWith(`${prefix}/`)) return res.status(400).json({ error: 'Malformed key' })
+        if (!key.startsWith(`${prefix}/`)) return sendJson(res, 400, { error: 'Malformed key' })
 
         const [origExists, thumbExists] = await Promise.all([
           objectExists(key),
           thumbnailKey !== key ? objectExists(thumbnailKey) : Promise.resolve(true),
         ])
-        if (!origExists) return res.status(400).json({ error: 'Original upload not found in storage' })
-        if (!thumbExists) return res.status(400).json({ error: 'Thumbnail upload not found in storage' })
+        if (!origExists) return sendJson(res, 400, { error: 'Original upload not found in storage' })
+        if (!thumbExists) return sendJson(res, 400, { error: 'Thumbnail upload not found in storage' })
 
         const newBytes = (Number(body.size) || 0) + (Number(body.thumbnailSize) || 0)
         const limit = storageLimit(ctx.entityType)
         if (sumPhotoBytes(ctx.photos) + newBytes > limit) {
-          return res.status(413).json({ error: entityStorageError(ctx.entityType === 'deal' ? 'dealPhotos' : 'lead', limit) })
+          return sendJson(res, 413, { error: entityStorageError(ctx.entityType === 'deal' ? 'dealPhotos' : 'lead', limit) })
         }
 
         const photoId = sanitizePhotoId(body.photoId || key.split('/')[4])
@@ -275,12 +276,12 @@ export default async function handler(req, res) {
         })
 
         const result = await appendPhotoRecord(user, ctx, photoRecord)
-        if (result.error) return res.status(result.error.status).json({ error: result.error.message })
+        if (result.error) return sendJson(res, result.error.status, { error: result.error.message })
         photoLog('complete', 'Photo record saved', { photoId: photoRecord.id, entityType: ctx.entityType })
-        return res.status(200).json({ photo: result.photo, ...await entityResponse(user, ctx, result.entity) })
+        return sendJson(res, 200, { photo: result.photo, ...await entityResponse(user, ctx, result.entity) })
       }
 
-      return res.status(400).json({
+      return sendJson(res, 400, {
         error: 'Invalid action. Use action=presign, upload-bytes, or action=complete',
       })
     }
@@ -289,14 +290,14 @@ export default async function handler(req, res) {
       const patchStarted = Date.now()
       const body = req.body || {}
       const ctx = await resolvePhotoContext(user, body)
-      if (ctx.error) return res.status(ctx.error.status).json({ error: ctx.error.message })
+      if (ctx.error) return sendJson(res, ctx.error.status, { error: ctx.error.message })
 
       const photoId = sanitizePhotoId(body.photoId)
-      if (!photoId) return res.status(400).json({ error: 'photoId is required' })
+      if (!photoId) return sendJson(res, 400, { error: 'photoId is required' })
 
       const existing = ctx.photos.find((p) => p.id === photoId)
-      if (!existing) return res.status(404).json({ error: 'Photo not found' })
-      if (!ctx.canMutate(existing)) return res.status(403).json({ error: 'No permission to edit photos' })
+      if (!existing) return sendJson(res, 404, { error: 'Photo not found' })
+      if (!ctx.canMutate(existing)) return sendJson(res, 403, { error: 'No permission to edit photos' })
 
       const now = new Date().toISOString()
       const limit = storageLimit(ctx.entityType)
@@ -314,22 +315,22 @@ export default async function handler(req, res) {
         const oldAnnotatedBytes = (Number(existing.annotatedSize) || 0) + (Number(existing.annotatedThumbnailSize) || 0)
         const withoutAnnotated = sumPhotoBytes(ctx.photos) - oldAnnotatedBytes
         if (withoutAnnotated + newAnnotatedBytes > limit) {
-          return res.status(413).json({ error: entityStorageError(entityType === 'deal' ? 'dealPhotos' : 'lead', limit) })
+          return sendJson(res, 413, { error: entityStorageError(entityType === 'deal' ? 'dealPhotos' : 'lead', limit) })
         }
         if (body.annotatedThumbnailKey) {
           const [exists, thumbOk] = await Promise.all([
             objectExists(body.annotatedKey),
             objectExists(body.annotatedThumbnailKey),
           ])
-          if (!exists) return res.status(400).json({ error: 'Annotated upload not found in storage' })
-          if (!thumbOk) return res.status(400).json({ error: 'Annotated thumbnail upload not found in storage' })
+          if (!exists) return sendJson(res, 400, { error: 'Annotated upload not found in storage' })
+          if (!thumbOk) return sendJson(res, 400, { error: 'Annotated thumbnail upload not found in storage' })
           annotatedKey = String(body.annotatedKey)
           annotatedSize = Number(body.annotatedSize) || 0
           annotatedThumbnailKey = String(body.annotatedThumbnailKey)
           annotatedThumbnailSize = Number(body.annotatedThumbnailSize) || 0
         } else {
           const exists = await objectExists(body.annotatedKey)
-          if (!exists) return res.status(400).json({ error: 'Annotated upload not found in storage' })
+          if (!exists) return sendJson(res, 400, { error: 'Annotated upload not found in storage' })
           annotatedKey = String(body.annotatedKey)
           annotatedSize = Number(body.annotatedSize) || 0
         }
@@ -356,30 +357,30 @@ export default async function handler(req, res) {
       }
 
       const result = await updatePhotoRecord(user, ctx, photoId, () => updatedPhoto)
-      if (result.error) return res.status(result.error.status).json({ error: result.error.message })
+      if (result.error) return sendJson(res, result.error.status, { error: result.error.message })
       photoLog('patch', 'Photo metadata saved', {
         photoId,
         annotatedKey: updatedPhoto.annotatedKey?.slice?.(-48),
         entityType: ctx.entityType,
         ms: Date.now() - patchStarted,
       })
-      return res.status(200).json({ photo: result.photo, ...await entityResponse(user, ctx, result.entity) })
+      return sendJson(res, 200, { photo: result.photo, ...await entityResponse(user, ctx, result.entity) })
     }
 
     if (req.method === 'GET') {
       const key = String(req.query.key || '')
-      if (!key) return res.status(400).json({ error: 'key is required' })
+      if (!key) return sendJson(res, 400, { error: 'key is required' })
       const prefix = key.startsWith('lead-photos/') ? 'lead-photos' : key.startsWith('deal-photos/') ? 'deal-photos' : null
-      if (!prefix) return res.status(400).json({ error: 'Malformed key' })
+      if (!prefix) return sendJson(res, 400, { error: 'Malformed key' })
 
       const allowed = await canAccessPhotoKey(user, key)
-      if (!allowed) return res.status(403).json({ error: 'Forbidden' })
+      if (!allowed) return sendJson(res, 403, { error: 'Forbidden' })
 
       // format=url → JSON signed URL (e.g. reports). redirect=0 → proxy bytes (gallery thumbnails, no R2 CORS).
       if (presignedPhotosEnabled() && req.query.format === 'url') {
         const url = await createPresignedGetUrl(key)
         res.setHeader('Cache-Control', 'private, max-age=60')
-        return res.status(200).json({ url })
+        return sendJson(res, 200, { url })
       }
 
       if (presignedPhotosEnabled() && req.query.redirect !== '0') {
@@ -390,13 +391,13 @@ export default async function handler(req, res) {
 
       try {
         const stored = await readPhotoBytes(key)
-        if (!stored) return res.status(404).json({ error: 'File not found' })
+        if (!stored) return sendJson(res, 404, { error: 'File not found' })
         res.setHeader('Content-Type', stored.contentType)
         res.setHeader('Cache-Control', 'private, max-age=300')
         return res.status(200).send(stored.body)
       } catch (e) {
         if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
-          return res.status(404).json({ error: 'File not found' })
+          return sendJson(res, 404, { error: 'File not found' })
         }
         throw e
       }
@@ -405,15 +406,15 @@ export default async function handler(req, res) {
     if (req.method === 'DELETE') {
       const body = req.body || {}
       const ctx = await resolvePhotoContext(user, body)
-      if (ctx.error) return res.status(ctx.error.status).json({ error: ctx.error.message })
+      if (ctx.error) return sendJson(res, ctx.error.status, { error: ctx.error.message })
 
       const photoId = sanitizePhotoId(body.photoId)
-      if (!photoId) return res.status(400).json({ error: 'photoId is required' })
+      if (!photoId) return sendJson(res, 400, { error: 'photoId is required' })
 
       const photo = ctx.photos.find((p) => p.id === photoId)
-      if (!photo) return res.status(404).json({ error: 'Photo not found' })
+      if (!photo) return sendJson(res, 404, { error: 'Photo not found' })
       if (!ctx.canMutate(photo)) {
-        return res.status(403).json({ error: 'No permission to delete photos' })
+        return sendJson(res, 403, { error: 'No permission to delete photos' })
       }
 
       for (const k of [photo.key, photo.thumbnailKey, photo.annotatedKey, photo.annotatedThumbnailKey].filter(Boolean)) {
@@ -430,13 +431,13 @@ export default async function handler(req, res) {
       }
 
       const result = await deletePhotoRecord(user, ctx, photoId)
-      if (result.error) return res.status(result.error.status).json({ error: result.error.message })
-      return res.status(200).json(await entityResponse(user, ctx, result.entity))
+      if (result.error) return sendJson(res, result.error.status, { error: result.error.message })
+      return sendJson(res, 200, await entityResponse(user, ctx, result.entity))
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     photoLogError('error', 'Unhandled photos handler error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

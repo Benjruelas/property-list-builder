@@ -2,6 +2,7 @@ import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3
 import sharp from 'sharp'
 import { requireAuth } from './_lib/apiAuth.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const CACHE_TTL_MS = 180 * 24 * 60 * 60 * 1000
 
@@ -53,7 +54,7 @@ export default async function handler(req, res) {
 
   const { lat, lng, radius, force } = req.query
   if (!lat || !lng) {
-    return res.status(400).json({ error: 'lat and lng required' })
+    return sendJson(res, 400, { error: 'lat and lng required' })
   }
 
   const latF = parseFloat(lat)
@@ -70,7 +71,7 @@ export default async function handler(req, res) {
         const data = JSON.parse(cached.toString('utf-8'))
         if (data.imagery_url) {
           res.setHeader('Cache-Control', 'public, max-age=86400')
-          return res.status(200).json(data)
+          return sendJson(res, 200, data)
         }
       }
     } catch (e) {
@@ -80,7 +81,7 @@ export default async function handler(req, res) {
 
   const apiKey = process.env.GOOGLE_SOLAR_API_KEY
   if (!apiKey) {
-    return res.status(500).json({ error: 'GOOGLE_SOLAR_API_KEY not configured' })
+    return sendJson(res, 500, { error: 'GOOGLE_SOLAR_API_KEY not configured' })
   }
 
   // 2. Fetch building insights
@@ -164,5 +165,5 @@ export default async function handler(req, res) {
   }
 
   res.setHeader('Cache-Control', 'public, max-age=86400')
-  return res.status(200).json(result)
+  return sendJson(res, 200, result)
 }

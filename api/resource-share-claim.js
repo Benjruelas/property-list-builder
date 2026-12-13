@@ -23,6 +23,7 @@ import { DEFAULT_DEAL_STATUSES } from './_lib/dealStatuses.js'
 import { displayLeadName } from './_lib/resourceSharePreview.js'
 import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { claimShouldNotifyOwner } from './_lib/pushSubscription.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function cloneLineItems(rows) {
   if (!Array.isArray(rows)) return []
@@ -334,7 +335,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -342,20 +343,20 @@ export default async function handler(req, res) {
   const rl = await rateLimit({ key: `resource-share-claim:${user.uid}`, limit: 60, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many claim attempts. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many claim attempts. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
     const token = String(body.token || '').trim()
-    if (!token) return res.status(400).json({ error: 'token is required' })
+    if (!token) return sendJson(res, 400, { error: 'token is required' })
 
     const { invite, index, error } = await findResourceShareInviteByToken(token)
     if (error === 'not_found' || !invite) {
-      return res.status(404).json({ error: 'Share link not found' })
+      return sendJson(res, 404, { error: 'Share link not found' })
     }
-    if (error === 'revoked') return res.status(410).json({ error: 'Share link has been revoked' })
-    if (error === 'expired') return res.status(410).json({ error: 'Share link has expired' })
+    if (error === 'revoked') return sendJson(res, 410, { error: 'Share link has been revoked' })
+    if (error === 'expired') return sendJson(res, 410, { error: 'Share link has expired' })
 
     let result
     if (invite.resourceType === 'lead') {
@@ -363,11 +364,11 @@ export default async function handler(req, res) {
     } else if (invite.resourceType === 'deal') {
       result = await claimDealShare(user, invite)
     } else {
-      return res.status(400).json({ error: 'Invalid share link type' })
+      return sendJson(res, 400, { error: 'Invalid share link type' })
     }
 
     if (result.error) {
-      return res.status(result.status || 400).json({ error: result.error })
+      return sendJson(res, result.status || 400, { error: result.error })
     }
 
     // Record claim for idempotency (especially deal clones)
@@ -387,10 +388,10 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json(result)
+    return sendJson(res, 200, result)
   } catch (err) {
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('resource-share-claim error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

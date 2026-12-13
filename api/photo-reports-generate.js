@@ -8,6 +8,7 @@ import { r2GetBuffer } from './_lib/ensureReportPdf.js'
 import { presignedPhotosEnabled, createPresignedGetUrl } from './_lib/photoPresign.js'
 import { REPORT_PDF_VERSION } from './_lib/reportPdfMeta.js'
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
+import { sendJson } from './_lib/sendJson.js'
 
 let _s3
 function s3() {
@@ -33,7 +34,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -43,15 +44,15 @@ export default async function handler(req, res) {
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
     const { reportId } = body
-    if (!reportId) return res.status(400).json({ error: 'reportId is required' })
+    if (!reportId) return sendJson(res, 400, { error: 'reportId is required' })
 
     const { report, index, all } = await getPhotoReportById(reportId)
     if (!report || report.ownerId !== user.uid) {
-      return res.status(404).json({ error: 'Report not found' })
+      return sendJson(res, 404, { error: 'Report not found' })
     }
 
     const { lead } = await getLeadWithAccess(user, report.leadId)
-    if (!lead) return res.status(404).json({ error: 'Lead not found' })
+    if (!lead) return sendJson(res, 404, { error: 'Lead not found' })
 
     const branding = await resolveSenderBranding(user)
     const pdfBuf = await buildReportPdfBuffer({
@@ -84,7 +85,7 @@ export default async function handler(req, res) {
       } catch { /* fall back to proxy URL */ }
     }
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       report: updated,
       pdfKey,
       pdfUrl: `/api/photo-reports?pdfKey=${encodeURIComponent(pdfKey)}`,
@@ -92,6 +93,6 @@ export default async function handler(req, res) {
     })
   } catch (err) {
     console.error('photo-reports-generate error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

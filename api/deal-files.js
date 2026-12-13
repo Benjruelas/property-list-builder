@@ -3,6 +3,7 @@ import { requireAuth } from './_lib/apiAuth.js'
 import { getAllTeams } from './_lib/teams.js'
 import { buildAccessContext, getResourceAccess, canEdit, canView } from './_lib/resourceContext.js'
 import { presignedPhotosEnabled, createPresignedPutUrl, createPresignedGetUrl } from './_lib/photoPresign.js'
+import { sendJson } from './_lib/sendJson.js'
 
 import {
   ENTITY_STORAGE_LIMITS,
@@ -104,31 +105,31 @@ export default async function handler(req, res) {
       const { pipelineId, dealId, fileName, fileBase64, contentType, action, size } = req.body || {}
       const pid = sanitizeId(pipelineId)
       const did = sanitizeId(dealId)
-      if (!pid || !did) return res.status(400).json({ error: 'pipelineId and dealId are required' })
+      if (!pid || !did) return sendJson(res, 400, { error: 'pipelineId and dealId are required' })
 
       // Presigned direct-to-R2 upload: avoids proxying base64 bytes through the
       // function (double memory + slow). Client PUTs to uploadUrl then stores
       // the returned file record on the deal.
       if (action === 'presign') {
         if (!presignedPhotosEnabled()) {
-          return res.status(503).json({ error: 'Direct upload not configured' })
+          return sendJson(res, 503, { error: 'Direct upload not configured' })
         }
         const declaredSize = Number(size) || 0
-        if (declaredSize <= 0) return res.status(400).json({ error: 'size is required' })
+        if (declaredSize <= 0) return sendJson(res, 400, { error: 'size is required' })
         if (declaredSize > MAX_SINGLE_UPLOAD_BYTES) {
-          return res.status(413).json({
+          return sendJson(res, 413, {
             error: `Single upload must be ${formatStorageBytes(MAX_SINGLE_UPLOAD_BYTES)} or smaller`,
           })
         }
 
         const { allowed, pipeline } = await canAccessPipeline(user, pid)
-        if (!allowed) return res.status(403).json({ error: 'Forbidden' })
+        if (!allowed) return sendJson(res, 403, { error: 'Forbidden' })
         const deal = (pipeline.deals || []).find((d) => d.id === did)
-        if (!deal) return res.status(404).json({ error: 'Deal not found in pipeline' })
+        if (!deal) return sendJson(res, 404, { error: 'Deal not found in pipeline' })
 
         const existingBytes = sumDealFileBytes(deal.files)
         if (existingBytes + declaredSize > ENTITY_STORAGE_LIMITS.deal) {
-          return res.status(413).json({ error: entityStorageError('deal', ENTITY_STORAGE_LIMITS.deal) })
+          return sendJson(res, 413, { error: entityStorageError('deal', ENTITY_STORAGE_LIMITS.deal) })
         }
 
         const safeName = sanitizeFileName(fileName)
@@ -144,7 +145,7 @@ export default async function handler(req, res) {
           contentType: contentType || 'application/octet-stream',
           uploadedAt: new Date().toISOString(),
         }
-        return res.status(200).json({
+        return sendJson(res, 200, {
           uploadUrl,
           file: fileRecord,
           key,
@@ -153,33 +154,33 @@ export default async function handler(req, res) {
       }
 
       if (!fileBase64 || typeof fileBase64 !== 'string') {
-        return res.status(400).json({ error: 'fileBase64 is required' })
+        return sendJson(res, 400, { error: 'fileBase64 is required' })
       }
 
       const { allowed, pipeline } = await canAccessPipeline(user, pid)
-      if (!allowed) return res.status(403).json({ error: 'Forbidden' })
+      if (!allowed) return sendJson(res, 403, { error: 'Forbidden' })
       const deal = (pipeline.deals || []).find((d) => d.id === did)
-      if (!deal) return res.status(404).json({ error: 'Deal not found in pipeline' })
+      if (!deal) return sendJson(res, 404, { error: 'Deal not found in pipeline' })
 
       const cleaned = fileBase64.replace(/^data:[^;]+;base64,/, '')
       let buf
       try {
         buf = Buffer.from(cleaned, 'base64')
       } catch {
-        return res.status(400).json({ error: 'Invalid base64 file' })
+        return sendJson(res, 400, { error: 'Invalid base64 file' })
       }
       if (!buf.length) {
-        return res.status(400).json({ error: 'Empty file' })
+        return sendJson(res, 400, { error: 'Empty file' })
       }
       if (buf.length > MAX_SINGLE_UPLOAD_BYTES) {
-        return res.status(413).json({
+        return sendJson(res, 413, {
           error: `Single upload must be ${formatStorageBytes(MAX_SINGLE_UPLOAD_BYTES)} or smaller`,
         })
       }
 
       const existingBytes = sumDealFileBytes(deal.files)
       if (existingBytes + buf.length > ENTITY_STORAGE_LIMITS.deal) {
-        return res.status(413).json({ error: entityStorageError('deal', ENTITY_STORAGE_LIMITS.deal) })
+        return sendJson(res, 413, { error: entityStorageError('deal', ENTITY_STORAGE_LIMITS.deal) })
       }
 
       const safeName = sanitizeFileName(fileName)
@@ -221,13 +222,13 @@ export default async function handler(req, res) {
         console.warn('deal file activity log', e.message)
       }
 
-      return res.status(200).json({ file: fileRecord, key, url })
+      return sendJson(res, 200, { file: fileRecord, key, url })
     }
 
     if (req.method === 'GET') {
       const key = String(req.query.key || '')
-      if (!key) return res.status(400).json({ error: 'key is required' })
-      if (!key.startsWith('deal-files/')) return res.status(400).json({ error: 'Malformed key' })
+      if (!key) return sendJson(res, 400, { error: 'key is required' })
+      if (!key.startsWith('deal-files/')) return sendJson(res, 400, { error: 'Malformed key' })
 
       const parts = key.split('/')
       const ownerUid = parts[1]
@@ -244,14 +245,14 @@ export default async function handler(req, res) {
           }
         }
       }
-      if (!allowed) return res.status(403).json({ error: 'Forbidden' })
+      if (!allowed) return sendJson(res, 403, { error: 'Forbidden' })
 
       // Presigned GET: hand back a short-lived direct R2 URL instead of
       // proxying the bytes through the function.
       if (req.query.format === 'url' && presignedPhotosEnabled()) {
         const url = await createPresignedGetUrl(key, 3600)
         res.setHeader('Cache-Control', 'private, max-age=300')
-        return res.status(200).json({ url })
+        return sendJson(res, 200, { url })
       }
 
       try {
@@ -267,7 +268,7 @@ export default async function handler(req, res) {
         return res.status(200).send(body)
       } catch (e) {
         if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
-          return res.status(404).json({ error: 'File not found' })
+          return sendJson(res, 404, { error: 'File not found' })
         }
         throw e
       }
@@ -275,7 +276,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'DELETE') {
       const { key, pipelineId } = req.body || {}
-      if (!key || typeof key !== 'string') return res.status(400).json({ error: 'key is required' })
+      if (!key || typeof key !== 'string') return sendJson(res, 400, { error: 'key is required' })
       const pid = sanitizeId(pipelineId)
 
       // Validate the key actually belongs to a deal in a pipeline the caller can
@@ -283,7 +284,7 @@ export default async function handler(req, res) {
       // arbitrary R2 objects under deal-files/ (IDOR).
       const keyParts = key.split('/')
       if (keyParts[0] !== 'deal-files') {
-        return res.status(400).json({ error: 'Invalid key' })
+        return sendJson(res, 400, { error: 'Invalid key' })
       }
       const ownerFromKey = keyParts[1] || ''
       const dealIdFromKey = sanitizeId(keyParts[2])
@@ -291,20 +292,20 @@ export default async function handler(req, res) {
       let pipeline = null
       if (pid) {
         const access = await canAccessPipeline(user, pid)
-        if (!access.allowed) return res.status(403).json({ error: 'Forbidden' })
+        if (!access.allowed) return sendJson(res, 403, { error: 'Forbidden' })
         pipeline = access.pipeline
         // Key owner segment must match the pipeline owner, and the deal id in
         // the key must be a real deal in this pipeline.
         if (ownerFromKey !== String(pipeline.ownerId)) {
-          return res.status(403).json({ error: 'Forbidden' })
+          return sendJson(res, 403, { error: 'Forbidden' })
         }
         const dealExists = (pipeline.deals || []).some((d) => d.id === dealIdFromKey)
         if (!dealExists) {
-          return res.status(403).json({ error: 'Forbidden' })
+          return sendJson(res, 403, { error: 'Forbidden' })
         }
       } else if (ownerFromKey !== String(user.uid)) {
         // No pipeline context: only allow deleting the caller's own objects.
-        return res.status(403).json({ error: 'Forbidden' })
+        return sendJson(res, 403, { error: 'Forbidden' })
       }
 
       try {
@@ -339,12 +340,12 @@ export default async function handler(req, res) {
         }
       }
 
-      return res.status(200).json({ message: 'File deleted' })
+      return sendJson(res, 200, { message: 'File deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('deal-files error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

@@ -14,6 +14,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { rateLimit } from './_lib/rateLimit.js'
 import { resolveSharePreview } from './_lib/resourceShareResolve.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const WIDTH = 1200
 const HEIGHT = 630
@@ -222,18 +223,18 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const token = String(req.query?.token || '').trim()
   if (!token || token.length < 8) {
-    return res.status(404).json({ error: 'Not found' })
+    return sendJson(res, 404, { error: 'Not found' })
   }
 
   const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown'
   const rl = await rateLimit({ key: `share-card:${ip}`, limit: 120, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many requests' })
+    return sendJson(res, 429, { error: 'Too many requests' })
   }
 
   try {
@@ -291,7 +292,7 @@ export default async function handler(req, res) {
       res.setHeader('Content-Type', 'image/png')
       return res.status(200).send(fallback)
     } catch {
-      return res.status(500).json({ error: 'Failed to render card' })
+      return sendJson(res, 500, { error: 'Failed to render card' })
     }
   }
 }

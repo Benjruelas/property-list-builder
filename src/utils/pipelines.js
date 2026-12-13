@@ -112,7 +112,7 @@ export function pipelinePickerLabel(pipeline, { pipelines = [], teams = [], curr
 }
 
 import { getApiBase } from './apiBase'
-import { shouldIgnoreBootLoadError } from './authSession'
+import { isAuthSessionSignedOut, shouldIgnoreBootLoadError } from './authSession'
 
 /**
  * Owner or collaborator may add/move deals on a pipeline (matches server canEdit).
@@ -145,9 +145,17 @@ export function resetPipelinesListEtag() {
   pipelinesListVersion = null
 }
 
-export async function fetchPipelines(getToken) {
+function pipelinesRequestAborted(error, signal) {
+  return signal?.aborted || shouldIgnoreBootLoadError(error)
+}
+
+export async function fetchPipelines(getToken, { signal } = {}) {
+  if (shouldIgnoreBootLoadError() || signal?.aborted) return []
   const token = await getToken()
-  if (!token || shouldIgnoreBootLoadError()) return []
+  // getToken() can resolve after sign-out has cleared the session. Do not send
+  // that request: a missing or rejected Authorization header is a CORS failure
+  // on WebKit, not a useful 401.
+  if (isAuthSessionSignedOut() || signal?.aborted || !token) return []
   const headers = { Authorization: `Bearer ${token}` }
   if (pipelinesListVersion) headers['X-Data-Version'] = pipelinesListVersion
   let res
@@ -156,13 +164,13 @@ export async function fetchPipelines(getToken) {
       method: 'GET',
       headers,
       cache: 'no-store',
+      signal,
     })
   } catch (error) {
-    if (shouldIgnoreBootLoadError(error)) return []
+    if (pipelinesRequestAborted(error, signal)) return []
     throw error
   }
-  if (shouldIgnoreBootLoadError()) return []
-  if (res.status === 304) return { notModified: true }
+  if (pipelinesRequestAborted(null, signal) || res.status === 401) return []
   if (!res.ok) throw new Error('Failed to fetch pipelines')
   const version = res.headers.get('X-Data-Version')
   if (version) pipelinesListVersion = version.trim()

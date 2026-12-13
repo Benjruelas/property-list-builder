@@ -1,5 +1,6 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import { getAllTeams } from './_lib/teams.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   buildAccessContext,
   getResourceAccess,
@@ -79,12 +80,12 @@ export default async function handler(req, res) {
       const templates = filterVisibleResources(all, user, ctx).map((template) => (
         seeDealAmounts ? template : stripDealAmounts(template)
       ))
-      return res.status(200).json({ templates })
+      return sendJson(res, 200, { templates })
     }
 
     if (method === 'POST') {
       if (!body.name || !String(body.name).trim()) {
-        return res.status(400).json({ error: 'Template name is required' })
+        return sendJson(res, 400, { error: 'Template name is required' })
       }
       const allTeams = await getAllTeams()
       const ctx = buildAccessContext(allTeams, user)
@@ -95,22 +96,22 @@ export default async function handler(req, res) {
       const all = await getAllDealTemplates()
       all.push(template)
       await saveAllDealTemplates(all)
-      return res.status(201).json({ template: seeDealAmounts ? template : stripDealAmounts(template) })
+      return sendJson(res, 201, { template: seeDealAmounts ? template : stripDealAmounts(template) })
     }
 
     if (method === 'PATCH') {
       const { templateId } = body
-      if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+      if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
       const [all, allTeams] = await Promise.all([getAllDealTemplates(), getAllTeams()])
       const idx = all.findIndex((t) => t.id === templateId)
-      if (idx === -1) return res.status(404).json({ error: 'Template not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Template not found' })
 
       const existing = all[idx]
       const ctx = buildAccessContext(allTeams, user)
       const access = getResourceAccess(existing, user, ctx)
       if (!canEdit(access)) {
-        return res.status(403).json({ error: 'You do not have access to edit this template' })
+        return sendJson(res, 403, { error: 'You do not have access to edit this template' })
       }
 
       const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
@@ -125,36 +126,36 @@ export default async function handler(req, res) {
           updated.sharedMemberUids = patched.sharedMemberUids
           if (patched.teamShares?.length) updated.teamShares = patched.teamShares
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
       all[idx] = updated
       await saveAllDealTemplates(all)
-      return res.status(200).json({
+      return sendJson(res, 200, {
         template: seeDealAmounts ? updated : stripDealAmounts(updated),
       })
     }
 
     if (method === 'DELETE') {
       const { templateId } = body
-      if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+      if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
       const [all, allTeams] = await Promise.all([getAllDealTemplates(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((t) => t.id === templateId)
-      if (idx === -1) return res.status(404).json({ error: 'Template not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Template not found' })
       const access = getResourceAccess(all[idx], user, ctx)
-      if (!canDelete(access)) return res.status(403).json({ error: 'Only the owner can delete this template' })
+      if (!canDelete(access)) return sendJson(res, 403, { error: 'Only the owner can delete this template' })
 
       all.splice(idx, 1)
       await saveAllDealTemplates(all)
-      return res.status(200).json({ message: 'Template deleted' })
+      return sendJson(res, 200, { message: 'Template deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('deal-templates API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }
