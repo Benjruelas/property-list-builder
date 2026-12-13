@@ -26,7 +26,7 @@ import { getLeadsForUser } from './_lib/leadRepo.js'
 import { kv } from './_lib/kvBootstrap.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { prepareImportedLeads, MAX_IMPORT_BATCH, MAX_IMPORT_LEADS_PER_HOUR } from './_lib/importLeadsBatch.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 export const config = {
   maxDuration: 30,
@@ -168,6 +168,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { created, errors, rateLimit: rateLimitInfo })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('leads-import API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })

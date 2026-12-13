@@ -7,7 +7,7 @@ import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceC
 import { isWellFormedFormSubmissionPdfKey } from './_lib/formPdfKey.js'
 import { canViewFormSubmission, canDeleteFormSubmission } from './_lib/formSubmissionAccess.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Auth'd form submissions list + completed PDF download/delete.
@@ -220,6 +220,7 @@ export default async function handler(req, res) {
       templateName: templateById.get(templateId)?.name || 'Form',
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('forms-submissions error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

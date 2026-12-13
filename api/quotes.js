@@ -19,7 +19,7 @@ import { quoteVisibleToUser } from './_lib/quoteVisibility.js'
 import { getAllTeams } from './_lib/teams.js'
 import { userHasTeamMembership } from './_lib/access.js'
 import { stripDealAmounts, viewerCanSeeDealAmounts } from './_lib/dealAmountVisibility.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 async function rejectForeignLead(user, res, leadId) {
   if (!leadId) return false
@@ -276,6 +276,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('quotes API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

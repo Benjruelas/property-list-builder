@@ -18,7 +18,7 @@ import {
 } from './_lib/resourceContext.js'
 import { canonicalFormPdfKey, assertCanonicalFormPdfKey } from './_lib/formPdfKey.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - form templates. Firebase Bearer auth.
@@ -394,6 +394,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('forms API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

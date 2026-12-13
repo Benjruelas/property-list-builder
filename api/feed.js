@@ -20,7 +20,7 @@ import {
 import { mergeActivityFeeds } from './_lib/activityLog.js'
 import { filterActivitiesForUser } from './_lib/activityAccess.js'
 import { collapseFeedItems, expandActivityIdsForMarkSeen, collectActivityIdsFromFeedItems } from './_lib/feedCoalesce.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Unified notifications + team activity feed.
@@ -178,6 +178,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('feed API error', err)
     return sendJson(res, 500, { error: 'Internal server error' })
   }

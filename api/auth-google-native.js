@@ -11,7 +11,7 @@
 
 import { applyCors } from './_lib/cors.js'
 import { rateLimit, clientIp } from './_lib/rateLimit.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   exchangeCustomTokenForSession,
   mintFirebaseCustomTokenForGoogleProfile,
@@ -96,6 +96,7 @@ export default async function handler(req, res) {
       googleSub: profile.sub,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('[auth-google-native]', err?.code || '', err?.message || err)
     return sendJson(res, 500, { error: 'Unable to finish Google sign-in. Try again.' })
   }

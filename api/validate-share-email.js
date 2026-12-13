@@ -1,7 +1,7 @@
 import { DEV_BYPASS_KNOWN_EMAILS } from './_lib/devBypassUsers.js'
 import { authenticate } from './_lib/auth.js'
 import { rateLimit } from './_lib/rateLimit.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Validates that an email belongs to a known user (owner or shared-with in our lists).
@@ -117,6 +117,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { valid })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('validate-share-email error', err)
     return sendJson(res, 500, { valid: false, error: err.message })
   }

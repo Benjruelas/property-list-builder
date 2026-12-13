@@ -76,6 +76,10 @@ export function CreatePipelineDialog({
         teamId: activeTeam?.id || null,
       }
       const created = await createPipeline(getToken, payload)
+      if (!created?.id) {
+        showToast('Could not create pipeline', 'error')
+        return
+      }
       await onPipelinesChange?.()
       onActivePipelineChange?.(created.id)
       onCreated?.(created)

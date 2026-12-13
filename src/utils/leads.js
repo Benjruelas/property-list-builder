@@ -426,9 +426,10 @@ function leadsRequestAborted(error, signal) {
 }
 
 export async function fetchLeads(getToken, { view = 'list', signal } = {}) {
-  if (shouldIgnoreBootLoadError() || signal?.aborted) return loadLocalLeads()
+  // null: the server list is unknown. [] is a successful empty list.
+  if (shouldIgnoreBootLoadError() || signal?.aborted) return null
   const token = await getToken()
-  if (isAuthSessionSignedOut() || signal?.aborted || !token) return loadLocalLeads()
+  if (isAuthSessionSignedOut() || signal?.aborted || !token) return null
   const headers = { Authorization: `Bearer ${token}` }
   if (leadsListVersion) headers['X-Data-Version'] = leadsListVersion
   const query = view ? `?view=${encodeURIComponent(view)}` : ''
@@ -441,10 +442,10 @@ export async function fetchLeads(getToken, { view = 'list', signal } = {}) {
       signal,
     })
   } catch (error) {
-    if (leadsRequestAborted(error, signal)) return loadLocalLeads()
+    if (leadsRequestAborted(error, signal)) return null
     throw error
   }
-  if (leadsRequestAborted(null, signal) || res.status === 401) return loadLocalLeads()
+  if (leadsRequestAborted(null, signal) || res.status === 401) return null
   if (!res.ok) throw new Error('Failed to fetch leads')
   const version = res.headers.get('X-Data-Version')
   if (version) leadsListVersion = version.trim()

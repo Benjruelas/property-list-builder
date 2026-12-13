@@ -10,7 +10,7 @@ import {
   applyResourceVisibilityPatch,
 } from './_lib/resourceContext.js'
 import { getAllReportTemplates, saveAllReportTemplates } from './_lib/reportStore.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Report layout templates CRUD — mirrors api/quote-templates.js pattern.
@@ -146,6 +146,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('report-templates API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

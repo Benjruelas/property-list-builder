@@ -1,4 +1,4 @@
-import { sendJson } from './_lib/sendJson.js'
+import { replyIfInvalidJsonBody, sendJson } from './_lib/sendJson.js'
 /**
  * Proxies Firebase Auth handler when using custom auth domain.
  * Requires VITE_FIREBASE_PROJECT_ID in env.
@@ -93,6 +93,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     res.send(body)
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('Firebase auth proxy error:', err)
     sendJson(res, 502, { error: 'Auth proxy failed' })
   }

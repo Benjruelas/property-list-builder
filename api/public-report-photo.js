@@ -2,7 +2,7 @@ import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
 import { getLeadByIdIndexed } from './_lib/leadLookup.js'
 import { allowedReportPhotoIds } from './_lib/publicReportPayload.js'
 import { loadReportContext } from './_lib/publicReportAccess.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 let _s3
 function s3() {
@@ -66,6 +66,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'public, max-age=3600')
     return res.status(200).send(body)
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     if (err.name === 'NoSuchKey' || err.$metadata?.httpStatusCode === 404) {
       return sendJson(res, 404, { error: 'Photo file not found' })
     }

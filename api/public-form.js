@@ -20,7 +20,7 @@ import { shouldRecordRecipientView } from './_lib/quoteView.js'
 import { decodeSubmittedPdf } from './_lib/pdfBase64.js'
 import { resolvePublicDocumentBranding } from './_lib/senderBranding.js'
 import { serverAcceptanceConsent } from './_lib/quoteAcceptance.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - token-gated public form access (no auth).
@@ -431,6 +431,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('public-form error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

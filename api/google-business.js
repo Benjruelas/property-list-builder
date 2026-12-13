@@ -10,7 +10,7 @@ import { requireAuth } from './_lib/apiAuth.js'
 import { applyCors } from './_lib/cors.js'
 import { getAllTeams, loadTeamsForUser } from './_lib/teams.js'
 import { isTeamAdmin } from './_lib/access.js'
-import { sendJson } from './_lib/sendJson.js'
+import { replyIfInvalidJsonBody, sendJson } from './_lib/sendJson.js'
 import {
   gbpConfigured,
   resolveRedirectUri,
@@ -209,6 +209,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 400, { error: `Unknown action: ${action}` })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('google-business error', err)
     const status = err.status && Number.isFinite(err.status) ? err.status : 500
     return sendJson(res, status, { error: err.message || 'Google Business Profile error' })

@@ -4,7 +4,7 @@ import { getPhotoReportById } from './_lib/reportStore.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
 import { mintQuotePreviewToken, mintReportPreviewToken } from './_lib/previewToken.js'
 import { buildQuotePublicUrl, buildReportPublicUrl, resolvePublicAppOrigin } from './_lib/publicLinks.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 async function getOrCreateQuotePreviewUrl(user, quoteId, origin) {
   const { quote } = await getQuoteById(quoteId)
@@ -66,6 +66,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { publicUrl: result.publicUrl })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('client-preview-link error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

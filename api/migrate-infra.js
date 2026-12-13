@@ -7,7 +7,7 @@ import { authenticate } from './_lib/auth.js'
 import { backfillLeadShards } from './_lib/leadRepo.js'
 import { backfillPipelineShards } from './_lib/pipelineRepo.js'
 import { runCanonicalPipesMigration } from './_lib/canonicalPipesMigration.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -56,6 +56,7 @@ export default async function handler(req, res) {
     }
     return sendJson(res, 200, { ok: true, ...result })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('migrate-infra error', err)
     return sendJson(res, 500, { error: err.message })
   }

@@ -14,7 +14,7 @@ import { canonicalFormSubmissionPdfKey } from './_lib/formPdfKey.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { sanitizeHeader } from './_lib/emailSafety.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - emails a flattened form PDF and records the submission.
@@ -260,6 +260,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { success: true, id: data?.id, submissionId: submission.id })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('forms-send error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

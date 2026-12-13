@@ -30,7 +30,7 @@ import { OfflineBanner } from './components/OfflineBanner'
 import { loadUserData, scheduleUserDataSync } from './utils/userDataSync'
 import { subscribeOutboxReplay } from './utils/offlineMutate'
 import { fetchLists, updateList, deleteList, validateShareEmail } from './utils/lists'
-import { fetchPipelines, createPipeline, updatePipeline, deletePipeline, validateShareEmail as validatePipelineShareEmail, canAddDealsToPipeline, canAddLeadsToPipeline, localPipelineMigrationKey, pipelinesUserCanWorkIn } from './utils/pipelines'
+import { runPipelineBoot, createPipeline, updatePipeline, deletePipeline, validateShareEmail as validatePipelineShareEmail, canAddDealsToPipeline, canAddLeadsToPipeline, localPipelineMigrationKey, pipelinesUserCanWorkIn } from './utils/pipelines'
 import { auth } from './config/firebase'
 import { skipTraceParcels, pollSkipTraceJobUntilComplete, saveSkipTracedParcel, saveSkipTracedParcels, getSkipTracedParcel, isParcelSkipTraced, deleteSkipTracedParcel, buildSkipTraceRequest } from './utils/skipTrace'
 import { isSkipTracingAvailable } from './utils/skipTraceAvailability'
@@ -1665,6 +1665,8 @@ function App() {
     try {
       const next = await fetchLeads(getToken)
       if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
+      // A cancelled read is null, not an empty server list. Don't merge it away.
+      if (next == null) return
       if (next?.notModified) {
         await hydrateSharedLeadPhotosRef.current?.()
         return
@@ -1778,86 +1780,94 @@ function App() {
     if (showSpinner) setPipelinesLoading(true)
     const migrationKey = localPipelineMigrationKey(currentUser.uid)
     try {
-      const next = await fetchPipelines(getToken)
-      if (isAuthSessionSignedOut() || requestId !== refreshPipelinesGenerationRef.current) return
-      if (next?.notModified) return
-      if (next.length > 0) {
-        setPipelines(next)
-        setActivePipelineId((prev) => pickActivePipelineId(next, prev))
+      const stillCurrent = () => !isAuthSessionSignedOut() && requestId === refreshPipelinesGenerationRef.current
+      const outcome = await runPipelineBoot(getToken, {
+        onEnsure: async () => {
+          if (!stillCurrent()) return null
+          if (localPipelineMigrationRef.current) {
+            try {
+              const created = await localPipelineMigrationRef.current
+              return created?.id ? created : null
+            } catch (e) {
+              console.warn('Pipeline migration failed:', e?.message || e)
+              return null
+            }
+          }
+
+          let migrationDone = false
+          try { migrationDone = localStorage.getItem(migrationKey) === '1' } catch { /* ignore */ }
+
+          const cols = loadColumns()
+          const deals = loadDeals()
+          const title = loadTitle()
+          const hasLocalData = deals.length > 0 || cols.some((c) => (c?.name || '').trim())
+
+          if (!migrationDone && hasLocalData) {
+            try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
+            const migrationPromise = createPipeline(getToken, { title, columns: cols, deals })
+            localPipelineMigrationRef.current = migrationPromise
+            try {
+              const created = await migrationPromise
+              if (!created?.id) {
+                try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
+                console.warn('Pipeline migration failed: no pipeline was created')
+                return null
+              }
+              return created
+            } catch (e) {
+              try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
+              console.warn('Pipeline migration failed:', e?.message || e)
+              return null
+            } finally {
+              localPipelineMigrationRef.current = null
+            }
+          }
+
+          try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
+          const ensureKey = `knockscout_default_pipe_ensured:${currentUser.uid}`
+          let alreadyEnsured = false
+          try { alreadyEnsured = localStorage.getItem(ensureKey) === '1' } catch { /* ignore */ }
+          if (alreadyEnsured) return null
+          try {
+            const created = await createPipeline(getToken, {
+              title: 'Pipes',
+              columns: createDefaultPipelineColumns(),
+              deals: [],
+            })
+            if (!created?.id) {
+              console.warn('Default pipeline create failed: no pipeline was created')
+              return null
+            }
+            try { localStorage.setItem(ensureKey, '1') } catch { /* ignore */ }
+            return created
+          } catch (e) {
+            console.warn('Default pipeline create failed:', e?.message || e)
+            return null
+          }
+        },
+      })
+      if (!stillCurrent()) return
+      if (outcome.action === 'loaded') {
+        setPipelines(outcome.pipelines)
+        setActivePipelineId((prev) => pickActivePipelineId(outcome.pipelines, prev))
         return
       }
-
-      if (localPipelineMigrationRef.current) {
-        try {
-          const created = await localPipelineMigrationRef.current
-          setPipelines([created])
-          setActivePipelineId(created.id)
-          setDealPipelineDeals(created.deals || [])
-        } catch (e) {
-          console.warn('Pipeline migration failed:', e.message)
-        }
+      if (outcome.action === 'unchanged' || outcome.action === 'abort') return
+      if (outcome.action === 'error') {
+        if (!shouldIgnoreBootLoadError(outcome.error)) console.error('Error loading pipelines:', outcome.error)
         return
       }
-
-      let migrationDone = false
-      try { migrationDone = localStorage.getItem(migrationKey) === '1' } catch { /* ignore */ }
-
-      const cols = loadColumns()
-      const deals = loadDeals()
-      const title = loadTitle()
-      const hasLocalData = deals.length > 0 || cols.some((c) => (c?.name || '').trim())
-
-      // One-time: migrate local deals onto an API pipe, or create a default empty pipe.
-      if (!migrationDone && hasLocalData) {
-        try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
-        const migrationPromise = createPipeline(getToken, { title, columns: cols, deals })
-        localPipelineMigrationRef.current = migrationPromise
-        try {
-          const created = await migrationPromise
-          setPipelines([created])
-          setActivePipelineId(created.id)
-          setDealPipelineDeals(created.deals || [])
-        } catch (e) {
-          try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
-          console.warn('Pipeline migration failed:', e.message)
-          setPipelines([])
-          setActivePipelineId(null)
-        } finally {
-          localPipelineMigrationRef.current = null
-        }
+      if (outcome.pipeline?.id) {
+        setPipelines([outcome.pipeline])
+        setActivePipelineId(outcome.pipeline.id)
+        setDealPipelineDeals(outcome.pipeline.deals || [])
         return
       }
-
-      // Signed-in with no pipes: create a default API pipe once (no localStorage board).
-      try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
-      const ensureKey = `knockscout_default_pipe_ensured:${currentUser.uid}`
-      let alreadyEnsured = false
-      try { alreadyEnsured = localStorage.getItem(ensureKey) === '1' } catch { /* ignore */ }
-      if (alreadyEnsured) {
-        setPipelines([])
-        setActivePipelineId(null)
-        return
-      }
-      try {
-        const created = await createPipeline(getToken, {
-          title: 'Pipes',
-          columns: createDefaultPipelineColumns(),
-          deals: [],
-        })
-        try { localStorage.setItem(ensureKey, '1') } catch { /* ignore */ }
-        setPipelines([created])
-        setActivePipelineId(created.id)
-        setDealPipelineDeals([])
-      } catch (e) {
-        console.warn('Default pipeline create failed:', e.message)
-        setPipelines([])
-        setActivePipelineId(null)
-      }
+      setPipelines([])
+      setActivePipelineId(null)
     } catch (error) {
       if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading pipelines:', error)
-      setPipelines([])
-      setActivePipelineId(null)
     } finally {
       if (showSpinner) setPipelinesLoading(false)
       if (!isAuthSessionSignedOut()) refreshTags()
@@ -2167,6 +2177,7 @@ function App() {
         columns: createDefaultPipelineColumns(),
         deals: [],
       })
+      if (!created?.id) return null
       setPipelines((prev) => [...prev, created])
       setActivePipelineId(created.id)
       await refreshPipelines()

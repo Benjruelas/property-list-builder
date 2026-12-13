@@ -13,7 +13,7 @@ import {
 import { getAllQuoteTemplates, saveAllQuoteTemplates } from './_lib/quoteStore.js'
 import { computeQuoteTotals, defaultValidUntil } from './_lib/quoteMath.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Quote templates CRUD — mirrors api/forms.js pattern.
@@ -150,6 +150,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('quote-templates API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

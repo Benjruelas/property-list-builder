@@ -3,7 +3,7 @@ import { getAllTeams } from './_lib/teams.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
 import { listLeadFormActivityForUser } from './_lib/leadForms.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * GET ?leadId= — form invites and submissions for a lead.
@@ -30,6 +30,7 @@ export default async function handler(req, res) {
     const items = await listLeadFormActivityForUser(leadId, user, allTeams, { hasLeadAccess: true })
     return sendJson(res, 200, { items })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('lead-forms error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

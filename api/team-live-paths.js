@@ -7,7 +7,7 @@
 
 import { authenticate } from './_lib/auth.js'
 import { getAllTeams } from './_lib/teams.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   upsertLivePathSession,
   clearLivePathSession,
@@ -96,6 +96,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('[team-live-paths]', err)
     return sendJson(res, 500, { error: err.message || 'Server error' })
   }

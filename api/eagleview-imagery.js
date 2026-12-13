@@ -1,6 +1,6 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const SANDBOX_BASE = 'https://sandbox.apis.eagleview.com'
 const PROD_BASE = 'https://apis.eagleview.com'
@@ -99,6 +99,7 @@ export default async function handler(req, res) {
       tiles,
     })
   } catch (e) {
+    if (replyIfInvalidJsonBody(res, e)) return
     console.error('EagleView WMTS error:', e.message)
     return sendJson(res, 500, { error: 'EagleView API request failed', detail: e.message })
   }

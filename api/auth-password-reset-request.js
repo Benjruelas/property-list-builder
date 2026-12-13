@@ -8,7 +8,7 @@ import { applyCors } from './_lib/cors.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { isValidEmail, sanitizeHeader } from './_lib/emailSafety.js'
 import { createPasswordResetLink } from './_lib/firebaseAdmin.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   buildPasswordResetEmailHtml,
   buildPasswordResetSubject,
@@ -92,6 +92,7 @@ export default async function handler(req, res) {
       message: PASSWORD_RESET_AMBIGUOUS_MESSAGE,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     if (isUnknownPasswordResetAccount(err)) {
       console.info('password reset no user', { emailHash: emailHash(email) })
       return sendJson(res, 200, {

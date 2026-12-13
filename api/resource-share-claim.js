@@ -23,7 +23,7 @@ import { DEFAULT_DEAL_STATUSES } from './_lib/dealStatuses.js'
 import { displayLeadName } from './_lib/resourceSharePreview.js'
 import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { claimShouldNotifyOwner } from './_lib/pushSubscription.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 function cloneLineItems(rows) {
   if (!Array.isArray(rows)) return []
@@ -390,6 +390,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, result)
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('resource-share-claim error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })

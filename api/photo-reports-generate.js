@@ -8,7 +8,7 @@ import { r2GetBuffer } from './_lib/ensureReportPdf.js'
 import { presignedPhotosEnabled, createPresignedGetUrl } from './_lib/photoPresign.js'
 import { REPORT_PDF_VERSION } from './_lib/reportPdfMeta.js'
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 let _s3
 function s3() {
@@ -92,6 +92,7 @@ export default async function handler(req, res) {
       pdfDownloadUrl,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('photo-reports-generate error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

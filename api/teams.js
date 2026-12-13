@@ -44,7 +44,7 @@ import { normalizeLeadStatuses } from './_lib/leadStatuses.js'
 import { DEFAULT_DEAL_STATUSES, normalizeDealStatuses } from './_lib/dealStatuses.js'
 import { normalizeCustomFieldDefs } from './_lib/customFields.js'
 import { resolveMemberDisplayName } from './_lib/memberDisplayName.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 let kv = null
 let kvAvailable = false
@@ -659,6 +659,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('teams API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })

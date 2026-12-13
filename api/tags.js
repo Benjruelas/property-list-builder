@@ -1,7 +1,7 @@
 import { authenticate } from './_lib/auth.js'
 import { mutateLeads } from './_lib/leadStore.js'
 import { mutatePipelines } from './_lib/pipelineStoreFull.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   TAG_TYPES,
   DEFAULT_TAG_COLORS,
@@ -248,6 +248,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('tags API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

@@ -52,6 +52,7 @@ export function isAbortLikeError(error) {
     || /load failed/i.test(message)
     || /failed to fetch/i.test(message)
     || /networkerror/i.test(message)
+    || /load request cancelled/i.test(message)
 }
 
 export function isIgnoredAuthSessionError(error, now = Date.now()) {
