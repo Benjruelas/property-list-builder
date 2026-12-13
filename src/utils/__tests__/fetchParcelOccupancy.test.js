@@ -34,12 +34,14 @@ describe('fetchViewportOccupancy', () => {
       lat: 32.77,
       lng: -96.8,
       lrid: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      owner: 'RUELAS SHERILYN',
       token: 'tok',
     })
     expect(result.ownerOccupied).toBe('No')
     expect(fetch).toHaveBeenCalledTimes(1)
     const url = String(fetch.mock.calls[0][0])
     expect(url).toContain('/api/parcel-occupancy?')
+    expect(url).toContain('owner=RUELAS+SHERILYN')
     expect(url).not.toContain('parcel-bbox')
   })
 })

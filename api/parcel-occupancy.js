@@ -16,7 +16,9 @@ import {
 import { sendJson } from './_lib/sendJson.js'
 import {
   OCCUPANCY_LIMIT_NOTE,
+  OCCUPANCY_STALE_NOTE,
   OCCUPANCY_UNKNOWN_NOTE,
+  ownerNamesMatch,
   parcelRecordIsEmpty,
 } from './_lib/occupancyFields.js'
 import { parseGeoJsonFeatures } from './_lib/parcelWfs.js'
@@ -32,6 +34,21 @@ function setCors(res) {
 function occupancyFromProperties(properties) {
   const value = computeOwnerOccupied(properties)
   return value === 'Yes' || value === 'No' ? value : null
+}
+
+function tileOwnerName(query) {
+  const raw = query?.owner
+  return typeof raw === 'string' ? raw.trim() : ''
+}
+
+function sendStaleOccupancy(res, cached) {
+  return sendJson(res, 200, {
+    ownerOccupied: null,
+    limitReached: false,
+    cached,
+    stale: true,
+    note: OCCUPANCY_STALE_NOTE,
+  })
 }
 
 /**
@@ -98,6 +115,7 @@ export default async function handler(req, res) {
   const lat = Number(q.lat)
   const lng = Number(q.lng)
   const point = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null
+  const tileOwner = tileOwnerName(q)
 
   const cached = await readParcelLookupCache({ lrid, ...(point || {}) })
   if (cached?.miss) {
@@ -111,6 +129,12 @@ export default async function handler(req, res) {
   // A blank PROP_ID-only row is the failed FeatureServer parse. Treat it as a
   // miss so the next tap can overwrite it. A real details row still hits.
   if (cached?.properties && !parcelRecordIsEmpty(cached.properties)) {
+    const cachedOwner = cached.properties.OWNER_NAME || cached.properties.ownername
+    // A stored previous owner (the 912 DAVIS row) must not paint a 30-day icon.
+    // Do not call the provider again for that row; the caller purges it.
+    if (tileOwner && !ownerNamesMatch(tileOwner, cachedOwner)) {
+      return sendStaleOccupancy(res, true)
+    }
     return sendJson(res, 200, {
       ownerOccupied: occupancyFromProperties(cached.properties),
       limitReached: false,
@@ -202,6 +226,11 @@ export default async function handler(req, res) {
       cached: false,
       note: OCCUPANCY_UNKNOWN_NOTE,
     })
+  }
+
+  if (tileOwner && !ownerNamesMatch(tileOwner, properties.OWNER_NAME)) {
+    console.error('[parcel-occupancy] provider owner does not match the tile owner; not cached')
+    return sendStaleOccupancy(res, false)
   }
 
   const ownerOccupied = occupancyFromProperties(properties)

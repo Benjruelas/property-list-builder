@@ -3126,6 +3126,7 @@ function App() {
           lat: clickPoint.lat,
           lng: clickPoint.lng,
           lrid: lookupLrid,
+          owner: tileProperties.OWNER_NAME || tileProperties.ownername || '',
           token,
           signal: controller.signal,
         })
