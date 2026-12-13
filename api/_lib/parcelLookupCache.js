@@ -4,6 +4,9 @@ import { getR2Object, putR2Object } from './r2ObjectCache.js'
 /** Parcel attributes move slowly. A hit must not call Landstats. */
 export const PARCEL_LOOKUP_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const PARCEL_LOOKUP_TTL_SEC = 30 * 24 * 60 * 60
+/** An empty lookup stays empty briefly, then a click may try again. */
+export const PARCEL_LOOKUP_NEGATIVE_TTL_MS = 60 * 60 * 1000
+export const PARCEL_LOOKUP_NEGATIVE_TTL_SEC = 60 * 60
 
 function r2Configured() {
   return Boolean(
@@ -38,7 +41,13 @@ function decode(raw) {
   try {
     const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw)
     const parsed = JSON.parse(text)
-    if (!parsed || typeof parsed !== 'object' || !parsed.properties) return null
+    if (!parsed || typeof parsed !== 'object') return null
+    if (parsed.miss === true) {
+      const expires = Number(parsed.expiresAt)
+      if (!Number.isFinite(expires) || expires <= Date.now()) return null
+      return { miss: true, source: 'negative' }
+    }
+    if (!parsed.properties) return null
     return { properties: parsed.properties, source: parsed.source || 'cache' }
   } catch {
     return null
@@ -54,9 +63,9 @@ async function readRedis(key) {
   }
 }
 
-async function writeRedis(key, payload) {
+async function writeRedis(key, payload, ttlSec = PARCEL_LOOKUP_TTL_SEC) {
   if (!kvAvailable || !kv || typeof kv.set !== 'function') return
-  const seconds = PARCEL_LOOKUP_TTL_SEC
+  const seconds = ttlSec
   const options = kv && typeof kv.connect === 'function' && typeof kv.hIncrBy === 'function'
     ? { EX: seconds }
     : { ex: seconds }
@@ -105,4 +114,24 @@ export async function writeParcelLookupCache({ lrid, lat, lng, properties, sourc
     return
   }
   await Promise.all(keys.map((key) => writeRedis(key, payload)))
+}
+
+/**
+ * Remember that this lrid and point returned no parcel. The next click
+ * within about an hour does not spend details or search requests.
+ */
+export async function writeParcelLookupMiss({ lrid, lat, lng } = {}) {
+  const payload = {
+    miss: true,
+    expiresAt: Date.now() + PARCEL_LOOKUP_NEGATIVE_TTL_MS,
+  }
+  const keys = [lridCacheKey(lrid), pointCacheKey(lat, lng)].filter(Boolean)
+  if (!keys.length) return
+  if (r2Configured()) {
+    await Promise.all(keys.map((key) => (
+      putR2Object(key, JSON.stringify(payload), 'application/json').catch(() => {})
+    )))
+    return
+  }
+  await Promise.all(keys.map((key) => writeRedis(key, payload, PARCEL_LOOKUP_NEGATIVE_TTL_SEC)))
 }

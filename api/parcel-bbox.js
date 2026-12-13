@@ -21,9 +21,8 @@ import { applyBboxCache, R2_BBOX_TTL_MS, TRANSIENT_CACHE_CONTROL } from './_lib/
 import { getR2Object, putR2Object } from './_lib/r2ObjectCache.js'
 import { loadOccupancyChunks } from './_lib/parcelBboxCache.js'
 import {
+  budgetFromUpstream429,
   consumeMeter,
-  latchMeterExhausted,
-  meterFromProvider,
   sendParcelBudgetDenied,
 } from './_lib/parcelUpstreamBudget.js'
 
@@ -46,22 +45,15 @@ async function readJson(res) {
 }
 
 async function latchQuery429(res) {
-  let meter = 'query'
+  let text = ''
   try {
-    const text = await res.text()
-    if (text) meter = meterFromProvider(JSON.parse(text)?.meter) || 'query'
+    text = await res.text()
   } catch {
-    // A non-JSON 429 still exhausts the query meter.
+    text = ''
   }
-  await latchMeterExhausted(meter)
+  const { budget } = await budgetFromUpstream429(text, 'query')
   const error = new Error('parcel query budget')
-  error.budget = {
-    allowed: false,
-    meter,
-    scope: 'monthly',
-    status: 503,
-    retryAfter: 3600,
-  }
+  error.budget = budget
   throw error
 }
 
