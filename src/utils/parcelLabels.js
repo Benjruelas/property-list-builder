@@ -1,5 +1,3 @@
-import { mapProperties } from './parcelPropertyMap'
-import { computeOwnerOccupied } from './ownerOccupied'
 import { resolveFeatureLrid } from './parcelLookup'
 
 /** Leading house number from situs; skips assessor placeholders like "0" / "00". */
@@ -18,12 +16,6 @@ export function extractHouseNumber(addr) {
 export const MAX_LABEL_FEATURES = 500
 /** ~15m — lead icon and house-number share the parcel centroid. */
 export const LABEL_LEAD_PROXIMITY_EPS = 1.5e-4
-
-function occupancyCode(ooStatus) {
-  if (ooStatus === 'Yes') return 1
-  if (ooStatus === 'No') return 0
-  return -1
-}
 
 function isLeadParcel(p, leadParcelIds) {
   if (!leadParcelIds?.size) return false
@@ -46,13 +38,10 @@ export function isLabelNearLeadPoint(cx, cy, leadPoints, eps = LABEL_LEAD_PROXIM
 }
 
 /**
- * House-number labels + owner-occupied icon code.
- * `occupancyByLrid` supplies mailing/homestead from WFS (tiles lack them).
- * `leadParcelIds` / `leadPoints` skip parcels that show a lead icon instead.
+ * House-number labels. Lead icons replace the number on the same parcel.
  */
 export function buildLabelGeoJSON(
   features,
-  occupancyByLrid = new Map(),
   leadParcelIds = null,
   leadPoints = null,
 ) {
@@ -72,40 +61,14 @@ export function buildLabelGeoJSON(
     if (!num) continue
     const idKey = String(id)
     seen.add(idKey)
-    const extra = occupancyByLrid.get(idKey) || occupancyByLrid.get(id) || {}
-    const mapped = mapProperties({
-      ...p,
-      lrid: p.lrid || idKey,
-      owneraddr: extra.owneraddr || p.owneraddr,
-      homestead_exemption: extra.homestead_exemption ?? p.homestead_exemption,
-    })
-    // Only color OO when we also emit a house number (same feature / gate).
-    // 1 = Yes, 0 = No, -1 = unknown (no home icon).
-    const oo = occupancyCode(computeOwnerOccupied(mapped))
     pts.push({
       type: 'Feature',
-      // New identity when occupancy resolves so MapLibre re-places the home icon
-      // immediately instead of waiting for the next zoom layout pass.
-      id: `${idKey}:${oo}`,
+      id: idKey,
       geometry: { type: 'Point', coordinates: [cx, cy] },
-      properties: { _label: num, _oo: oo, _lrid: idKey },
+      properties: { _label: num, _lrid: idKey },
     })
   }
   return { type: 'FeatureCollection', features: pts }
-}
-
-/** Counts of Yes / No / unknown occupancy codes currently on the label source. */
-export function labelOccupancyFingerprint(geo) {
-  let yes = 0
-  let no = 0
-  let unknown = 0
-  for (const f of geo.features || []) {
-    const oo = f.properties?._oo
-    if (oo === 1) yes += 1
-    else if (oo === 0) no += 1
-    else unknown += 1
-  }
-  return `${yes}:${no}:${unknown}`
 }
 
 export function labelGeoJSONKey(geo) {
@@ -115,21 +78,10 @@ export function labelGeoJSONKey(geo) {
   const last = feats[feats.length - 1]
   return [
     feats.length,
-    labelOccupancyFingerprint(geo),
     first.properties?._label,
     last.properties?._label,
     first.geometry?.coordinates?.[0],
     first.geometry?.coordinates?.[1],
     last.geometry?.coordinates?.[0],
   ].join('|')
-}
-
-export function labelLridsMissingOccupancy(geo, occupancyByLrid) {
-  const missing = []
-  for (const f of geo.features || []) {
-    const id = f.properties?._lrid
-    if (!id) continue
-    if (!occupancyByLrid.has(id)) missing.push(id)
-  }
-  return missing
 }

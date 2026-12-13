@@ -18,7 +18,7 @@ import { registerRoute } from 'workbox-routing'
 import { CacheFirst, NetworkFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
-import { BBOX_CDN_SECONDS, TILE_CDN_SECONDS } from '../api/_lib/parcelCachePolicy.js'
+import { TILE_CDN_SECONDS } from '../api/_lib/parcelCachePolicy.js'
 
 precache(self.__WB_MANIFEST || [])
 cleanupOutdatedCaches()
@@ -37,6 +37,7 @@ self.addEventListener('activate', (event) => {
           .filter((k) => (
             (k.startsWith('knockscout-parcel-details-') && k !== PARCEL_CACHE)
             || (k.startsWith('knockscout-map-tiles-') && k !== TILE_CACHE)
+            || k.startsWith('knockscout-parcel-bbox-')
           ))
           .map((k) => caches.delete(k)),
       )
@@ -167,26 +168,6 @@ registerRoute(
         maxEntries: 2500,
         // Same fresh lifetime as the tile CDN. Shorter would refetch tiles the edge still holds.
         maxAgeSeconds: TILE_CDN_SECONDS,
-        purgeOnQuotaError: true,
-      }),
-    ],
-  }),
-)
-
-const BBOX_CACHE = 'knockscout-parcel-bbox-v1'
-registerRoute(
-  ({ url, request }) => {
-    if (request.method !== 'GET') return false
-    return isSameOriginApi(url.href, '/api/parcel-bbox')
-  },
-  new CacheFirst({
-    cacheName: BBOX_CACHE,
-    plugins: [
-      new CacheableResponsePlugin({ statuses: [200] }),
-      new ExpirationPlugin({
-        maxEntries: 400,
-        // Same fresh lifetime as the occupancy CDN. Shorter would refetch chunks the edge still holds.
-        maxAgeSeconds: BBOX_CDN_SECONDS,
         purgeOnQuotaError: true,
       }),
     ],
