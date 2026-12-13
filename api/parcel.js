@@ -188,7 +188,8 @@ export default async function handler(req, res) {
       res.setHeader('Cache-Control', 'private, max-age=60')
       return res.status(200).json({ properties: null, source: 'negative' })
     }
-    if (cached?.properties) {
+    // An occupancy-only record is situs + mailing, not a full details hit.
+    if (cached?.properties && cached.scope !== 'occupancy') {
       res.setHeader('X-Parcel-Cache', 'hit')
       res.setHeader('Cache-Control', 'private, max-age=120')
       return res.status(200).json({ properties: cached.properties, source: 'cache' })

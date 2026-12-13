@@ -40,10 +40,20 @@ export function isLabelNearLeadPoint(cx, cy, leadPoints, eps = LABEL_LEAD_PROXIM
 /**
  * House-number labels. Lead icons replace the number on the same parcel.
  */
+function knownOccupancyCode(idKey, occupancyByLrid) {
+  if (!occupancyByLrid || typeof occupancyByLrid.get !== 'function') return null
+  if (!occupancyByLrid.has(idKey)) return null
+  const code = occupancyByLrid.get(idKey)
+  if (code === 1 || code === 'Yes') return 1
+  if (code === 0 || code === 'No') return 0
+  return null
+}
+
 export function buildLabelGeoJSON(
   features,
   leadParcelIds = null,
   leadPoints = null,
+  occupancyByLrid = null,
 ) {
   const seen = new Set()
   const pts = []
@@ -61,11 +71,14 @@ export function buildLabelGeoJSON(
     if (!num) continue
     const idKey = String(id)
     seen.add(idKey)
+    const oo = knownOccupancyCode(idKey, occupancyByLrid)
     pts.push({
       type: 'Feature',
-      id: idKey,
+      id: oo == null ? idKey : `${idKey}:${oo}`,
       geometry: { type: 'Point', coordinates: [cx, cy] },
-      properties: { _label: num, _lrid: idKey },
+      properties: oo == null
+        ? { _label: num, _lrid: idKey }
+        : { _label: num, _lrid: idKey, _oo: oo },
     })
   }
   return { type: 'FeatureCollection', features: pts }
@@ -79,7 +92,9 @@ export function labelGeoJSONKey(geo) {
   return [
     feats.length,
     first.properties?._label,
+    first.properties?._oo ?? '',
     last.properties?._label,
+    last.properties?._oo ?? '',
     first.geometry?.coordinates?.[0],
     first.geometry?.coordinates?.[1],
     last.geometry?.coordinates?.[0],

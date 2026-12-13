@@ -46,9 +46,19 @@ function fakeMap() {
     },
     addImage: vi.fn(),
     hasImage: () => false,
-    on: () => {},
-    once: () => {},
-    off: () => {},
+    listeners: {},
+    on(event, layerOrFn, maybeFn) {
+      const fn = typeof layerOrFn === 'function' ? layerOrFn : maybeFn
+      const key = typeof layerOrFn === 'function' ? event : `${event}:${layerOrFn}`
+      ;(this.listeners[key] ||= []).push(fn)
+    },
+    once(event, fn) {
+      ;(this.listeners[event] ||= []).push(fn)
+    },
+    off() {},
+    emit(event) {
+      for (const fn of this.listeners[event] || []) fn()
+    },
     removeLayer(id) { delete layers[id] },
     removeSource(id) { delete sources[id] },
     queryRenderedFeatures: () => [{
@@ -71,9 +81,9 @@ function fakeMap() {
   }
 }
 
-function Harness({ map }) {
+function Harness({ map, occupancyByLrid = null }) {
   const mapRef = useRef(map)
-  return <PMTilesParcelLayer mapRef={mapRef} mapReady />
+  return <PMTilesParcelLayer mapRef={mapRef} mapReady occupancyByLrid={occupancyByLrid} />
 }
 
 describe('parcel layer occupancy', () => {
@@ -97,21 +107,41 @@ describe('parcel layer occupancy', () => {
       expect(labelSource.setData).toHaveBeenCalled()
     })
 
-    // The old occupancy pass waited 800ms after labels. Stay past that.
+    map.emit('moveend')
+    map.emit('zoomend')
+    // The old occupancy pass waited 800ms after labels. Stay past that,
+    // and past the 200ms label debounce on pan/zoom.
     await new Promise((resolve) => setTimeout(resolve, 1000))
 
     expect(fetchViewportOccupancy).not.toHaveBeenCalled()
     expect(fetch).not.toHaveBeenCalled()
-    expect(map.addImage).not.toHaveBeenCalled()
 
     const layout = map.layers[PARCEL_LABEL_LAYER].layout
     expect(layout['text-field']).toEqual(['get', '_label'])
-    expect(layout['icon-image']).toBeUndefined()
-    expect(JSON.stringify(layout)).not.toContain('parcel-owner-occupied')
-    expect(JSON.stringify(layout)).not.toContain('parcel-absentee')
+    expect(layout['icon-image']).toContain('')
 
     const geo = map.sources['parcels-label-pts'].setData.mock.calls.at(-1)[0]
     expect(geo.features[0].properties).toEqual({ _label: '123', _lrid: LRID })
     expect(geo.features[0].properties._oo).toBeUndefined()
+  })
+
+  it('paints a known session glyph without an occupancy request', async () => {
+    const map = fakeMap()
+    render(<Harness map={map} occupancyByLrid={new Map([[LRID, 1]])} />)
+
+    await waitFor(() => {
+      const geo = map.sources['parcels-label-pts']?.setData?.mock?.calls?.at(-1)?.[0]
+      expect(geo?.features?.[0]?.properties?._oo).toBe(1)
+    })
+
+    map.emit('moveend')
+    map.emit('zoomend')
+    await new Promise((resolve) => setTimeout(resolve, 500))
+
+    expect(fetchViewportOccupancy).not.toHaveBeenCalled()
+    expect(fetch).not.toHaveBeenCalled()
+    const geo = map.sources['parcels-label-pts'].setData.mock.calls.at(-1)[0]
+    expect(geo.features[0].properties._oo).toBe(1)
+    expect(geo.features[0].id).toBe(`${LRID}:1`)
   })
 })

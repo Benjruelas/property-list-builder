@@ -32,6 +32,23 @@ describe('buildLabelGeoJSON', () => {
     expect(geo.features[0].id).toBe('abc-1')
   })
 
+  it('shows a glyph only for occupancy already known this session', () => {
+    const known = new Map([['abc-1', 1], ['other', 0]])
+    const geo = buildLabelGeoJSON([feature, {
+      properties: {
+        lrid: 'abc-2',
+        parceladdr: '9 SIDE ST',
+        centroidx: -97.2,
+        centroidy: 32.74,
+        owneraddr: '9 SIDE ST',
+      },
+    }], null, null, known)
+    expect(geo.features[0].properties._oo).toBe(1)
+    expect(geo.features[0].id).toBe('abc-1:1')
+    expect(geo.features[1].properties._oo).toBeUndefined()
+    expect(geo.features[1].id).toBe('abc-2')
+  })
+
   it('keeps the same label when mailing data is present', () => {
     const withoutMail = buildLabelGeoJSON([{
       properties: {
