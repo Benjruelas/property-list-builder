@@ -122,29 +122,58 @@ export function selectDetailsFeature(features, { lrid, lat, lng, tileAddress } =
   return null
 }
 
-const STALE_MAIL_KEYS = [
-  'owneraddr', 'ownercity', 'ownerstate', 'ownerzip',
-  'MAIL_ADDR', 'MAIL_CITY', 'MAIL_STATE', 'MAIL_ZIP', 'MAILING_ADDR',
-]
+/**
+ * Provider owner and mailing keys to drop when the WMS owner is not the
+ * tile owner. `ownername` is kept because the caller has already replaced
+ * it with the tile owner. `ownertype` is a classification, not a name.
+ */
+export function isStaleOwnerOrMailKey(key) {
+  if (key === 'ownername') return false
+  const compact = String(key || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (!compact || compact === 'ownertype') return false
+  if (compact.startsWith('owner')) return true
+  if (compact.startsWith('mail')) return true
+  if (compact.startsWith('careof') || compact.startsWith('attn') || compact.startsWith('attention')) return true
+  if (compact.startsWith('pstl') || compact.includes('mailing')) return true
+  return false
+}
+
+/**
+ * Remove the previous owner's name list, secondary owners, and mailing
+ * fields. Returns the same object when nothing matched, so a clean cache
+ * hit does not get rewritten.
+ */
+export function stripStaleOwnerFields(properties) {
+  if (!properties || typeof properties !== 'object') return properties
+  const out = { ...properties }
+  let changed = false
+  for (const key of Object.keys(out)) {
+    if (!isStaleOwnerOrMailKey(key)) continue
+    delete out[key]
+    changed = true
+  }
+  return changed ? out : properties
+}
 
 /**
  * Tile lrid, owner, and value stay authoritative. Lookup-only fields
  * (year built, sqft, sale date, land use) come from the provider.
- * A different owner drops the provider name and mailing address.
+ * A different owner drops every provider owner and mailing field,
+ * including ownerlist, owner2, mail_*, and careof.
  */
 export function reconcileProviderRecord(properties, { lrid, tileOwner, tileValue } = {}) {
   if (!properties || typeof properties !== 'object') return null
   const out = { ...properties }
-  const providerOwner = out.ownername || out.OWNER_NAME || ''
+  const providerOwner = out.ownername || out.OWNER_NAME || out.owner || ''
   const stale = Boolean(String(tileOwner || '').trim()) && !ownerNamesMatch(tileOwner, providerOwner)
   if (lrid) out.lrid = lrid
   if (String(tileOwner || '').trim()) out.ownername = String(tileOwner).trim()
   if (tileValue != null && tileValue !== '') out.totalvalue = tileValue
   if (stale) {
-    for (const key of STALE_MAIL_KEYS) delete out[key]
-    delete out.OWNER_NAME
+    const stripped = stripStaleOwnerFields(out)
+    return { properties: stripped, providerStale: true }
   }
-  return { properties: out, providerStale: stale }
+  return { properties: out, providerStale: false }
 }
 
 export function selectPointFeature(features, lrid) {

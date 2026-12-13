@@ -8,8 +8,9 @@
  *
  * The tile lrid, owner, and value stay authoritative. A same-address or
  * point-containing record from the older extract is returned as lookup-only
- * fields. When its owner differs, mailing address is dropped and the row is
- * cached as a partial hit, not a miss.
+ * fields. When its owner differs, owner and mailing fields (ownerlist,
+ * owner2, mail_*, careof, and the mailing address) are dropped and the row
+ * is cached as a partial hit, not a miss.
  *
  * R2 (or Redis when R2 is unset) caches a hit by lrid and by rounded lat/lon
  * for 30 days. An empty lookup is cached the same way for about an hour.
@@ -37,6 +38,7 @@ import {
 import {
   reconcileProviderRecord,
   selectDetailsFeature,
+  stripStaleOwnerFields,
   wmsGetFeatureInfoUrl,
 } from './_lib/parcelPointLookup.js'
 
@@ -189,10 +191,26 @@ export default async function handler(req, res) {
     }
     // An occupancy-only record is situs + mailing, not a full details hit.
     if (cached?.properties && cached.scope !== 'occupancy' && !cached?.miss) {
+      let properties = cached.properties
+      if (cached.providerStale === true) {
+        const stripped = stripStaleOwnerFields(properties)
+        if (stripped !== properties) {
+          properties = stripped
+          await writeParcelLookupCache({
+            lrid: lrid || properties.lrid,
+            lat,
+            lng,
+            properties,
+            source: cached.source,
+            scope: 'partial',
+            providerStale: true,
+          })
+        }
+      }
       res.setHeader('X-Parcel-Cache', 'hit')
       res.setHeader('Cache-Control', 'private, max-age=120')
       return res.status(200).json({
-        properties: cached.properties,
+        properties,
         source: 'cache',
         providerStale: cached.providerStale === true,
       })
