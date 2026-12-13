@@ -11807,3 +11807,161 @@ html.photo-native-camera-active #modal-root,
 .form-fill-footer-inner--public-submit .legal-consent-label {
   color: #4b5563;
 }
+
+/* Desktop website shell (≥1024, not the native app). Phones keep the map. */
+html[data-desktop-shell='1'] {
+  --desktop-nav-width: 220px;
+}
+
+.desktop-nav {
+  display: none;
+}
+
+html[data-desktop-shell='1'] .desktop-nav {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--desktop-nav-width);
+  z-index: 10060;
+  background: var(--map-panel-detail-surface, #121622);
+  color: var(--map-panel-text, #fff);
+  border-right: 1px solid var(--map-panel-surface-border, rgba(255, 255, 255, 0.18));
+  padding: 20px 12px 16px;
+  overflow: auto;
+}
+
+.desktop-nav-brand {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  padding: 4px 10px 16px;
+}
+
+.desktop-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.desktop-nav-item {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.desktop-nav-item:hover,
+.desktop-nav-item.is-active {
+  background: var(--map-panel-list-item-hover, rgba(255, 255, 255, 0.1));
+}
+
+html[data-desktop-shell='1'] .desktop-map-stage,
+html[data-desktop-shell='1'] .desktop-home {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: var(--desktop-nav-width);
+  z-index: 1;
+}
+
+.desktop-home {
+  overflow: auto;
+  background: var(--map-panel-detail-surface, #121622);
+  color: var(--map-panel-text, #fff);
+  padding: 28px 32px 48px;
+}
+
+.desktop-home-header h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 650;
+}
+
+.desktop-home-header p {
+  margin: 6px 0 0;
+  color: var(--map-panel-text-muted, rgba(255, 255, 255, 0.76));
+  max-width: 40rem;
+}
+
+.desktop-home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 20px 0 24px;
+}
+
+.desktop-home-action {
+  border: 1px solid var(--map-panel-btn-border, rgba(255, 255, 255, 0.32));
+  background: var(--map-panel-btn-bg, rgba(255, 255, 255, 0.1));
+  color: inherit;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.desktop-home-action:hover {
+  background: var(--map-panel-btn-hover-bg, rgba(255, 255, 255, 0.16));
+}
+
+.desktop-home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.desktop-home-card {
+  border: 1px solid var(--map-panel-list-item-border, rgba(255, 255, 255, 0.14));
+  background: var(--map-panel-list-item-bg, rgba(255, 255, 255, 0.05));
+  border-radius: 12px;
+  padding: 14px 16px 8px;
+}
+
+.desktop-home-card[data-locked='true'] {
+  border-color: color-mix(in srgb, var(--map-accent-amber, #fde68a) 55%, transparent);
+}
+
+.desktop-home-card header h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.desktop-home-card header p,
+.desktop-home-empty {
+  margin: 4px 0 10px;
+  color: var(--map-panel-text-muted, rgba(255, 255, 255, 0.76));
+  font-size: 13px;
+}
+
+.desktop-home-card ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 8px;
+}
+
+.desktop-home-card li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--map-panel-section-border, rgba(255, 255, 255, 0.14));
+  font-size: 14px;
+}
+
+.desktop-home-card li small {
+  color: var(--map-panel-text-muted, rgba(255, 255, 255, 0.76));
+  text-align: right;
+}
