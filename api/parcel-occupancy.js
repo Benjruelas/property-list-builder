@@ -19,10 +19,8 @@ import {
   OCCUPANCY_UNKNOWN_NOTE,
   parcelRecordIsEmpty,
 } from './_lib/occupancyFields.js'
-import {
-  parseGeoJsonFeatureProperties,
-  wfsResourceIdRequestUrl,
-} from './_lib/parcelWfs.js'
+import { parseGeoJsonFeatures } from './_lib/parcelWfs.js'
+import { selectPointFeature, wmsGetFeatureInfoUrl } from './_lib/parcelPointLookup.js'
 import { refundOccupancyLookup, reserveOccupancyLookup } from './_lib/occupancyLimit.js'
 
 function setCors(res) {
@@ -121,6 +119,15 @@ export default async function handler(req, res) {
     })
   }
 
+  if (!point) {
+    return sendJson(res, 200, {
+      ownerOccupied: null,
+      limitReached: false,
+      cached: false,
+      note: OCCUPANCY_UNKNOWN_NOTE,
+    })
+  }
+
   const reserved = await reserveOccupancyLookup({ uid: user.uid })
   if (!reserved.allowed) {
     return sendJson(res, 200, {
@@ -145,15 +152,11 @@ export default async function handler(req, res) {
 
   let upstream
   try {
-    // GET resourceId, not the Filter XML POST. That POST is what /api/parcel
-    // sends first, and Landstats answers a filter it cannot compile with
-    // 400 and an ows:ExceptionReport. Parcel then falls through to WMS.
-    // Occupancy has one request, so it uses the documented lrid lookup.
-    // Accept JSON: a GET otherwise advertises protobuf ahead of JSON.
-    upstream = await landRecordsFetch(wfsResourceIdRequestUrl(lrid), {
-      apiKey,
-      accept: 'application/json, application/geo+json, */*',
-    })
+    // One GetFeatureInfo. resourceId of the z16 tile lrid returned 200 with
+    // features: [] for 912 Linden Dr, and the WFS filter POST is not the
+    // call that returns the owner. /api/parcel reaches the owner on this
+    // point lookup. A second bbox search is not sent.
+    upstream = await landRecordsFetch(wmsGetFeatureInfoUrl(lat, lng), { apiKey })
   } catch (error) {
     logProviderFailure(null, error?.message || 'fetch failed')
     await refundOccupancyLookup({ uid: user.uid })
@@ -188,7 +191,8 @@ export default async function handler(req, res) {
     return sendJson(res, 502, { error: 'Occupancy lookup failed' })
   }
 
-  const raw = parseGeoJsonFeatureProperties(data)
+  const feature = selectPointFeature(parseGeoJsonFeatures(data), lrid)
+  const raw = feature?.properties || null
   const properties = raw ? mapProperties(raw) : null
   if (!properties || parcelRecordIsEmpty(properties)) {
     logUnusableOccupancyResponse(data)

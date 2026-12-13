@@ -37,10 +37,9 @@ import {
   parseGeoJsonFeatureProperties,
   parseGeoJsonFeatures,
 } from './_lib/parcelWfs.js'
+import { wmsGetFeatureInfoUrl } from './_lib/parcelPointLookup.js'
 
-const WMS_BASE = 'https://api.landrecords.us/pro/wms'
 const WFS_BASE = PARCEL_WFS_URL
-const WMS_BBOX_DELTA = 0.00015
 /** ~50m — enough to reach house lots from a street-center miss. */
 const WFS_NEARBY_DELTA = 0.00045
 const WFS_NEARBY_COUNT = 40
@@ -81,26 +80,7 @@ async function readJson(res) {
 }
 
 async function fetchWmsFeaturesByPoint(lat, lng, apiKey) {
-  const minLat = lat - WMS_BBOX_DELTA
-  const maxLat = lat + WMS_BBOX_DELTA
-  const minLon = lng - WMS_BBOX_DELTA
-  const maxLon = lng + WMS_BBOX_DELTA
-  const url = new URL(WMS_BASE)
-  url.searchParams.set('service', 'WMS')
-  url.searchParams.set('version', '1.3.0')
-  url.searchParams.set('request', 'GetFeatureInfo')
-  url.searchParams.set('layers', 'pro:parcel_us')
-  url.searchParams.set('query_layers', 'pro:parcel_us')
-  url.searchParams.set('crs', 'EPSG:4326')
-  url.searchParams.set('bbox', `${minLat},${minLon},${maxLat},${maxLon}`)
-  url.searchParams.set('width', '101')
-  url.searchParams.set('height', '101')
-  url.searchParams.set('i', '50')
-  url.searchParams.set('j', '50')
-  url.searchParams.set('info_format', 'application/json')
-  url.searchParams.set('feature_count', '10')
-
-  const res = await providerFetch(url.toString(), { apiKey }, 'details')
+  const res = await providerFetch(wmsGetFeatureInfoUrl(lat, lng), { apiKey }, 'details')
   if (!res.ok) return { status: res.status, features: [] }
   return { status: res.status, features: parseGeoJsonFeatures(await readJson(res)) }
 }
