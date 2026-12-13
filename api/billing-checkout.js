@@ -6,7 +6,7 @@ import Stripe from 'stripe'
 import { requireAuth } from './_lib/apiAuth.js'
 import { resolvePriceId, normalizePlanId } from './_lib/billingPlans.js'
 import { ensureTrialStarted, getBillingRecord, saveBillingRecord } from './_lib/billingStore.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const stripeKey = process.env.STRIPE_SECRET_KEY
 const appOrigin = (process.env.APP_ORIGIN || 'https://app.knockscout.app').replace(/\/$/, '')
@@ -85,6 +85,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { url: session.url, sessionId: session.id })
   } catch (e) {
+    if (replyIfInvalidJsonBody(res, e)) return
     console.error('billing-checkout', e)
     return sendJson(res, 500, { error: e.message || 'Checkout failed' })
   }

@@ -24,7 +24,7 @@ import { rateLimit } from './_lib/rateLimit.js'
 import { sanitizeHeader } from './_lib/emailSafety.js'
 import { ensureReportPdf } from './_lib/ensureReportPdf.js'
 import { getAllLeads } from './_lib/leadAccess.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 async function canAccessReport(user, report) {
   if (report.ownerId === user.uid) return true
@@ -317,6 +317,7 @@ export default async function handler(req, res) {
       expiresAt: invite.expiresAt,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('photo-reports-send error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

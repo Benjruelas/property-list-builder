@@ -11,7 +11,7 @@ import { requireAuth } from './_lib/apiAuth.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { escapeHtml, sanitizeHeader, isValidEmail } from './_lib/emailSafety.js'
 import { applyCors } from './_lib/cors.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
@@ -98,6 +98,7 @@ export default async function handler(req, res) {
       id: data?.id
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('Export list error:', err)
     return sendJson(res, 500, {
       error: 'Internal server error',

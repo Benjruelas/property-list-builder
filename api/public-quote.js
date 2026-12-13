@@ -32,7 +32,7 @@ import {
   serverAcceptanceConsent,
 } from './_lib/quoteAcceptance.js'
 import { getAllTeams, loadTeamsForUser } from './_lib/teams.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const stripeKey = process.env.STRIPE_SECRET_KEY
 const stripe = stripeKey ? new Stripe(stripeKey) : null
@@ -527,6 +527,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('public-quote error', err)
     return sendJson(res, 500, { error: 'Internal server error' })
   }

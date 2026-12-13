@@ -14,7 +14,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { rateLimit } from './_lib/rateLimit.js'
 import { resolveSharePreview } from './_lib/resourceShareResolve.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const WIDTH = 1200
 const HEIGHT = 630
@@ -286,6 +286,7 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300')
     return res.status(200).send(out)
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('share-card error', err)
     try {
       const fallback = await sharp(fallbackBackground()).png().toBuffer()

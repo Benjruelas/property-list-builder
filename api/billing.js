@@ -4,7 +4,7 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import { ensureTrialStarted, publicBillingView } from './_lib/billingStore.js'
 import { PLAN_LABELS, PLAN_FEATURES } from './_lib/billingPlans.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -26,6 +26,7 @@ export default async function handler(req, res) {
       features: PLAN_FEATURES,
     })
   } catch (e) {
+    if (replyIfInvalidJsonBody(res, e)) return
     console.error('billing GET', e)
     return sendJson(res, 500, { error: e.message || 'Billing lookup failed' })
   }

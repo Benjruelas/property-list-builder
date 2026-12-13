@@ -4,7 +4,7 @@
  */
 import { notifyTaskDeadline } from './_lib/pushUtils.js'
 import { assertProductionSecrets } from './_lib/productionSecrets.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 let kv = null
 let kvAvailable = false
@@ -191,6 +191,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { ok: true, scanned, sent })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('cron-task-reminders error', err)
     return sendJson(res, 500, { error: err.message })
   }

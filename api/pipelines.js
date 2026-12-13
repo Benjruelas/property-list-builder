@@ -13,6 +13,7 @@ import {
 } from './_lib/resourceContext.js'
 import { loadTagRegistry, mergeEntityTags, syncTagMetaToCollaborators, collectDealTagMetaFromPipeline, hydrateUserRegistryFromTagMeta, adoptTagMetaIntoUserRegistry } from './_lib/tagHelpers.js'
 import { getAllPipelines, mutatePipelines } from './_lib/pipelineStoreFull.js'
+import { insertCanonicalPipeline } from './_lib/pipelineStore.js'
 import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { getPipelinesForUser } from './_lib/pipelineRepo.js'
 import { flags } from './_lib/flags.js'
@@ -41,7 +42,7 @@ import {
   normalizeAutoTaskFiredStatusIds,
 } from './_lib/statusAutoTasks.js'
 import { createTasksFromAutoTaskPlan } from './_lib/createStatusAutoTasks.js'
-import { sendJson } from './_lib/sendJson.js'
+import { replyIfInvalidJsonBody, sendJson } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function
@@ -331,14 +332,15 @@ export default async function handler(req, res) {
         loadUserAppSettings(user.uid),
       ])
       const ctx = buildAccessContext(allTeams, user)
-      const existingCanonical = all.find((pipeline) =>
-        pipeline.canonicalType === 'deals' &&
-        (ctx.team ? pipeline.teamId === ctx.team.id : pipeline.ownerId === user.uid && !pipeline.teamId),
-      )
       const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
-      if (existingCanonical) {
+      const existingCanonical = insertCanonicalPipeline(all, {
+        canonicalType: 'deals',
+        teamId: ctx.team?.id || null,
+        ownerId: user.uid,
+      })
+      if (!existingCanonical.created) {
         return sendJson(res, 200, {
-          pipeline: seeDealAmounts ? existingCanonical : redactPipelineAmounts(existingCanonical),
+          pipeline: seeDealAmounts ? existingCanonical.pipeline : redactPipelineAmounts(existingCanonical.pipeline),
         })
       }
       const effectiveStatuses = ctx.team?.dealStatuses || userAppSettings?.dealStatuses || DEFAULT_DEAL_STATUSES
@@ -411,9 +413,20 @@ export default async function handler(req, res) {
         }
       }
 
-      await mutatePipelines((current) => [...current, newPipeline], {
-        changedResources: [{ resource: newPipeline }],
+      const inserted = { pipeline: newPipeline, created: true }
+      await mutatePipelines((current) => {
+        const next = insertCanonicalPipeline(current, newPipeline)
+        inserted.pipeline = next.pipeline
+        inserted.created = next.created
+        return next.created ? next.pipelines : current
+      }, {
+        changedResources: inserted.created ? [{ resource: newPipeline }] : [],
       })
+      if (!inserted.created) {
+        return sendJson(res, 200, {
+          pipeline: seeDealAmounts ? inserted.pipeline : redactPipelineAmounts(inserted.pipeline),
+        })
+      }
 
       try {
         const { runResourceShareNotifications } = await import('./_lib/shareNotifications.js')
@@ -718,6 +731,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('pipelines API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })

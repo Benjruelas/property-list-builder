@@ -41,7 +41,7 @@ import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { beginIdempotent, finishIdempotent } from './_lib/idempotency.js'
 import { planStatusAutoTasks } from './_lib/statusAutoTasks.js'
 import { createTasksFromAutoTaskPlan } from './_lib/createStatusAutoTasks.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * User-scoped leads CRM with team sharing v2. Firebase Bearer auth.
@@ -442,6 +442,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('leads API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })

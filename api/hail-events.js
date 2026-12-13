@@ -1,6 +1,6 @@
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000
 const RESPONSE_CACHE_TTL_MS = 6 * 60 * 60 * 1000
@@ -561,6 +561,7 @@ export default async function handler(req, res) {
     }
     return sendJson(res, 200, payload)
   } catch (e) {
+    if (replyIfInvalidJsonBody(res, e)) return
     console.error('Hail events error:', e)
     return sendJson(res, 500, { error: e.message || 'Internal server error' })
   }

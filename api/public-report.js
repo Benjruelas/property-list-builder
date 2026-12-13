@@ -5,7 +5,7 @@ import { loadReportContext } from './_lib/publicReportAccess.js'
 import { ensureReportPdf } from './_lib/ensureReportPdf.js'
 import { safePdfFilename } from './_lib/buildReportPdf.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -53,6 +53,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, payload)
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('public-report error', err)
     return sendJson(res, 500, { error: 'Internal server error' })
   }

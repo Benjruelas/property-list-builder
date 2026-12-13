@@ -12,7 +12,7 @@ import { taskVisibleToUser, canManageTask, canDeleteTask, sharedViewerMayPatch, 
 import { paginateArray } from './_lib/pagination.js'
 import { getAllLeads } from './_lib/leadStore.js'
 import { getAllPipelines } from './_lib/pipelineStoreFull.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 function leadDisplayName(lead) {
   if (!lead) return null
@@ -227,6 +227,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('tasks API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

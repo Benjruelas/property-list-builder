@@ -8,7 +8,7 @@ import { buildAccessContext, getResourceAccess, canEdit } from './_lib/resourceC
 import { getAllPipelines, mutatePipelines } from './_lib/pipelineStoreFull.js'
 import { getAllTasks, saveAllTasks } from './_lib/taskStore.js'
 import { userHasTeamMembership } from './_lib/access.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 function numToIso(v) {
   if (v == null) return null
@@ -136,6 +136,7 @@ export default async function handler(req, res) {
       total: byId.size,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('migrate-embedded-tasks error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

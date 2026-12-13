@@ -13,7 +13,7 @@ import { applyCors } from './_lib/cors.js'
 import { rateLimit, clientIp } from './_lib/rateLimit.js'
 import { getFirebaseAdminAuth } from './_lib/firebaseAdmin.js'
 import { verifyFirebaseTokenLocal, verifyFirebaseTokenRest } from './_lib/auth.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   HANDOFF_TTL_SEC,
   MAX_AUTH_AGE_SEC,
@@ -270,6 +270,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('[auth-google-handoff]', err)
     return sendJson(res, 500, { error: 'Google handoff failed.' })
   }

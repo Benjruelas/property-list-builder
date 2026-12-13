@@ -6,7 +6,7 @@
 
 import { authenticate } from './_lib/auth.js'
 import { restoreLeadPhotosForOwner } from './_lib/restoreLeadPhotos.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 export const config = {
   maxDuration: 60,
@@ -80,6 +80,7 @@ export default async function handler(req, res) {
     const report = await restoreLeadPhotosForOwner({ ownerUid, dryRun, leadIds })
     return sendJson(res, 200, { ok: true, ...report })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('restore-lead-photos error', err)
     return sendJson(res, 500, { error: err.message || 'Restore failed' })
   }

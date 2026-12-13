@@ -5,7 +5,7 @@ import { getAllFormTemplates } from './_lib/formTemplateStore.js'
 import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceContext.js'
 import { canonicalFormPdfKey, isWellFormedFormPdfKey } from './_lib/formPdfKey.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - form PDF upload/download via R2.
@@ -159,6 +159,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('forms-upload error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

@@ -29,7 +29,7 @@ import {
 } from './_lib/senderBranding.js'
 import { displayLeadName, buildLeadSharePreview, buildDealSharePreview } from './_lib/resourceSharePreview.js'
 import { getLeadByIdIndexed } from './_lib/leadLookup.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 const DEFAULT_FROM = 'KnockScout <onboarding@resend.dev>'
@@ -236,6 +236,7 @@ export default async function handler(req, res) {
       sentTo: recipientEmail,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('resource-share-send error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

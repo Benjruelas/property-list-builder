@@ -10,7 +10,7 @@ import { authenticate } from './_lib/auth.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { getAllTeams, saveAllTeams } from './_lib/teams.js'
 import { getFirebaseAdminAuth } from './_lib/firebaseAdmin.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 async function clearPushForUser(uid, email) {
   if (!kvAvailable || !kv) return
@@ -133,6 +133,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { ok: true, authDeleted: true, ...teamResult })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('[account-delete]', err)
     return sendJson(res, 500, { error: err.message || 'Failed to delete account' })
   }

@@ -4,7 +4,7 @@ import { getAllTeams } from './_lib/teams.js'
 import { getAllFormTemplates } from './_lib/formTemplateStore.js'
 import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceContext.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   getAllInvites,
   saveAllInvites,
@@ -214,6 +214,7 @@ export default async function handler(req, res) {
       emailSent: shouldSendEmail,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('forms-invite error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

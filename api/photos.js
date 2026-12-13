@@ -4,7 +4,7 @@
 
 import { S3Client, GetObjectCommand, HeadObjectCommand, DeleteObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { authenticate } from './_lib/auth.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   presignedPhotosEnabled,
   createPresignedPutUrl,
@@ -437,6 +437,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     photoLogError('error', 'Unhandled photos handler error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

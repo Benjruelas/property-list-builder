@@ -13,7 +13,7 @@ import { resolveSenderBranding } from './_lib/senderBranding.js'
 import { reportPdfContentChanged } from './_lib/reportPdfMeta.js'
 import { deleteReportInvitesForReport } from './_lib/reportInvites.js'
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 function buildReportFromBody(body, user, existing = null) {
   const now = new Date().toISOString()
@@ -235,6 +235,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('photo-reports error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

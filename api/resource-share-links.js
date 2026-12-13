@@ -19,7 +19,7 @@ import { canChangeVisibility, getResourceAccess, buildAccessContext, externalSha
 import { getAllTeams } from './_lib/teams.js'
 import { findPipelineById } from './_lib/pipelineRepo.js'
 import { getAllPipelines } from './_lib/pipelineStoreFull.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 function resolveOrigin(req) {
   const proto = req.headers['x-forwarded-proto'] || 'https'
@@ -167,6 +167,7 @@ export default async function handler(req, res) {
       pipelineId,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('resource-share-links error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

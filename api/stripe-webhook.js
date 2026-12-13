@@ -2,7 +2,7 @@ import Stripe from 'stripe'
 import { markQuotePaidFromStripe } from './public-quote.js'
 import { claimStripeEvent } from './_lib/idempotency.js'
 import { normalizePlanId } from './_lib/billingPlans.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import {
   applySubscriptionToUser,
   clearSubscriptionKeepTrial,
@@ -151,6 +151,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { received: true })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('stripe-webhook handler error', err)
     return sendJson(res, 500, { error: 'Webhook handler failed' })
   }

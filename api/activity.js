@@ -10,7 +10,7 @@ import {
 } from './_lib/activityStore.js'
 import { mergeActivityFeeds } from './_lib/activityLog.js'
 import { filterActivitiesForUser } from './_lib/activityAccess.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Team activity feed API.
@@ -71,6 +71,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 200, { activities, teams })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('activity API error', err)
     return sendJson(res, 500, { error: 'Internal server error' })
   }

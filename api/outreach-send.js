@@ -9,7 +9,7 @@ import {
 import { rateLimit } from './_lib/rateLimit.js'
 import { sanitizeHeader } from './_lib/emailSafety.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 const DEFAULT_FROM = 'KnockScout <onboarding@resend.dev>'
@@ -164,6 +164,7 @@ export default async function handler(req, res) {
       sentCopyToSender: !!bccList,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('outreach-send error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }

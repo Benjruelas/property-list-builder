@@ -19,7 +19,7 @@ import { paginateArray } from './_lib/pagination.js'
 import { normalizeParcel, parcelsToAdd } from './_lib/listParcels.js'
 import { appendList, mergeListUpdate, removeList } from './_lib/listWrite.js'
 import { collectOwnerEmails, findRegisteredShareEmails, normalizeShareEmail, unknownShareEmails } from './_lib/shareEmails.js'
-import { sendJson } from './_lib/sendJson.js'
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - property lists. Firebase Bearer auth.
@@ -386,6 +386,7 @@ export default async function handler(req, res) {
 
     return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('lists API error', err)
     return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
