@@ -27,10 +27,12 @@ export async function landRecordsFetch(url, {
   method = 'GET',
   body,
   contentType,
+  accept,
 } = {}) {
   const headers = landRecordsAuthHeaders(apiKey)
   if (contentType) headers['Content-Type'] = contentType
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (accept) headers.Accept = accept
+  else if (method !== 'GET' && method !== 'HEAD') {
     headers.Accept = 'application/json, application/geo+json, */*'
   }
 

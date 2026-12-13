@@ -3,8 +3,9 @@
  *
  * The layer description (read 2026-12-13, FeatureServer/0?f=json, not a
  * billable query) has no homestead / exemption column. Do not ask for
- * homestead_exemption. The lookup itself is the WFS GetFeature /api/parcel
- * already uses — not an ArcGIS FeatureServer `outFields` query.
+ * homestead_exemption. The lookup is WFS GetFeature by resourceId, which
+ * returns the same GeoJSON FeatureCollection /api/parcel parses. It is not
+ * an ArcGIS FeatureServer `outFields` query and not a FILTER XML POST.
  */
 export const OCCUPANCY_PROPERTIES = ['lrid', 'parceladdr', 'owneraddr', 'ownername', 'ownertype']
 

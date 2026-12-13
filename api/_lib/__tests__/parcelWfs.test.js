@@ -3,10 +3,29 @@ import {
   escapeWfsLiteral,
   wfsGetFeatureByLridXml,
   wfsGetFeatureByBboxXml,
+  wfsResourceIdRequestUrl,
   parseGeoJsonFeatureProperties,
   occupancyFromWfsProperties,
   occupancyMapFromWfsFeatures,
 } from '../parcelWfs.js'
+
+describe('wfsResourceIdRequestUrl', () => {
+  it('is the documented GetFeature-by-id lookup, with JSON output and no filter', () => {
+    const url = new URL(wfsResourceIdRequestUrl('dae996d1-9fb2-49f3-3998-b9fc486291e0'))
+    expect(url.origin + url.pathname).toBe('https://api.landrecords.us/pro/wfs')
+    expect(url.searchParams.get('service')).toBe('WFS')
+    expect(url.searchParams.get('version')).toBe('2.0.0')
+    expect(url.searchParams.get('request')).toBe('GetFeature')
+    expect(url.searchParams.get('typeNames')).toBe('pro:parcel_us')
+    expect(url.searchParams.get('resourceId')).toBe('dae996d1-9fb2-49f3-3998-b9fc486291e0')
+    expect(url.searchParams.get('outputFormat')).toBe('application/json')
+    expect(url.searchParams.get('cql_filter')).toBeNull()
+    expect(url.searchParams.get('FILTER')).toBeNull()
+    expect(url.searchParams.get('outFields')).toBeNull()
+    expect(url.search).not.toContain('ValueReference')
+    expect(url.search).not.toContain('PropertyName')
+  })
+})
 
 describe('wfsGetFeatureByLridXml', () => {
   it('puts lrid in the Filter body, not a CQL query string', () => {
