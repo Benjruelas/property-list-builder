@@ -5,7 +5,12 @@ import {
   saveAllQuoteInvites,
   escapeHtml,
 } from './_lib/quoteInvites.js'
-import { getQuoteById, updateQuoteAtIndex } from './_lib/quoteStore.js'
+import {
+  commitQuoteCheckoutSession,
+  commitQuoteClientResponse,
+  getQuoteById,
+  updateQuoteAtIndex,
+} from './_lib/quoteStore.js'
 import { parseQuotePreviewToken } from './_lib/previewToken.js'
 import { optionalAuth } from './_lib/apiAuth.js'
 import { shouldRecordQuoteView } from './_lib/quoteView.js'
@@ -314,7 +319,7 @@ export default async function handler(req, res) {
         return sendJson(res, 403, { error: 'This preview link is read-only' })
       }
 
-      let { quote, index, all, invite } = ctx
+      let { quote, invite } = ctx
       const now = new Date().toISOString()
 
       if (action === 'checkout') {
@@ -369,7 +374,16 @@ export default async function handler(req, res) {
         })
 
         quote = { ...quote, stripeSessionId: session.id, updatedAt: now }
-        quote = await updateQuoteAtIndex(all, index, quote)
+        const checkout = await commitQuoteCheckoutSession(quote)
+        if (!checkout.ok) {
+          const body = { error: checkout.error }
+          if (checkout.status === 410 && checkout.quote) {
+            body.status = checkout.quote.status
+            body.clientResponse = checkout.quote.clientResponse
+          }
+          return sendJson(res, checkout.status, body)
+        }
+        quote = checkout.quote
 
         return sendJson(res, 200, { checkoutUrl: session.url })
       }
@@ -464,7 +478,15 @@ export default async function handler(req, res) {
         acceptance: acceptance || quote.acceptance,
         updatedAt: now,
       }
-      quote = await updateQuoteAtIndex(all, index, quote)
+      const committed = await commitQuoteClientResponse(quote)
+      if (!committed.ok) {
+        return sendJson(res, 410, {
+          error: 'This quote has already been responded to',
+          status: committed.quote?.status,
+          clientResponse: committed.quote?.clientResponse,
+        })
+      }
+      quote = committed.quote
 
       if (action === 'accept' && quote.pipelineId && quote.dealId) {
         try {
