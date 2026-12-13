@@ -4,6 +4,7 @@
 
 import { createHash } from 'crypto'
 import { kv, kvAvailable } from './kvBootstrap.js'
+import { sendJson } from './sendJson.js'
 
 /** Replay blobs larger than this are stored as a summary, not the full body. */
 export const MAX_IDEMPOTENT_BYTES = 8192
@@ -194,7 +195,7 @@ export async function beginIdempotent(req, res, scope) {
   const scopedKey = `${scope}:${clientKey}`
   const cached = await getIdempotentResponse(scopedKey)
   if (cached && typeof cached.status === 'number') {
-    res.status(cached.status).json(cached.body)
+    sendJson(res, cached.status, cached.body)
     return { key: scopedKey, replay: true }
   }
 
@@ -204,11 +205,11 @@ export async function beginIdempotent(req, res, scope) {
       await new Promise((r) => setTimeout(r, 50 * (i + 1)))
       const again = await getIdempotentResponse(scopedKey)
       if (again && typeof again.status === 'number') {
-        res.status(again.status).json(again.body)
+        sendJson(res, again.status, again.body)
         return { key: scopedKey, replay: true }
       }
     }
-    res.status(409).json({ error: 'Idempotent request in progress. Retry shortly.' })
+    sendJson(res, 409, { error: 'Idempotent request in progress. Retry shortly.' })
     return { key: scopedKey, replay: true }
   }
 
@@ -239,5 +240,5 @@ export async function withIdempotency(req, res, scope, handler) {
   const status = result?.status || 200
   const body = result?.body ?? result
   await finishIdempotent(idem.key, status, body)
-  return res.status(status).json(body)
+  return sendJson(res, status, body)
 }

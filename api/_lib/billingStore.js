@@ -1,4 +1,5 @@
 import { kv, kvAvailable } from './kvBootstrap.js'
+import { sendJson } from './sendJson.js'
 import {
   TRIAL_MS,
   GRANDFATHER_PLAN,
@@ -200,7 +201,7 @@ export async function requirePlanFeature(user, res, featureId) {
     })
     const effective = resolveEffectivePlan(billing)
     if (planAllows(effective.plan, featureId)) return true
-    res.status(403).json({
+    sendJson(res, 403, {
       error: FEATURE_UPGRADE_COPY[featureId] || 'Upgrade your plan to use this feature.',
       code: 'PLAN_REQUIRED',
       plan: effective.plan,

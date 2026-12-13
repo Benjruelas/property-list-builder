@@ -10,6 +10,7 @@ import { requireAuth } from './_lib/apiAuth.js'
 import { applyCors } from './_lib/cors.js'
 import { getAllTeams, loadTeamsForUser } from './_lib/teams.js'
 import { isTeamAdmin } from './_lib/access.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   gbpConfigured,
   resolveRedirectUri,
@@ -66,14 +67,14 @@ export default async function handler(req, res) {
       // Soft response on GET so browsers don't log a failed resource when GBP
       // OAuth env vars are unset (common in local/dev). Mutations still fail clearly.
       if (req.method === 'GET') {
-        return res.status(200).json({
+        return sendJson(res, 200, {
           configured: false,
           connection: null,
           pendingLocations: null,
           maxFeatured: MAX_FEATURED_REVIEWS,
         })
       }
-      return res.status(503).json({
+      return sendJson(res, 503, {
         error: 'Google Business Profile is not configured on this server',
         configured: false,
       })
@@ -83,7 +84,7 @@ export default async function handler(req, res) {
       const scope = String(req.query.scope || 'user').trim()
       const teamId = String(req.query.teamId || '').trim() || null
       const access = await assertScopeAccess(user, scope, teamId)
-      if (access.error) return res.status(access.status).json({ error: access.error })
+      if (access.error) return sendJson(res, access.status, { error: access.error })
 
       // Team members (non-admin) may view team connection read-only via teamId + member check
       if (scope === 'team' && access.team) {
@@ -102,7 +103,7 @@ export default async function handler(req, res) {
             }
           : null
 
-      return res.status(200).json({
+      return sendJson(res, 200, {
         configured: true,
         connection: toPublicGoogleBusinessProfile(profile),
         pendingLocations: pendingForScope,
@@ -111,7 +112,7 @@ export default async function handler(req, res) {
     }
 
     if (req.method !== 'POST') {
-      return res.status(405).json({ error: 'Method not allowed' })
+      return sendJson(res, 405, { error: 'Method not allowed' })
     }
 
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
@@ -120,19 +121,19 @@ export default async function handler(req, res) {
     const teamId = String(body.teamId || '').trim() || null
 
     const access = await assertScopeAccess(user, scope, teamId)
-    if (access.error) return res.status(access.status).json({ error: access.error })
+    if (access.error) return sendJson(res, access.status, { error: access.error })
 
     if (action === 'connect') {
       const state = signOAuthState({ uid: user.uid, scope, teamId })
       const redirectUri = resolveRedirectUri(req)
       const authUrl = buildGoogleAuthUrl({ state, redirectUri })
-      return res.status(200).json({ authUrl })
+      return sendJson(res, 200, { authUrl })
     }
 
     if (action === 'select-location') {
       const pending = await loadPendingGbp(user.uid)
       if (!pending || pending.scope !== scope || (scope === 'team' && pending.teamId !== teamId)) {
-        return res.status(400).json({ error: 'No pending Google connection. Connect again.' })
+        return sendJson(res, 400, { error: 'No pending Google connection. Connect again.' })
       }
       const accountName = String(body.accountName || '').trim()
       const locationName = String(body.locationName || '').trim()
@@ -142,14 +143,14 @@ export default async function handler(req, res) {
         (l) => l.locationName === locationName && (!accountName || l.accountName === accountName),
       )
       if (!match && !(accountName && locationName)) {
-        return res.status(400).json({ error: 'Invalid location selection' })
+        return sendJson(res, 400, { error: 'Invalid location selection' })
       }
       const chosen = match || { accountName, locationName, locationTitle, mapsUri }
       const refreshToken = pending.refreshTokenEnc
         ? decryptSecret(pending.refreshTokenEnc)
         : pending.refreshToken
       if (!refreshToken) {
-        return res.status(400).json({ error: 'Pending connection expired. Connect again.' })
+        return sendJson(res, 400, { error: 'Pending connection expired. Connect again.' })
       }
 
       let profile = normalizeGoogleBusinessProfile({
@@ -172,28 +173,28 @@ export default async function handler(req, res) {
 
       await saveGbpProfileForScope({ scope, teamId, uid: user.uid, profile })
       await clearPendingGbp(user.uid)
-      return res.status(200).json({ connection: toPublicGoogleBusinessProfile(profile) })
+      return sendJson(res, 200, { connection: toPublicGoogleBusinessProfile(profile) })
     }
 
     if (action === 'sync-reviews') {
       const { profile } = await loadGbpProfileForScope({ scope, teamId, uid: user.uid })
       if (!profile.connected) {
-        return res.status(400).json({ error: 'Google Business Profile is not connected' })
+        return sendJson(res, 400, { error: 'Google Business Profile is not connected' })
       }
       const synced = await syncReviewsIntoProfile(profile)
       await saveGbpProfileForScope({ scope, teamId, uid: user.uid, profile: synced })
-      return res.status(200).json({ connection: toPublicGoogleBusinessProfile(synced) })
+      return sendJson(res, 200, { connection: toPublicGoogleBusinessProfile(synced) })
     }
 
     if (action === 'set-featured') {
       const { profile } = await loadGbpProfileForScope({ scope, teamId, uid: user.uid })
       if (!profile.connected) {
-        return res.status(400).json({ error: 'Google Business Profile is not connected' })
+        return sendJson(res, 400, { error: 'Google Business Profile is not connected' })
       }
       const featuredReviewIds = normalizeFeaturedReviewIds(body.featuredReviewIds, profile.reviewsCache)
       const next = normalizeGoogleBusinessProfile({ ...profile, featuredReviewIds })
       await saveGbpProfileForScope({ scope, teamId, uid: user.uid, profile: next })
-      return res.status(200).json({ connection: toPublicGoogleBusinessProfile(next) })
+      return sendJson(res, 200, { connection: toPublicGoogleBusinessProfile(next) })
     }
 
     if (action === 'disconnect') {
@@ -203,13 +204,13 @@ export default async function handler(req, res) {
       await clearPendingGbp(user.uid)
       const cleared = emptyGoogleBusinessProfile()
       await saveGbpProfileForScope({ scope, teamId, uid: user.uid, profile: cleared })
-      return res.status(200).json({ connection: toPublicGoogleBusinessProfile(cleared) })
+      return sendJson(res, 200, { connection: toPublicGoogleBusinessProfile(cleared) })
     }
 
-    return res.status(400).json({ error: `Unknown action: ${action}` })
+    return sendJson(res, 400, { error: `Unknown action: ${action}` })
   } catch (err) {
     console.error('google-business error', err)
     const status = err.status && Number.isFinite(err.status) ? err.status : 500
-    return res.status(status).json({ error: err.message || 'Google Business Profile error' })
+    return sendJson(res, status, { error: err.message || 'Google Business Profile error' })
   }
 }

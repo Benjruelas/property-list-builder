@@ -6,6 +6,7 @@
 
 import { authenticate } from './_lib/auth.js'
 import { restoreLeadPhotosForOwner } from './_lib/restoreLeadPhotos.js'
+import { sendJson } from './_lib/sendJson.js'
 
 export const config = {
   maxDuration: 60,
@@ -48,15 +49,15 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Migrate-Secret')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const { user } = await authenticate(req)
   const denied = assertMigrateAccess(req, user)
-  if (denied) return res.status(denied.status).json({ error: denied.error })
+  if (denied) return sendJson(res, denied.status, { error: denied.error })
 
   const body = req.body || {}
   const ownerUid = String(body.ownerUid || user.uid || '').trim()
-  if (!ownerUid) return res.status(400).json({ error: 'ownerUid is required' })
+  if (!ownerUid) return sendJson(res, 400, { error: 'ownerUid is required' })
 
   if (ownerUid !== user.uid) {
     const adminList = String(process.env.MIGRATE_ADMIN_UIDS || process.env.ADMIN_UIDS || '')
@@ -66,7 +67,7 @@ export default async function handler(req, res) {
     const uid = String(user.uid || '').toLowerCase()
     const email = String(user.email || '').toLowerCase()
     if (!adminList.includes(uid) && !adminList.includes(email)) {
-      return res.status(403).json({ error: 'Only admins can restore another user\'s photos' })
+      return sendJson(res, 403, { error: 'Only admins can restore another user\'s photos' })
     }
   }
 
@@ -77,9 +78,9 @@ export default async function handler(req, res) {
 
   try {
     const report = await restoreLeadPhotosForOwner({ ownerUid, dryRun, leadIds })
-    return res.status(200).json({ ok: true, ...report })
+    return sendJson(res, 200, { ok: true, ...report })
   } catch (err) {
     console.error('restore-lead-photos error', err)
-    return res.status(500).json({ error: err.message || 'Restore failed' })
+    return sendJson(res, 500, { error: err.message || 'Restore failed' })
   }
 }

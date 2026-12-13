@@ -4,6 +4,7 @@ import { getAllTeams } from './_lib/teams.js'
 import { getAllFormTemplates } from './_lib/formTemplateStore.js'
 import { buildAccessContext, getResourceAccess, canView } from './_lib/resourceContext.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   getAllInvites,
   saveAllInvites,
@@ -47,7 +48,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -66,11 +67,11 @@ export default async function handler(req, res) {
       skipEmail,
       senderUid,
     } = req.body || {}
-    if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+    if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
     const senderResult = await resolveSendAsSender({ actingUser: user, senderUid })
     if (senderResult.error) {
-      return res.status(senderResult.status || 400).json({ error: senderResult.error })
+      return sendJson(res, senderResult.status || 400, { error: senderResult.error })
     }
     const branding = senderResult.branding
 
@@ -81,27 +82,27 @@ export default async function handler(req, res) {
     const linkOnly = skipEmail === true && !hasEmail && !hasPhone
 
     if (!hasEmail && !hasPhone && !linkOnly) {
-      return res.status(400).json({ error: 'Valid recipientEmail or recipientPhone is required' })
+      return sendJson(res, 400, { error: 'Valid recipientEmail or recipientPhone is required' })
     }
     if (skipEmail !== true && !hasEmail) {
-      return res.status(400).json({ error: 'recipientEmail is required to send by email' })
+      return sendJson(res, 400, { error: 'recipientEmail is required to send by email' })
     }
 
     const shouldSendEmail = hasEmail && skipEmail !== true
     if (shouldSendEmail && !process.env.RESEND_API_KEY) {
-      return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
+      return sendJson(res, 500, { error: 'Email service not configured. Please set RESEND_API_KEY.' })
     }
 
     const [templates, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
     const template = templates.find((t) => t.id === String(templateId))
-    if (!template) return res.status(404).json({ error: 'Template not found' })
+    if (!template) return sendJson(res, 404, { error: 'Template not found' })
     if (!template.originalPdfKey) {
-      return res.status(400).json({ error: 'Template has no PDF source' })
+      return sendJson(res, 400, { error: 'Template has no PDF source' })
     }
 
     const ctx = buildAccessContext(allTeams, user)
     if (!canView(getResourceAccess(template, user, ctx))) {
-      return res.status(403).json({ error: 'You do not have access to this template' })
+      return sendJson(res, 403, { error: 'You do not have access to this template' })
     }
 
     const token = generateToken()
@@ -199,11 +200,11 @@ export default async function handler(req, res) {
 
       if (error) {
         console.error('Resend invite error:', error)
-        return res.status(500).json({ error: 'Failed to send invite email', message: error.message })
+        return sendJson(res, 500, { error: 'Failed to send invite email', message: error.message })
       }
     }
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       inviteId: invite.id,
       expiresAt: invite.expiresAt,
       recipientEmail: trimmedRecipient || null,
@@ -214,6 +215,6 @@ export default async function handler(req, res) {
     })
   } catch (err) {
     console.error('forms-invite error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

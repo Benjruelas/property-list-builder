@@ -1,4 +1,5 @@
 import { requireAuth } from './_lib/apiAuth.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   getInbox,
   markNotificationsRead,
@@ -24,22 +25,22 @@ export default async function handler(req, res) {
 
   if (!isNotificationStoreAvailable()) {
     return req.method === 'GET'
-      ? res.status(200).json({ notifications: [], unreadCount: 0 })
-      : res.status(503).json({ error: 'Storage unavailable' })
+      ? sendJson(res, 200, { notifications: [], unreadCount: 0 })
+      : sendJson(res, 503, { error: 'Storage unavailable' })
   }
 
   const storeReady = await ensureNotificationStoreReady()
   if (!storeReady) {
     return req.method === 'GET'
-      ? res.status(200).json({ notifications: [], unreadCount: 0 })
-      : res.status(503).json({ error: 'Storage unavailable' })
+      ? sendJson(res, 200, { notifications: [], unreadCount: 0 })
+      : sendJson(res, 503, { error: 'Storage unavailable' })
   }
 
   try {
     if (req.method === 'GET') {
       const notifications = await getInbox(user.uid)
       const unreadCount = await getUnreadCount(user.uid)
-      return res.status(200).json({ notifications, unreadCount })
+      return sendJson(res, 200, { notifications, unreadCount })
     }
 
     if (req.method === 'PATCH') {
@@ -47,12 +48,12 @@ export default async function handler(req, res) {
       const ids = body.markAllRead ? null : (Array.isArray(body.ids) ? body.ids : [])
       const notifications = await markNotificationsRead(user.uid, ids)
       const unreadCount = notifications.filter((n) => !n.read).length
-      return res.status(200).json({ notifications, unreadCount })
+      return sendJson(res, 200, { notifications, unreadCount })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('notifications API error', err)
-    return res.status(500).json({ error: 'Internal server error' })
+    return sendJson(res, 500, { error: 'Internal server error' })
   }
 }

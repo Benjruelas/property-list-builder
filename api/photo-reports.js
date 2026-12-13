@@ -13,6 +13,7 @@ import { resolveSenderBranding } from './_lib/senderBranding.js'
 import { reportPdfContentChanged } from './_lib/reportPdfMeta.js'
 import { deleteReportInvitesForReport } from './_lib/reportInvites.js'
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3'
+import { sendJson } from './_lib/sendJson.js'
 
 function buildReportFromBody(body, user, existing = null) {
   const now = new Date().toISOString()
@@ -94,17 +95,17 @@ export default async function handler(req, res) {
 
       if (pdfKey) {
         const key = String(pdfKey)
-        if (!key.startsWith('report-pdfs/')) return res.status(400).json({ error: 'Malformed key' })
+        if (!key.startsWith('report-pdfs/')) return sendJson(res, 400, { error: 'Malformed key' })
         const all = await getAllPhotoReports()
         const report = all.find((r) => r.pdfKey === key)
         if (!report || !(await canAccessReport(user, report))) {
-          return res.status(403).json({ error: 'Forbidden' })
+          return sendJson(res, 403, { error: 'Forbidden' })
         }
         // ?format=url → presigned R2 URL so the client downloads directly
         // instead of proxying PDF bytes through the function.
         if (req.query.format === 'url' && presignedPhotosEnabled()) {
           const url = await createPresignedGetUrl(key, 3600)
-          return res.status(200).json({ url })
+          return sendJson(res, 200, { url })
         }
         const r = await s3().send(new GetObjectCommand({
           Bucket: process.env.R2_BUCKET_NAME,
@@ -127,8 +128,8 @@ export default async function handler(req, res) {
 
       if (reportId) {
         const r = reports.find((x) => x.id === reportId)
-        if (!r) return res.status(404).json({ error: 'Report not found' })
-        return res.status(200).json({ report: r })
+        if (!r) return sendJson(res, 404, { error: 'Report not found' })
+        return sendJson(res, 200, { report: r })
       }
 
       if (leadId) {
@@ -139,16 +140,16 @@ export default async function handler(req, res) {
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(reports, req.query || {})
       if (page.paginated) {
-        return res.status(200).json({ reports: page.items, nextCursor: page.nextCursor })
+        return sendJson(res, 200, { reports: page.items, nextCursor: page.nextCursor })
       }
-      return res.status(200).json({ reports })
+      return sendJson(res, 200, { reports })
     }
 
     const body = req.body || {}
 
     if (req.method === 'POST') {
       const { lead } = await getLeadWithAccess(user, body.leadId)
-      if (!lead) return res.status(404).json({ error: 'Lead not found' })
+      if (!lead) return sendJson(res, 404, { error: 'Lead not found' })
 
       let seed = body
       const templateId = body.templateId || body.fromTemplate
@@ -180,32 +181,32 @@ export default async function handler(req, res) {
           createdByEmail: user.email || branding.senderEmail || '',
         }, user)
       } catch (e) {
-        return res.status(400).json({ error: e.message })
+        return sendJson(res, 400, { error: e.message })
       }
 
       const all = await getAllPhotoReports()
       all.push(report)
       await saveAllPhotoReports(all)
-      return res.status(201).json({ report })
+      return sendJson(res, 201, { report })
     }
 
     if (req.method === 'PATCH') {
       const { reportId } = body
-      if (!reportId) return res.status(400).json({ error: 'reportId is required' })
+      if (!reportId) return sendJson(res, 400, { error: 'reportId is required' })
 
       const { report, index, all } = await getPhotoReportById(reportId)
       if (!report || !(await canAccessReport(user, report))) {
-        return res.status(404).json({ error: 'Report not found' })
+        return sendJson(res, 404, { error: 'Report not found' })
       }
       if (report.ownerId !== user.uid) {
-        return res.status(403).json({ error: 'Only the report owner can edit' })
+        return sendJson(res, 403, { error: 'Only the report owner can edit' })
       }
 
       let updated
       try {
         updated = buildReportFromBody(body, user, report)
       } catch (e) {
-        return res.status(400).json({ error: e.message })
+        return sendJson(res, 400, { error: e.message })
       }
 
       // Drop cached PDF when content changes so the next download matches the HTML page.
@@ -214,27 +215,27 @@ export default async function handler(req, res) {
       }
 
       await updatePhotoReportAtIndex(all, index, updated)
-      return res.status(200).json({ report: updated })
+      return sendJson(res, 200, { report: updated })
     }
 
     if (req.method === 'DELETE') {
       const { reportId } = body
-      if (!reportId) return res.status(400).json({ error: 'reportId is required' })
+      if (!reportId) return sendJson(res, 400, { error: 'reportId is required' })
 
       const { report, index, all } = await getPhotoReportById(reportId)
       if (!report || report.ownerId !== user.uid) {
-        return res.status(404).json({ error: 'Report not found' })
+        return sendJson(res, 404, { error: 'Report not found' })
       }
 
       const next = all.filter((_, i) => i !== index)
       await saveAllPhotoReports(next)
       await deleteReportInvitesForReport(report.id)
-      return res.status(200).json({ message: 'Deleted' })
+      return sendJson(res, 200, { message: 'Deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('photo-reports error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

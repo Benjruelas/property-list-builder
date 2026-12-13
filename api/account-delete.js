@@ -10,6 +10,7 @@ import { authenticate } from './_lib/auth.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { getAllTeams, saveAllTeams } from './_lib/teams.js'
 import { getFirebaseAdminAuth } from './_lib/firebaseAdmin.js'
+import { sendJson } from './_lib/sendJson.js'
 
 async function clearPushForUser(uid, email) {
   if (!kvAvailable || !kv) return
@@ -86,16 +87,16 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'DELETE') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'DELETE') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const { user } = await authenticate(req)
   if (!user?.uid) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
   if (String(body.confirm || '').trim().toUpperCase() !== 'DELETE') {
-    return res.status(400).json({ error: 'Send { "confirm": "DELETE" } to permanently delete this account.' })
+    return sendJson(res, 400, { error: 'Send { "confirm": "DELETE" } to permanently delete this account.' })
   }
 
   const uid = user.uid
@@ -120,7 +121,7 @@ export default async function handler(req, res) {
     } catch (e) {
       // Dev bypass / missing admin: still report data wipe; client may call Firebase deleteUser.
       if (uid === 'dev-local' || String(e?.message || '').includes('Firebase Admin not configured')) {
-        return res.status(200).json({
+        return sendJson(res, 200, {
           ok: true,
           authDeleted: false,
           warning: 'Server data cleared; sign out to finish (Auth admin unavailable).',
@@ -130,9 +131,9 @@ export default async function handler(req, res) {
       throw e
     }
 
-    return res.status(200).json({ ok: true, authDeleted: true, ...teamResult })
+    return sendJson(res, 200, { ok: true, authDeleted: true, ...teamResult })
   } catch (err) {
     console.error('[account-delete]', err)
-    return res.status(500).json({ error: err.message || 'Failed to delete account' })
+    return sendJson(res, 500, { error: err.message || 'Failed to delete account' })
   }
 }

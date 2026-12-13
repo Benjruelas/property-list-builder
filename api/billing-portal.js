@@ -4,6 +4,7 @@
 import Stripe from 'stripe'
 import { requireAuth } from './_lib/apiAuth.js'
 import { getBillingRecord } from './_lib/billingStore.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const stripeKey = process.env.STRIPE_SECRET_KEY
 const appOrigin = (process.env.APP_ORIGIN || 'https://app.knockscout.app').replace(/\/$/, '')
@@ -13,10 +14,10 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   if (!stripeKey) {
-    return res.status(503).json({ error: 'Stripe is not configured' })
+    return sendJson(res, 503, { error: 'Stripe is not configured' })
   }
 
   const user = await requireAuth(req, res)
@@ -24,7 +25,7 @@ export default async function handler(req, res) {
 
   const record = await getBillingRecord(user.uid)
   if (!record?.stripeCustomerId) {
-    return res.status(400).json({ error: 'No billing customer yet — subscribe to a plan first' })
+    return sendJson(res, 400, { error: 'No billing customer yet — subscribe to a plan first' })
   }
 
   try {
@@ -33,9 +34,9 @@ export default async function handler(req, res) {
       customer: record.stripeCustomerId,
       return_url: `${appOrigin}/?billing=portal`,
     })
-    return res.status(200).json({ url: session.url })
+    return sendJson(res, 200, { url: session.url })
   } catch (e) {
     console.error('billing-portal', e)
-    return res.status(500).json({ error: e.message || 'Portal failed' })
+    return sendJson(res, 500, { error: e.message || 'Portal failed' })
   }
 }

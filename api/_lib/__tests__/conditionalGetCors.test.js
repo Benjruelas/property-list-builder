@@ -13,10 +13,17 @@ describe('conditional GET keeps CORS headers WebKit can see', () => {
     const leads = readFileSync(new URL('../../leads.js', import.meta.url), 'utf8')
     const clientPipelines = readFileSync(new URL('../../../src/utils/pipelines.js', import.meta.url), 'utf8')
     const clientLeads = readFileSync(new URL('../../../src/utils/leads.js', import.meta.url), 'utf8')
-    for (const source of [pipelines, leads, clientPipelines, clientLeads]) {
+    for (const source of [pipelines, leads]) {
       expect(source).not.toContain('status(304)')
-      expect(source).not.toContain('If-None-Match')
+      expect(source).not.toMatch(/\.json\s*\(/)
+      expect(source).not.toMatch(/\.send\s*\(/)
       expect(source).not.toMatch(/setHeader\(\s*['"]ETag['"]/i)
+      expect(source).toContain('If-None-Match')
+      expect(source).toContain('sendJson(')
+    }
+    for (const source of [clientPipelines, clientLeads]) {
+      expect(source).not.toContain('status === 304')
+      expect(source).not.toContain('If-None-Match')
     }
     const dataVersion = readFileSync(new URL('../dataVersion.js', import.meta.url), 'utf8')
     expect(pipelines).toContain('applyAuthedJsonResponseHeaders')

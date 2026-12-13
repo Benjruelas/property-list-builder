@@ -4,6 +4,7 @@ import { fetchTagRegistry } from '../tags.js'
 import {
   endAuthSession,
   installAuthSessionFetch,
+  isCacheablePublicApi,
   settleInFlightApiFetches,
   isAppApiRequest,
   isIgnoredAuthSessionError,
@@ -68,6 +69,25 @@ describe('auth session fetch', () => {
     expect(headers.get('If-None-Match')).toBeNull()
     expect(headers.get('X-Data-Version')).toBe('4')
     expect(seen.init.cache).toBe('no-store')
+  })
+
+  it('leaves cacheable tile and parcel reads alone', async () => {
+    expect(isCacheablePublicApi('/api/tiles/14/1/2')).toBe(true)
+    expect(isCacheablePublicApi('/api/parcel-bbox?z=14')).toBe(true)
+    expect(isCacheablePublicApi('/api/parcel?lat=1&lng=2')).toBe(true)
+    expect(isCacheablePublicApi('/api/pipelines')).toBe(false)
+    let seen
+    globalThis.fetch = async (input, init) => {
+      seen = { input, init }
+      return new Response('{}', { status: 200 })
+    }
+    installAuthSessionFetch()
+    await globalThis.fetch('/api/parcel-bbox?z=14', {
+      cache: 'force-cache',
+      headers: { 'If-None-Match': '"tile"' },
+    })
+    expect(seen.init.cache).toBe('force-cache')
+    expect(new Headers(seen.init.headers).get('If-None-Match')).toBe('"tile"')
   })
 
   it('turns a WebKit access-control failure during sign-out into 401', async () => {

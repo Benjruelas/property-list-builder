@@ -7,6 +7,7 @@
 
 import { authenticate } from './_lib/auth.js'
 import { getAllTeams } from './_lib/teams.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   upsertLivePathSession,
   clearLivePathSession,
@@ -37,31 +38,31 @@ export default async function handler(req, res) {
 
   const { user } = await authenticate(req)
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   try {
     if (req.method === 'GET') {
       const allTeams = await getAllTeams()
       const sessions = await listLivePathSessionsForAdmin(allTeams, user.uid)
-      return res.status(200).json({ sessions, ttlSec: LIVE_PATH_TTL_SEC })
+      return sendJson(res, 200, { sessions, ttlSec: LIVE_PATH_TTL_SEC })
     }
 
     if (req.method === 'POST') {
       const body = req.body || {}
       const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : ''
-      if (!teamId) return res.status(400).json({ error: 'teamId is required' })
+      if (!teamId) return sendJson(res, 400, { error: 'teamId is required' })
 
       const allTeams = await getAllTeams()
       const team = findTeam(allTeams, teamId)
       if (!team || !isTeamMember(team, user.uid)) {
-        return res.status(403).json({ error: 'Not a member of this team' })
+        return sendJson(res, 403, { error: 'Not a member of this team' })
       }
 
       const member = memberRecord(team, user.uid)
       const features = resolveMemberFeatures(member, team, user.uid)
       if (!memberCanUseFeature(features, 'paths')) {
-        return res.status(403).json({ error: 'Paths feature is disabled for this member' })
+        return sendJson(res, 403, { error: 'Paths feature is disabled for this member' })
       }
 
       const session = await upsertLivePathSession(teamId, user.uid, {
@@ -71,8 +72,8 @@ export default async function handler(req, res) {
         email: user.email || body.email || '',
         name: body.name || user.name || '',
       })
-      if (!session) return res.status(400).json({ error: 'Invalid live path payload' })
-      return res.status(200).json({ session, ttlSec: LIVE_PATH_TTL_SEC })
+      if (!session) return sendJson(res, 400, { error: 'Invalid live path payload' })
+      return sendJson(res, 200, { session, ttlSec: LIVE_PATH_TTL_SEC })
     }
 
     if (req.method === 'DELETE') {
@@ -81,21 +82,21 @@ export default async function handler(req, res) {
         (typeof body.teamId === 'string' && body.teamId.trim()) ||
         (typeof req.query?.teamId === 'string' && req.query.teamId.trim()) ||
         ''
-      if (!teamId) return res.status(400).json({ error: 'teamId is required' })
+      if (!teamId) return sendJson(res, 400, { error: 'teamId is required' })
 
       const allTeams = await getAllTeams()
       const team = findTeam(allTeams, teamId)
       if (!team || !isTeamMember(team, user.uid)) {
-        return res.status(403).json({ error: 'Not a member of this team' })
+        return sendJson(res, 403, { error: 'Not a member of this team' })
       }
 
       await clearLivePathSession(teamId, user.uid)
-      return res.status(200).json({ ok: true })
+      return sendJson(res, 200, { ok: true })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('[team-live-paths]', err)
-    return res.status(500).json({ error: err.message || 'Server error' })
+    return sendJson(res, 500, { error: err.message || 'Server error' })
   }
 }

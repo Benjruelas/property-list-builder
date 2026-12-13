@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { endAuthSession, resetAuthSessionForTests } from '../authSession.js'
 import { fetchLeads, resetLeadsListEtag } from '../leads.js'
 import { fetchPipelines, resetPipelinesListEtag } from '../pipelines.js'
 
@@ -8,6 +9,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch
   resetPipelinesListEtag()
   resetLeadsListEtag()
+  resetAuthSessionForTests()
 })
 
 function jsonResponse(body, { version } = {}) {
@@ -43,6 +45,42 @@ describe('versioned poll', () => {
     expect(calls[2].init.headers['If-None-Match']).toBeUndefined()
     expect(calls[3].init.headers['X-Data-Version']).toBe('8')
     expect(calls[3].init.cache).toBe('no-store')
+  })
+
+  it('drops an aborted or unauthorized pipelines read instead of throwing', async () => {
+    const signal = { aborted: true }
+    globalThis.fetch = async () => { throw new Error('should not be called') }
+    await expect(fetchPipelines(async () => 'token', { signal })).resolves.toEqual([])
+    await expect(fetchLeads(async () => 'token', { signal })).resolves.toEqual([])
+
+    globalThis.fetch = async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError')
+    }
+    await expect(fetchPipelines(async () => 'token')).resolves.toEqual([])
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 401,
+      headers: { get: () => null },
+      json: async () => ({ error: 'Unauthorized' }),
+    })
+    await expect(fetchPipelines(async () => 'token')).resolves.toEqual([])
+    await expect(fetchLeads(async () => 'token')).resolves.toEqual([])
+  })
+
+  it('does not send pipelines after the token is cleared during getToken', async () => {
+    let calls = 0
+    globalThis.fetch = async () => {
+      calls += 1
+      return jsonResponse({ pipelines: [{ id: 'p1' }] })
+    }
+    let release
+    const pendingToken = new Promise((resolve) => { release = resolve })
+    const pending = fetchPipelines(() => pendingToken)
+    endAuthSession()
+    release('still-a-token')
+    await expect(pending).resolves.toEqual([])
+    expect(calls).toBe(0)
   })
 
   it('treats a 200 notModified body as unchanged', async () => {

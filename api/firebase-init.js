@@ -4,6 +4,7 @@
  */
 
 import { resolveAuthDomain } from './_lib/resolveAuthDomain.js'
+import { sendJson } from './_lib/sendJson.js'
 
 export default function handler(req, res) {
   const apiKey = process.env.VITE_FIREBASE_API_KEY || ''
@@ -11,7 +12,7 @@ export default function handler(req, res) {
 
   res.setHeader('Content-Type', 'application/json')
   res.setHeader('Cache-Control', 'no-store')
-  res.status(200).json({
+  sendJson(res, 200, {
     apiKey,
     authDomain
   })

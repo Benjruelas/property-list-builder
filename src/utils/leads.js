@@ -421,9 +421,14 @@ export function collectLeadsNeedingPhotoHydrate(
   return ids
 }
 
-export async function fetchLeads(getToken, { view = 'list' } = {}) {
+function leadsRequestAborted(error, signal) {
+  return signal?.aborted || shouldIgnoreBootLoadError(error)
+}
+
+export async function fetchLeads(getToken, { view = 'list', signal } = {}) {
+  if (shouldIgnoreBootLoadError() || signal?.aborted) return loadLocalLeads()
   const token = await getToken()
-  if (!token) return loadLocalLeads()
+  if (isAuthSessionSignedOut() || signal?.aborted || !token) return loadLocalLeads()
   const headers = { Authorization: `Bearer ${token}` }
   if (leadsListVersion) headers['X-Data-Version'] = leadsListVersion
   const query = view ? `?view=${encodeURIComponent(view)}` : ''
@@ -433,13 +438,13 @@ export async function fetchLeads(getToken, { view = 'list' } = {}) {
       method: 'GET',
       headers,
       cache: 'no-store',
+      signal,
     })
   } catch (error) {
-    if (shouldIgnoreBootLoadError(error)) return loadLocalLeads()
+    if (leadsRequestAborted(error, signal)) return loadLocalLeads()
     throw error
   }
-  if (shouldIgnoreBootLoadError()) return loadLocalLeads()
-  if (res.status === 304) return { notModified: true }
+  if (leadsRequestAborted(null, signal) || res.status === 401) return loadLocalLeads()
   if (!res.ok) throw new Error('Failed to fetch leads')
   const version = res.headers.get('X-Data-Version')
   if (version) leadsListVersion = version.trim()

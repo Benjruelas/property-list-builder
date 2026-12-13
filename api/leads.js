@@ -41,6 +41,7 @@ import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { beginIdempotent, finishIdempotent } from './_lib/idempotency.js'
 import { planStatusAutoTasks } from './_lib/statusAutoTasks.js'
 import { createTasksFromAutoTaskPlan } from './_lib/createStatusAutoTasks.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * User-scoped leads CRM with team sharing v2. Firebase Bearer auth.
@@ -149,23 +150,23 @@ async function logLeadActivity(type, lead, user, summary, { audience, delta = 1,
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Data-Version, Idempotency-Key')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Data-Version, If-None-Match, Idempotency-Key')
   applyAuthedJsonResponseHeaders(res)
 
   if (req.method === 'OPTIONS') return res.status(200).end()
 
-  const { user } = await authenticate(req)
-
-  if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
-  }
-
-  const { method, body = {} } = req
-  const query = req.query || {}
-
   try {
-    // A standard ETag lets Vercel's edge rewrite a matching conditional
-    // request into a 304 with no Access-Control-Allow-Origin. The version is
+    const { user } = await authenticate(req)
+
+    if (!user) {
+      return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    }
+
+    const { method, body = {} } = req
+    const query = req.query || {}
+
+    // res.json() hashes the body into an ETag and answers If-None-Match with
+    // a 304 that drops Access-Control-Allow-Origin. The version is
     // X-Data-Version, and a match is still HTTP 200.
     const singleLeadIdEarly = String(query.leadId || '').trim()
     if (method === 'GET' && !singleLeadIdEarly) {
@@ -185,9 +186,9 @@ export default async function handler(req, res) {
       const singleLeadId = String(query.leadId || '').trim()
       if (singleLeadId) {
         const lead = leads.find((l) => l.id === singleLeadId)
-        if (!lead) return res.status(404).json({ error: 'Lead not found' })
+        if (!lead) return sendJson(res, 404, { error: 'Lead not found' })
         await stampDataVersion(res, DATAVER_LEADS, user.uid)
-        return res.status(200).json({ lead })
+        return sendJson(res, 200, { lead })
       }
 
       const useListView = flags.LEADS_LIST_VIEW() && query.view === 'list'
@@ -201,9 +202,9 @@ export default async function handler(req, res) {
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(payload, query)
       if (page.paginated) {
-        return res.status(200).json({ leads: page.items, nextCursor: page.nextCursor })
+        return sendJson(res, 200, { leads: page.items, nextCursor: page.nextCursor })
       }
-      return res.status(200).json({ leads: payload })
+      return sendJson(res, 200, { leads: payload })
     }
 
     if (method === 'POST') {
@@ -223,7 +224,7 @@ export default async function handler(req, res) {
           statusRegistry: leadStatusRegistry,
         })
       } catch (e) {
-        return res.status(400).json({ error: e.message })
+        return sendJson(res, 400, { error: e.message })
       }
 
       const all = await getAllLeads()
@@ -231,7 +232,7 @@ export default async function handler(req, res) {
         const conflict = all.find((l) => sameParcelId(l.parcelId, lead.parcelId))
         const canSee = conflict && getResourceAccess(conflict, user, ctx) !== null
         if (canSee || conflict?.ownerId === user.uid) {
-          return res.status(409).json({ error: 'A lead already exists for this parcel' })
+          return sendJson(res, 409, { error: 'A lead already exists for this parcel' })
         }
       }
 
@@ -258,23 +259,23 @@ export default async function handler(req, res) {
 
       const createdBody = { lead }
       await finishIdempotent(idem.key, 201, createdBody)
-      return res.status(201).json(createdBody)
+      return sendJson(res, 201, createdBody)
     }
 
     if (method === 'PATCH') {
       const { leadId, action } = body
-      if (!leadId) return res.status(400).json({ error: 'leadId is required' })
+      if (!leadId) return sendJson(res, 400, { error: 'leadId is required' })
       const idem = await beginIdempotent(req, res, 'leads')
       if (idem.replay) return
 
       const all = await getAllLeads()
       const idx = all.findIndex((l) => l.id === leadId)
-      if (idx === -1) return res.status(404).json({ error: 'Lead not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Lead not found' })
 
       const existing = all[idx]
       const access = getResourceAccess(existing, user, ctx)
       if (!canEdit(access)) {
-        return res.status(403).json({ error: 'No access to edit this lead' })
+        return sendJson(res, 403, { error: 'No access to edit this lead' })
       }
 
       if (action === 'append-activity') {
@@ -283,7 +284,7 @@ export default async function handler(req, res) {
         try {
           entry = normalizeActivityEntry(body.entry, user, now)
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
         const activities = [...(existing.activity || []), entry]
         const lead = {
@@ -300,11 +301,11 @@ export default async function handler(req, res) {
           next[at] = lead
           return next
         }, { changedResources: [{ resource: lead, prevResource: existing }] })
-        return res.status(200).json({ lead })
+        return sendJson(res, 200, { lead })
       }
 
       if (leadSharingPatchChanges(existing, body) && !canChangeVisibility(access)) {
-        return res.status(403).json({ error: 'Only the lead owner can change sharing' })
+        return sendJson(res, 403, { error: 'Only the lead owner can change sharing' })
       }
 
       const tagRegistry = (body.tagIds !== undefined || body.tagMeta !== undefined)
@@ -321,7 +322,7 @@ export default async function handler(req, res) {
           statusRegistry: leadStatusRegistry,
         })
       } catch (e) {
-        return res.status(400).json({ error: e.message })
+        return sendJson(res, 400, { error: e.message })
       }
 
       if (!canChangeVisibility(access)) {
@@ -335,7 +336,7 @@ export default async function handler(req, res) {
       if (lead.parcelId && all.some((l, i) => i !== idx && sameParcelId(l.parcelId, lead.parcelId))) {
         const conflict = all.find((l, i) => i !== idx && sameParcelId(l.parcelId, lead.parcelId))
         if (conflict && (getResourceAccess(conflict, user, ctx) !== null || conflict.ownerId === user.uid)) {
-          return res.status(409).json({ error: 'A lead already exists for this parcel' })
+          return sendJson(res, 409, { error: 'A lead already exists for this parcel' })
         }
       }
 
@@ -386,12 +387,12 @@ export default async function handler(req, res) {
 
       const patchedBody = { lead }
       await finishIdempotent(idem.key, 200, patchedBody)
-      return res.status(200).json(patchedBody)
+      return sendJson(res, 200, patchedBody)
     }
 
     if (method === 'DELETE') {
       const { leadId } = body
-      if (!leadId) return res.status(400).json({ error: 'leadId is required' })
+      if (!leadId) return sendJson(res, 400, { error: 'leadId is required' })
       const idem = await beginIdempotent(req, res, 'leads')
       if (idem.replay) return
 
@@ -407,11 +408,11 @@ export default async function handler(req, res) {
         candidate = found.lead
       }
 
-      if (!candidate) return res.status(404).json({ error: 'Lead not found' })
+      if (!candidate) return sendJson(res, 404, { error: 'Lead not found' })
       candidate = withRepairedLeadOwnership(candidate, user)
       const access = getResourceAccess(candidate, user, ctx)
       if (!canDelete(access)) {
-        return res.status(403).json({ error: 'Only the lead owner can delete this lead' })
+        return sendJson(res, 403, { error: 'Only the lead owner can delete this lead' })
       }
 
       const removed = candidate
@@ -436,13 +437,13 @@ export default async function handler(req, res) {
 
       const deletedBody = { message: 'Lead deleted' }
       await finishIdempotent(idem.key, 200, deletedBody)
-      return res.status(200).json(deletedBody)
+      return sendJson(res, 200, deletedBody)
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('leads API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

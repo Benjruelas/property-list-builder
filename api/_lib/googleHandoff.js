@@ -6,6 +6,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
 import { kv, kvAvailable } from './kvBootstrap.js'
 import { getAppOrigin } from './firebaseAdmin.js'
+import { sendJson } from './sendJson.js'
 
 export const HANDOFF_TTL_SEC = 5 * 60
 export const MAX_AUTH_AGE_SEC = 5 * 60
@@ -109,7 +110,7 @@ export async function resolveGoogleOAuthWebClientId() {
     const res = await fetch(
       `https://www.googleapis.com/identitytoolkit/v3/relyingparty/getProjectConfig?key=${encodeURIComponent(apiKey)}`,
     )
-    const data = await res.json().catch(() => ({}))
+    const data = await sendJson(res, res.statusCode || 200, ).catch(() => ({}))
     if (data?.clientId) {
       cachedClientId = String(data.clientId).trim()
       return cachedClientId
@@ -179,7 +180,7 @@ export async function exchangeGoogleAuthCode({ code, redirectUri, codeVerifier }
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body,
   })
-  const data = await res.json().catch(() => ({}))
+  const data = await sendJson(res, res.statusCode || 200, ).catch(() => ({}))
   if (!res.ok) {
     const err = new Error(data.error_description || data.error || 'Google token exchange failed')
     err.code = data.error || 'token_exchange_failed'

@@ -41,6 +41,7 @@ import {
   normalizeAutoTaskFiredStatusIds,
 } from './_lib/statusAutoTasks.js'
 import { createTasksFromAutoTaskPlan } from './_lib/createStatusAutoTasks.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function
@@ -265,25 +266,25 @@ async function runPipelineActivityLog({
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Data-Version')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Data-Version, If-None-Match')
   applyAuthedJsonResponseHeaders(res)
 
   if (req.method === 'OPTIONS') return res.status(200).end()
 
-  const { user, allowDevBypass, idToken } = await authenticate(req)
-
-  if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
-  }
-
-  const { method, body = {} } = req
-
   try {
+    const { user, allowDevBypass, idToken } = await authenticate(req)
+
+    if (!user) {
+      return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    }
+
+    const { method, body = {} } = req
+
     if (method === 'GET') {
-      // A standard ETag lets Vercel's edge rewrite a matching conditional
-      // request into a 304 with no Access-Control-Allow-Origin. WebKit reports
-      // that as "Fetch API cannot load …/api/pipelines due to access control
-      // checks." The version is X-Data-Version, and a match is still HTTP 200.
+      // res.json() hashes the body into an ETag and answers If-None-Match with
+      // a 304 that drops Access-Control-Allow-Origin. WebKit reports that as
+      // "Fetch API cannot load …/api/pipelines due to access control checks."
+      // The version is X-Data-Version, and a match is still HTTP 200.
       if (await replyIfClientHasCurrentVersion(res, req, DATAVER_PIPELINES, user.uid)) return
       const [allTeams, userAppSettings] = await Promise.all([
         getAllTeams(),
@@ -316,9 +317,9 @@ export default async function handler(req, res) {
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(pipelines, req.query || {})
       if (page.paginated) {
-        return res.status(200).json({ pipelines: page.items, nextCursor: page.nextCursor })
+        return sendJson(res, 200, { pipelines: page.items, nextCursor: page.nextCursor })
       }
-      return res.status(200).json({ pipelines })
+      return sendJson(res, 200, { pipelines })
     }
 
     if (method === 'POST') {
@@ -336,7 +337,7 @@ export default async function handler(req, res) {
       )
       const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
       if (existingCanonical) {
-        return res.status(200).json({
+        return sendJson(res, 200, {
           pipeline: seeDealAmounts ? existingCanonical : redactPipelineAmounts(existingCanonical),
         })
       }
@@ -348,7 +349,7 @@ export default async function handler(req, res) {
       for (const deal of dealsArr) {
         const coerced = coerceDealStatus(deal?.status, allowedStatusIds, fallbackStatus)
         if (coerced == null) {
-          return res.status(400).json({ error: 'Invalid deal status' })
+          return sendJson(res, 400, { error: 'Invalid deal status' })
         }
         const nextDeal = { ...deal, status: coerced }
         normalizedDeals.push(seeDealAmounts ? nextDeal : keepStoredDealFinances(nextDeal, null))
@@ -378,7 +379,7 @@ export default async function handler(req, res) {
         const arr = Array.isArray(body.sharedWith) ? body.sharedWith : []
         const emails = arr.map((e) => (e && String(e).trim()).toLowerCase()).filter(Boolean)
         const uniqueEmails = [...new Set(emails)]
-        if (uniqueEmails.length > 50) return res.status(400).json({ error: 'Maximum 50 share emails allowed' })
+        if (uniqueEmails.length > 50) return sendJson(res, 400, { error: 'Maximum 50 share emails allowed' })
         newPipeline.sharedWith = uniqueEmails
       }
 
@@ -387,12 +388,12 @@ export default async function handler(req, res) {
         const unique = [...new Set(arr.filter(Boolean))]
         for (const tid of unique) {
           const team = ctx.teamsIndex[tid]
-          if (!team) return res.status(400).json({ error: `Team not found: ${tid}` })
+          if (!team) return sendJson(res, 400, { error: `Team not found: ${tid}` })
           const isMember =
             team.ownerId === user.uid ||
             (Array.isArray(team.members) && team.members.some((m) => m.uid === user.uid))
           if (!isMember) {
-            return res.status(403).json({ error: 'You must be a member of each team you share with' })
+            return sendJson(res, 403, { error: 'You must be a member of each team you share with' })
           }
         }
         newPipeline.teamShares = unique
@@ -406,7 +407,7 @@ export default async function handler(req, res) {
           newPipeline.sharedMemberUids = patched.sharedMemberUids
           if (patched.teamShares?.length) newPipeline.teamShares = patched.teamShares
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
@@ -430,14 +431,14 @@ export default async function handler(req, res) {
         console.warn('pipeline create share notify', e.message)
       }
 
-      return res.status(201).json({
+      return sendJson(res, 201, {
         pipeline: seeDealAmounts ? newPipeline : redactPipelineAmounts(newPipeline),
       })
     }
 
     if (method === 'PATCH') {
       const { pipelineId, title, columns, deals, sharedWith, teamShares } = body
-      if (!pipelineId) return res.status(400).json({ error: 'pipelineId is required' })
+      if (!pipelineId) return sendJson(res, 400, { error: 'pipelineId is required' })
 
       const [all, allTeams, userAppSettings] = await Promise.all([
         getAllPipelines(),
@@ -445,7 +446,7 @@ export default async function handler(req, res) {
         loadUserAppSettings(user.uid),
       ])
       const idx = all.findIndex((p) => p.id === pipelineId)
-      if (idx === -1) return res.status(404).json({ error: 'Pipeline not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Pipeline not found' })
 
       const pipeline = normalizePipelineDeals(all[idx])
       const prevDealsSnapshot = JSON.parse(JSON.stringify(pipeline.deals || []))
@@ -466,20 +467,20 @@ export default async function handler(req, res) {
       const allowedDealStatusIds = resolveAllowedDealStatusIds(ctx, userAppSettings)
 
       if (!canEdit(access)) {
-        return res.status(403).json({ error: 'Only the pipeline owner or collaborators can update this pipeline' })
+        return sendJson(res, 403, { error: 'Only the pipeline owner or collaborators can update this pipeline' })
       }
       if (pipeline.canonicalType === 'deals' &&
           (title !== undefined || columns !== undefined || sharedWith !== undefined ||
            teamShares !== undefined || body.visibility !== undefined || body.sharedMemberUids !== undefined)) {
-        return res.status(403).json({ error: 'Deal pipe structure is managed in Settings' })
+        return sendJson(res, 403, { error: 'Deal pipe structure is managed in Settings' })
       }
 
       if (!canManageMeta) {
         if (title !== undefined || columns !== undefined || sharedWith !== undefined || teamShares !== undefined || body.visibility !== undefined || body.sharedMemberUids !== undefined) {
-          return res.status(403).json({ error: pipeIsTeam ? 'Only team admins can change team Pipe settings' : 'Only the pipeline owner can change title, columns, or sharing' })
+          return sendJson(res, 403, { error: pipeIsTeam ? 'Only team admins can change team Pipe settings' : 'Only the pipeline owner can change title, columns, or sharing' })
         }
         if (deals === undefined) {
-          return res.status(400).json({ error: 'No permitted updates' })
+          return sendJson(res, 400, { error: 'No permitted updates' })
         }
       }
 
@@ -536,14 +537,14 @@ export default async function handler(req, res) {
           }
           pipeline.deals = normalizedDeals
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
       if (sharedWith !== undefined && canManageMeta) {
         const arr = Array.isArray(sharedWith) ? sharedWith : []
         const emails = arr.map((e) => (e && String(e).trim()).toLowerCase()).filter(Boolean)
         const uniqueEmails = [...new Set(emails)]
-        if (uniqueEmails.length > 50) return res.status(400).json({ error: 'Maximum 50 share emails allowed' })
+        if (uniqueEmails.length > 50) return sendJson(res, 400, { error: 'Maximum 50 share emails allowed' })
         if (uniqueEmails.length > 0) {
           const knownEmails = new Set()
           all.forEach((p) => {
@@ -567,7 +568,7 @@ export default async function handler(req, res) {
           if (!allowDevBypass || !isDevBypassToken(idToken)) {
             const unknown = uniqueEmails.filter((e) => !knownEmails.has(e))
             if (unknown.length > 0) {
-              return res.status(400).json({ error: `No user found with email: ${unknown[0]}` })
+              return sendJson(res, 400, { error: `No user found with email: ${unknown[0]}` })
             }
           }
         }
@@ -580,12 +581,12 @@ export default async function handler(req, res) {
         const unique = [...new Set(arr.filter(Boolean))]
         for (const tid of unique) {
           const team = teamsIndex[tid]
-          if (!team) return res.status(400).json({ error: `Team not found: ${tid}` })
+          if (!team) return sendJson(res, 400, { error: `Team not found: ${tid}` })
           const isMember =
             team.ownerId === user.uid ||
             (Array.isArray(team.members) && team.members.some((m) => m.uid === user.uid))
           if (!isMember) {
-            return res.status(403).json({ error: 'You must be a member of each team you share with' })
+            return sendJson(res, 403, { error: 'You must be a member of each team you share with' })
           }
         }
         pipeline.teamShares = unique
@@ -607,7 +608,7 @@ export default async function handler(req, res) {
             ]
           }
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
@@ -683,28 +684,28 @@ export default async function handler(req, res) {
         columns: statusesToColumns(effectiveStatuses || DEFAULT_DEAL_STATUSES),
         title: pipeline.canonicalType === 'deals' ? 'Deals' : pipeline.title,
       }
-      return res.status(200).json({
+      return sendJson(res, 200, {
         pipeline: seeDealAmounts ? presented : redactPipelineAmounts(presented),
       })
     }
 
     if (method === 'DELETE') {
       const { pipelineId } = body
-      if (!pipelineId) return res.status(400).json({ error: 'pipelineId is required' })
+      if (!pipelineId) return sendJson(res, 400, { error: 'pipelineId is required' })
 
       const [all, allTeams] = await Promise.all([getAllPipelines(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((p) => p.id === pipelineId)
-      if (idx === -1) return res.status(404).json({ error: 'Pipeline not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Pipeline not found' })
       if (all[idx].canonicalType === 'deals') {
-        return res.status(403).json({ error: 'The canonical Deal pipe cannot be deleted' })
+        return sendJson(res, 403, { error: 'The canonical Deal pipe cannot be deleted' })
       }
       if (all[idx].isTeamPipe) {
-        return res.status(403).json({ error: 'Team Pipe cannot be deleted' })
+        return sendJson(res, 403, { error: 'Team Pipe cannot be deleted' })
       }
       const access = getResourceAccess(all[idx], user, ctx)
       if (!canDelete(access)) {
-        return res.status(403).json({ error: 'Only the pipeline owner can delete this pipeline' })
+        return sendJson(res, 403, { error: 'Only the pipeline owner can delete this pipeline' })
       }
       const removed = all[idx]
       await mutatePipelines((current) => current.filter((p) => p.id !== pipelineId), {
@@ -712,13 +713,13 @@ export default async function handler(req, res) {
       })
       const { removePipelineIndex } = await import('./_lib/pipelineRepo.js')
       await removePipelineIndex(pipelineId)
-      return res.status(200).json({ message: 'Pipeline deleted' })
+      return sendJson(res, 200, { message: 'Pipeline deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('pipelines API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

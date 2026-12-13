@@ -21,6 +21,7 @@ import { mutateLeads } from './_lib/leadStore.js'
 import { mutatePipelines } from './_lib/pipelineStoreFull.js'
 import { toPublicGoogleBusinessProfile } from './_lib/googleBusinessProfile.js'
 import { redactDealPayload, viewerCanSeeDealAmounts } from './_lib/dealAmountVisibility.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function stripSecretsForClient(data, { canSeeDealAmounts = true } = {}) {
   if (!data || typeof data !== 'object') return data || {}
@@ -71,7 +72,7 @@ export default async function handler(req, res) {
   const { user } = await authenticate(req)
 
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   try {
@@ -80,7 +81,7 @@ export default async function handler(req, res) {
       const version = Number(data?.__version) || 0
       const team = userHasTeamMembership(await getAllTeams(), user.uid)
       const canSeeDealAmounts = viewerCanSeeDealAmounts(team, user.uid)
-      return res.status(200).json({
+      return sendJson(res, 200, {
         data: stripSecretsForClient(data || {}, { canSeeDealAmounts }),
         version,
       })
@@ -154,7 +155,7 @@ export default async function handler(req, res) {
 
       const canSeeDealAmounts = viewerCanSeeDealAmounts(membership, user.uid)
       if (result.conflict) {
-        return res.status(409).json({
+        return sendJson(res, 409, {
           error: 'Version conflict',
           version: result.currentVersion,
           data: stripSecretsForClient(result.data, { canSeeDealAmounts }),
@@ -191,15 +192,15 @@ export default async function handler(req, res) {
         }))
       }
 
-      return res.status(200).json({
+      return sendJson(res, 200, {
         data: stripSecretsForClient(result.data, { canSeeDealAmounts }),
         version: result.currentVersion,
       })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('user-data API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

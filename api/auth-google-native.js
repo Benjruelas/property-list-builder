@@ -11,6 +11,7 @@
 
 import { applyCors } from './_lib/cors.js'
 import { rateLimit, clientIp } from './_lib/rateLimit.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   exchangeCustomTokenForSession,
   mintFirebaseCustomTokenForGoogleProfile,
@@ -39,25 +40,25 @@ export default async function handler(req, res) {
 
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST, OPTIONS')
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const ip = clientIp(req)
   const rl = await rateLimit({ key: `google-native:${ip}`, limit: 40, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter || 60))
-    return res.status(429).json({ error: 'Too many sign-in attempts. Try again later.' })
+    return sendJson(res, 429, { error: 'Too many sign-in attempts. Try again later.' })
   }
 
   const idToken = String(req.body?.idToken || '').trim()
   if (!idToken) {
-    return res.status(400).json({ error: 'idToken is required.' })
+    return sendJson(res, 400, { error: 'idToken is required.' })
   }
 
   try {
     const webClientId = await resolveGoogleOAuthWebClientId()
     if (!webClientId) {
-      return res.status(503).json({
+      return sendJson(res, 503, {
         error: 'Google sign-in is not configured. Set GOOGLE_OAUTH_WEB_CLIENT_ID.',
       })
     }
@@ -75,12 +76,12 @@ export default async function handler(req, res) {
     }
     if (!profile?.sub) {
       console.warn('[auth-google-native] id token verify failed', lastErr?.message || lastErr)
-      return res.status(401).json({ error: 'Invalid Google sign-in token.' })
+      return sendJson(res, 401, { error: 'Invalid Google sign-in token.' })
     }
 
     const { uid, customToken } = await mintFirebaseCustomTokenForGoogleProfile(profile)
     const session = await exchangeCustomTokenForSession(customToken)
-    return res.status(200).json({
+    return sendJson(res, 200, {
       ok: true,
       uid,
       customToken,
@@ -96,6 +97,6 @@ export default async function handler(req, res) {
     })
   } catch (err) {
     console.error('[auth-google-native]', err?.code || '', err?.message || err)
-    return res.status(500).json({ error: 'Unable to finish Google sign-in. Try again.' })
+    return sendJson(res, 500, { error: 'Unable to finish Google sign-in. Try again.' })
   }
 }

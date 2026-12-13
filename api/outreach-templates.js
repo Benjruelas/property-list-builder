@@ -11,6 +11,7 @@ import {
 } from './_lib/resourceContext.js'
 import { getAllOutreachTemplates, saveAllOutreachTemplates } from './_lib/outreachTemplateStore.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function normalizeChannel(v) {
   return v === 'text' ? 'text' : 'email'
@@ -56,33 +57,33 @@ export default async function handler(req, res) {
       const ctx = buildAccessContext(allTeams, user)
       let templates = filterVisibleResources(all, user, ctx)
       if (channel) templates = templates.filter((t) => normalizeChannel(t.channel) === channel)
-      return res.status(200).json({ templates })
+      return sendJson(res, 200, { templates })
     }
 
     if (method === 'POST') {
       if (!body.name || !String(body.name).trim()) {
-        return res.status(400).json({ error: 'Template name is required' })
+        return sendJson(res, 400, { error: 'Template name is required' })
       }
       const template = buildTemplateFromBody(body, user)
       const all = await getAllOutreachTemplates()
       all.push(template)
       await saveAllOutreachTemplates(all)
-      return res.status(201).json({ template })
+      return sendJson(res, 201, { template })
     }
 
     if (method === 'PATCH') {
       const { templateId } = body
-      if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+      if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
       const [all, allTeams] = await Promise.all([getAllOutreachTemplates(), getAllTeams()])
       const idx = all.findIndex((t) => t.id === templateId)
-      if (idx === -1) return res.status(404).json({ error: 'Template not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Template not found' })
 
       const existing = all[idx]
       const ctx = buildAccessContext(allTeams, user)
       const access = getResourceAccess(existing, user, ctx)
       if (!canEdit(access)) {
-        return res.status(403).json({ error: 'You do not have access to edit this template' })
+        return sendJson(res, 403, { error: 'You do not have access to edit this template' })
       }
 
       const updated = buildTemplateFromBody(body, user, existing)
@@ -95,34 +96,34 @@ export default async function handler(req, res) {
           updated.sharedMemberUids = patched.sharedMemberUids
           if (patched.teamShares?.length) updated.teamShares = patched.teamShares
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
       all[idx] = updated
       await saveAllOutreachTemplates(all)
-      return res.status(200).json({ template: updated })
+      return sendJson(res, 200, { template: updated })
     }
 
     if (method === 'DELETE') {
       const { templateId } = body
-      if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+      if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
       const [all, allTeams] = await Promise.all([getAllOutreachTemplates(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((t) => t.id === templateId)
-      if (idx === -1) return res.status(404).json({ error: 'Template not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Template not found' })
       const access = getResourceAccess(all[idx], user, ctx)
-      if (!canDelete(access)) return res.status(403).json({ error: 'Only the owner can delete this template' })
+      if (!canDelete(access)) return sendJson(res, 403, { error: 'Only the owner can delete this template' })
 
       all.splice(idx, 1)
       await saveAllOutreachTemplates(all)
-      return res.status(200).json({ message: 'Template deleted' })
+      return sendJson(res, 200, { message: 'Template deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('outreach-templates API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

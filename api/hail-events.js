@@ -1,5 +1,6 @@
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { sendJson } from './_lib/sendJson.js'
 
 const CACHE_TTL_MS = 90 * 24 * 60 * 60 * 1000
 const RESPONSE_CACHE_TTL_MS = 6 * 60 * 60 * 1000
@@ -502,13 +503,13 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   if (await enforceIpRateLimit(req, res, { name: 'hail-events', limit: 300, windowSec: 3600 })) return
 
   const { lat, lng, radius_miles, from_year } = req.query
   if (!lat || !lng) {
-    return res.status(400).json({ error: 'lat and lng required' })
+    return sendJson(res, 400, { error: 'lat and lng required' })
   }
 
   const latF = parseFloat(lat)
@@ -522,7 +523,7 @@ export default async function handler(req, res) {
     const cachedResponse = await getJsonFromR2(responseCacheKey, RESPONSE_CACHE_TTL_MS)
     if (cachedResponse) {
       res.setHeader('Cache-Control', 'public, max-age=3600')
-      return res.status(200).json(cachedResponse)
+      return sendJson(res, 200, cachedResponse)
     }
 
     let cells = await loadNeighborGridCells(latF, lngF)
@@ -558,9 +559,9 @@ export default async function handler(req, res) {
       // Incomplete recent years (timeout) — do not pin a 2025/2026-less payload.
       res.setHeader('Cache-Control', 'public, max-age=60')
     }
-    return res.status(200).json(payload)
+    return sendJson(res, 200, payload)
   } catch (e) {
     console.error('Hail events error:', e)
-    return res.status(500).json({ error: e.message || 'Internal server error' })
+    return sendJson(res, 500, { error: e.message || 'Internal server error' })
   }
 }

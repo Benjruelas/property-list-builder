@@ -5,33 +5,34 @@ import { loadReportContext } from './_lib/publicReportAccess.js'
 import { ensureReportPdf } from './_lib/ensureReportPdf.js'
 import { safePdfFilename } from './_lib/buildReportPdf.js'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { sendJson } from './_lib/sendJson.js'
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   if (await enforceIpRateLimit(req, res, { name: 'public-report', limit: 120, windowSec: 60 })) return
 
   try {
     const token = String(req.query.token || '').trim()
-    if (!token) return res.status(400).json({ error: 'token is required' })
+    if (!token) return sendJson(res, 400, { error: 'token is required' })
 
     const ctx = await loadReportContext(token)
-    if (ctx.error) return res.status(ctx.status).json({ error: ctx.error })
+    if (ctx.error) return sendJson(res, ctx.status, { error: ctx.error })
 
     const { invite, report, index, all } = ctx
 
     const download = req.query.download === '1'
     if (download) {
       if (invite.preview) {
-        return res.status(403).json({ error: 'PDF download is disabled for preview links' })
+        return sendJson(res, 403, { error: 'PDF download is disabled for preview links' })
       }
 
       const lead = await getLeadByIdIndexed(report.leadId)
-      if (!lead) return res.status(404).json({ error: 'Lead not found' })
+      if (!lead) return sendJson(res, 404, { error: 'Lead not found' })
 
       const pdfBuf = await ensureReportPdf(report, index, all, lead, {
         message: invite.message || '',
@@ -50,10 +51,10 @@ export default async function handler(req, res) {
       : await recordReportView(report, index, all, updatePhotoReportAtIndex)
     const payload = await publicReportPayload(updatedReport, invite, lead, token)
 
-    return res.status(200).json(payload)
+    return sendJson(res, 200, payload)
   } catch (err) {
     console.error('public-report error', err)
-    return res.status(500).json({ error: 'Internal server error' })
+    return sendJson(res, 500, { error: 'Internal server error' })
   }
 }
 

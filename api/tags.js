@@ -1,6 +1,7 @@
 import { authenticate } from './_lib/auth.js'
 import { mutateLeads } from './_lib/leadStore.js'
 import { mutatePipelines } from './_lib/pipelineStoreFull.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   TAG_TYPES,
   DEFAULT_TAG_COLORS,
@@ -152,7 +153,7 @@ export default async function handler(req, res) {
   const { user } = await authenticate(req)
 
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   const { method, body = {}, query = {} } = req
@@ -163,23 +164,23 @@ export default async function handler(req, res) {
 
     if (method === 'GET') {
       if (typeParam && TAG_TYPES.includes(typeParam)) {
-        return res.status(200).json({ tags: registry[typeParam], type: typeParam })
+        return sendJson(res, 200, { tags: registry[typeParam], type: typeParam })
       }
-      return res.status(200).json({ registry })
+      return sendJson(res, 200, { registry })
     }
 
     if (method === 'POST') {
       const { type, name, color } = body
       if (!type || !TAG_TYPES.includes(type)) {
-        return res.status(400).json({ error: 'type must be one of: leads, deals, paths, lists' })
+        return sendJson(res, 400, { error: 'type must be one of: leads, deals, paths, lists' })
       }
       const trimmed = String(name || '').trim()
-      if (!trimmed) return res.status(400).json({ error: 'Tag name is required' })
-      if (trimmed.length > 40) return res.status(400).json({ error: 'Tag name is too long' })
+      if (!trimmed) return sendJson(res, 400, { error: 'Tag name is required' })
+      if (trimmed.length > 40) return sendJson(res, 400, { error: 'Tag name is too long' })
 
       const existing = registry[type] || []
       const dup = existing.find((t) => t.name.toLowerCase() === trimmed.toLowerCase())
-      if (dup) return res.status(409).json({ error: 'A tag with this name already exists', tag: dup })
+      if (dup) return sendJson(res, 409, { error: 'A tag with this name already exists', tag: dup })
 
       const tag = {
         id: `tag_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
@@ -192,26 +193,26 @@ export default async function handler(req, res) {
 
       registry = { ...registry, [type]: [...existing, tag] }
       await setRegistryForUser(user.uid, registry)
-      return res.status(201).json({ tag, type })
+      return sendJson(res, 201, { tag, type })
     }
 
     if (method === 'PATCH') {
       const { type, id, name, color } = body
       if (!type || !TAG_TYPES.includes(type)) {
-        return res.status(400).json({ error: 'type must be one of: leads, deals, paths, lists' })
+        return sendJson(res, 400, { error: 'type must be one of: leads, deals, paths, lists' })
       }
-      if (!id) return res.status(400).json({ error: 'id is required' })
+      if (!id) return sendJson(res, 400, { error: 'id is required' })
 
       const list = registry[type] || []
       const idx = list.findIndex((t) => t.id === id)
-      if (idx === -1) return res.status(404).json({ error: 'Tag not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Tag not found' })
 
       const tag = { ...list[idx] }
       if (name !== undefined) {
         const trimmed = String(name || '').trim()
-        if (!trimmed) return res.status(400).json({ error: 'Tag name cannot be empty' })
+        if (!trimmed) return sendJson(res, 400, { error: 'Tag name cannot be empty' })
         const dup = list.find((t, i) => i !== idx && t.name.toLowerCase() === trimmed.toLowerCase())
-        if (dup) return res.status(409).json({ error: 'A tag with this name already exists' })
+        if (dup) return sendJson(res, 409, { error: 'A tag with this name already exists' })
         tag.name = trimmed
       }
       if (color !== undefined) {
@@ -224,30 +225,30 @@ export default async function handler(req, res) {
       nextList[idx] = tag
       registry = { ...registry, [type]: nextList }
       await setRegistryForUser(user.uid, registry)
-      return res.status(200).json({ tag, type })
+      return sendJson(res, 200, { tag, type })
     }
 
     if (method === 'DELETE') {
       const { type, id } = body
       if (!type || !TAG_TYPES.includes(type)) {
-        return res.status(400).json({ error: 'type must be one of: leads, deals, paths, lists' })
+        return sendJson(res, 400, { error: 'type must be one of: leads, deals, paths, lists' })
       }
-      if (!id) return res.status(400).json({ error: 'id is required' })
+      if (!id) return sendJson(res, 400, { error: 'id is required' })
 
       const list = registry[type] || []
       if (!list.some((t) => t.id === id)) {
-        return res.status(404).json({ error: 'Tag not found' })
+        return sendJson(res, 404, { error: 'Tag not found' })
       }
 
       registry = { ...registry, [type]: list.filter((t) => t.id !== id) }
       await setRegistryForUser(user.uid, registry)
       await sweepTagFromEntities(user.uid, type, id)
-      return res.status(200).json({ message: 'Tag deleted', type, id })
+      return sendJson(res, 200, { message: 'Tag deleted', type, id })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('tags API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

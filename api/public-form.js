@@ -20,6 +20,7 @@ import { shouldRecordRecipientView } from './_lib/quoteView.js'
 import { decodeSubmittedPdf } from './_lib/pdfBase64.js'
 import { resolvePublicDocumentBranding } from './_lib/senderBranding.js'
 import { serverAcceptanceConsent } from './_lib/quoteAcceptance.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - token-gated public form access (no auth).
@@ -144,11 +145,11 @@ export default async function handler(req, res) {
   try {
     if (req.method === 'GET') {
       const token = String(req.query.token || '').trim()
-      if (!token) return res.status(400).json({ error: 'token is required' })
+      if (!token) return sendJson(res, 400, { error: 'token is required' })
 
       const { invite, error } = await findInviteByToken(token)
       if (error) {
-        return res.status(inviteErrorStatus(error)).json({ error: inviteErrorMessage(error) })
+        return sendJson(res, inviteErrorStatus(error), { error: inviteErrorMessage(error) })
       }
 
       const template = await loadTemplate(invite.templateId)
@@ -156,7 +157,7 @@ export default async function handler(req, res) {
         ? canonicalFormPdfKey(template.ownerId, template.id)
         : null
       if (!template || !pdfKey) {
-        return res.status(404).json({ error: 'Form template not found' })
+        return sendJson(res, 404, { error: 'Form template not found' })
       }
 
       if (req.query.pdf === '1' || req.query.pdf === 'true') {
@@ -167,7 +168,7 @@ export default async function handler(req, res) {
           return res.status(200).send(body)
         } catch (e) {
           if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
-            return res.status(404).json({ error: 'PDF not found' })
+            return sendJson(res, 404, { error: 'PDF not found' })
           }
           throw e
         }
@@ -237,7 +238,7 @@ export default async function handler(req, res) {
         branding = null
       }
 
-      return res.status(200).json({
+      return sendJson(res, 200, {
         templateName: template.name || 'Form',
         branding,
         fields: template.fields || [],
@@ -255,20 +256,20 @@ export default async function handler(req, res) {
     if (req.method === 'POST') {
       const { token, pdfBase64, values, consent, submitterEmail } = req.body || {}
       const normalizedToken = String(token || '').trim()
-      if (!normalizedToken) return res.status(400).json({ error: 'token is required' })
+      if (!normalizedToken) return sendJson(res, 400, { error: 'token is required' })
 
       const lastAttempt = recentSubmitAttempts.get(normalizedToken)
       if (lastAttempt && Date.now() - lastAttempt < SUBMIT_COOLDOWN_MS) {
-        return res.status(429).json({ error: 'Please wait before submitting again' })
+        return sendJson(res, 429, { error: 'Please wait before submitting again' })
       }
       const decoded = decodeSubmittedPdf(pdfBase64, MAX_PDF_BYTES)
-      if (decoded.error) return res.status(decoded.status).json({ error: decoded.error })
+      if (decoded.error) return sendJson(res, decoded.status, { error: decoded.error })
       const buf = decoded.buf
 
       // Validate invite + email gate before marking submitted.
       const { invite: pendingInvite, error: inviteLookupError } = await findInviteByToken(normalizedToken)
       if (inviteLookupError) {
-        return res.status(inviteErrorStatus(inviteLookupError)).json({
+        return sendJson(res, inviteErrorStatus(inviteLookupError), {
           error: inviteErrorMessage(inviteLookupError),
         })
       }
@@ -277,14 +278,14 @@ export default async function handler(req, res) {
       const bodySubmitterEmail = String(submitterEmail || '').trim().toLowerCase()
       const requiresSubmitterEmail = !isValidEmail(inviteRecipientEmail)
       if (requiresSubmitterEmail && !isValidEmail(bodySubmitterEmail)) {
-        return res.status(400).json({
+        return sendJson(res, 400, {
           error: 'Email is required to receive a copy of the completed form',
         })
       }
 
       const consentRecord = serverAcceptanceConsent(consent)
       if (!consentRecord) {
-        return res.status(400).json({ error: 'Consent is required' })
+        return sendJson(res, 400, { error: 'Consent is required' })
       }
       recentSubmitAttempts.set(normalizedToken, Date.now())
 
@@ -340,12 +341,12 @@ export default async function handler(req, res) {
       const saved = await appendSubmission(submission)
       if (!saved) {
         recentSubmitAttempts.delete(normalizedToken)
-        return res.status(500).json({ error: 'Could not save the submission. The link is still usable.' })
+        return sendJson(res, 500, { error: 'Could not save the submission. The link is still usable.' })
       }
 
       const markResult = await markInviteSubmitted(normalizedToken)
       if (!markResult.ok) {
-        return res.status(inviteErrorStatus(markResult.reason)).json({
+        return sendJson(res, inviteErrorStatus(markResult.reason), {
           error: inviteErrorMessage(markResult.reason),
         })
       }
@@ -421,16 +422,16 @@ export default async function handler(req, res) {
         console.warn('form submit activity log', e.message)
       }
 
-      return res.status(200).json({
+      return sendJson(res, 200, {
         success: true,
         submissionId: submission.id,
         emailDelivered: !!emailResult.delivered,
       })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('public-form error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

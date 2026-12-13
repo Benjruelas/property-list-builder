@@ -1,8 +1,9 @@
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
+import { sendJson } from './_lib/sendJson.js'
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const checks = {
@@ -26,5 +27,5 @@ export default async function handler(req, res) {
 
   const ok = checks.kv
   res.setHeader('Cache-Control', 'no-store')
-  return res.status(ok ? 200 : 503).json({ ok, checks })
+  return sendJson(res, ok ? 200 : 503, { ok, checks })
 }

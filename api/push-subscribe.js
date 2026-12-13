@@ -1,5 +1,6 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import { isValidWebPushSubscription } from './_lib/pushSubscription.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Register / unregister push endpoints (KV). Supports:
@@ -100,21 +101,21 @@ export default async function handler(req, res) {
   if (!user) return
 
   if (!kvAvailable || !kv) {
-    return res.status(503).json({ error: 'Push storage unavailable' })
+    return sendJson(res, 503, { error: 'Push storage unavailable' })
   }
 
   let body
   try {
     body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
   } catch {
-    return res.status(400).json({ error: 'Invalid JSON body' })
+    return sendJson(res, 400, { error: 'Invalid JSON body' })
   }
 
   try {
     if (req.method === 'POST') {
       const email = (user.email || '').toLowerCase().trim()
       if (!email) {
-        return res.status(400).json({ error: 'Account email required for push' })
+        return sendJson(res, 400, { error: 'Account email required for push' })
       }
 
       const prevEmail = await kv.get(`push_uid:${user.uid}`)
@@ -146,7 +147,7 @@ export default async function handler(req, res) {
       } else {
         const { subscription } = body
         if (!isValidWebPushSubscription(subscription)) {
-          return res.status(400).json({ error: 'A valid https push subscription with keys is required' })
+          return sendJson(res, 400, { error: 'A valid https push subscription with keys is required' })
         }
         const id = endpointId(subscription)
         entry = { id, platform: 'web', subscription, updatedAt: now }
@@ -164,7 +165,7 @@ export default async function handler(req, res) {
       await kv.set(`push_uid:${user.uid}`, email)
       await indexPushSubscriber(user.uid)
 
-      return res.status(200).json({ ok: true, deviceCount: entries.length })
+      return sendJson(res, 200, { ok: true, deviceCount: entries.length })
     }
 
     if (req.method === 'DELETE') {
@@ -190,7 +191,7 @@ export default async function handler(req, res) {
         } else {
           await saveSubscriptions(user.uid, next)
         }
-        return res.status(200).json({ ok: true, deviceCount: next.length })
+        return sendJson(res, 200, { ok: true, deviceCount: next.length })
       }
 
       const email = await kv.get(`push_uid:${user.uid}`)
@@ -201,12 +202,12 @@ export default async function handler(req, res) {
         await kv.del(`push_by_email:${email}`)
       }
       await unindexPushSubscriber(user.uid)
-      return res.status(200).json({ ok: true })
+      return sendJson(res, 200, { ok: true })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('push-subscribe error', err)
-    return res.status(500).json({ error: 'Internal server error' })
+    return sendJson(res, 500, { error: 'Internal server error' })
   }
 }

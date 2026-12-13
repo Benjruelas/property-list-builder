@@ -7,6 +7,7 @@ import { findReportInviteByToken } from './_lib/reportInvites.js'
 import { getAllQuotes } from './_lib/quoteStore.js'
 import { getPhotoReportById } from './_lib/reportStore.js'
 import { resolvePublicDocumentBranding } from './_lib/senderBranding.js'
+import { sendJson } from './_lib/sendJson.js'
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -41,7 +42,7 @@ function page({ title, description, url }) {
 export default async function handler(req, res) {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow')
   res.setHeader('Content-Security-Policy', "frame-ancestors 'none'")
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const kind = req.query?.kind === 'report' ? 'report' : 'quote'
   const token = String(req.query?.token || '').trim()

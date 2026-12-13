@@ -8,6 +8,7 @@ import { applyCors } from './_lib/cors.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { isValidEmail, sanitizeHeader } from './_lib/emailSafety.js'
 import { createPasswordResetLink } from './_lib/firebaseAdmin.js'
+import { sendJson } from './_lib/sendJson.js'
 import {
   buildPasswordResetEmailHtml,
   buildPasswordResetSubject,
@@ -42,31 +43,31 @@ export default async function handler(req, res) {
   }
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const { email: rawEmail } = req.body || {}
   const email = String(rawEmail || '').trim().toLowerCase()
 
   if (!email || !isValidEmail(email)) {
-    return res.status(400).json({ error: 'A valid email address is required.' })
+    return sendJson(res, 400, { error: 'A valid email address is required.' })
   }
 
   const ip = clientIp(req)
   const ipRl = await rateLimit({ key: `pwd-reset:ip:${ip}`, limit: 20, windowSec: 3600 })
   if (!ipRl.allowed) {
     res.setHeader('Retry-After', String(ipRl.retryAfter))
-    return res.status(429).json({ error: 'Too many requests. Please try again later.', retryAfter: ipRl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many requests. Please try again later.', retryAfter: ipRl.retryAfter })
   }
 
   const emailRl = await rateLimit({ key: `pwd-reset:email:${emailHash(email)}`, limit: 5, windowSec: 3600 })
   if (!emailRl.allowed) {
     res.setHeader('Retry-After', String(emailRl.retryAfter))
-    return res.status(429).json({ error: 'Too many reset attempts for this email. Please try again later.', retryAfter: emailRl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many reset attempts for this email. Please try again later.', retryAfter: emailRl.retryAfter })
   }
 
   if (!process.env.RESEND_API_KEY) {
-    return res.status(503).json({ error: 'Email service not configured.' })
+    return sendJson(res, 503, { error: 'Email service not configured.' })
   }
 
   try {
@@ -82,18 +83,18 @@ export default async function handler(req, res) {
     const deliveryError = passwordResetDeliveryError({ error, data })
     if (deliveryError) {
       console.error('Password reset email error:', { emailHash: emailHash(email), deliveryError })
-      return res.status(500).json({ error: 'Failed to send password reset email.' })
+      return sendJson(res, 500, { error: 'Failed to send password reset email.' })
     }
 
     console.info('password reset accepted', { emailHash: emailHash(email), id: data.id })
-    return res.status(200).json({
+    return sendJson(res, 200, {
       success: true,
       message: PASSWORD_RESET_AMBIGUOUS_MESSAGE,
     })
   } catch (err) {
     if (isUnknownPasswordResetAccount(err)) {
       console.info('password reset no user', { emailHash: emailHash(email) })
-      return res.status(200).json({
+      return sendJson(res, 200, {
         success: true,
         message: PASSWORD_RESET_AMBIGUOUS_MESSAGE,
       })
@@ -102,10 +103,10 @@ export default async function handler(req, res) {
     const code = err?.code || err?.errorInfo?.code || ''
 
     if (code === 'auth/invalid-email') {
-      return res.status(400).json({ error: 'Invalid email address.' })
+      return sendJson(res, 400, { error: 'Invalid email address.' })
     }
 
     console.error('Password reset request error:', err)
-    return res.status(500).json({ error: 'Failed to send password reset email.' })
+    return sendJson(res, 500, { error: 'Failed to send password reset email.' })
   }
 }

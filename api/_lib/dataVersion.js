@@ -12,6 +12,7 @@ import { flags } from './flags.js'
 import { getAllTeams } from './teams.js'
 import { buildAccessContext } from './resourceContext.js'
 import { collectAffectedUidsForResource } from './shareIndex.js'
+import { sendJson } from './sendJson.js'
 
 export const DATAVER_LEADS = 'dataver:leads'
 export const DATAVER_PIPELINES = 'dataver:pipelines'
@@ -73,7 +74,7 @@ export async function replyIfClientHasCurrentVersion(res, req, hash, uid) {
   res.setHeader('X-Data-Version', serverVer)
   const clientVer = parseClientDataVersion(req)
   if (!clientVer || clientVer !== serverVer) return false
-  res.status(200).json({ notModified: true })
+  sendJson(res, 200, { notModified: true })
   return true
 }
 

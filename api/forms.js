@@ -18,6 +18,7 @@ import {
 } from './_lib/resourceContext.js'
 import { canonicalFormPdfKey, assertCanonicalFormPdfKey } from './_lib/formPdfKey.js'
 import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { sendJson } from './_lib/sendJson.js'
 
 /**
  * Vercel Serverless Function - form templates. Firebase Bearer auth.
@@ -111,7 +112,7 @@ export default async function handler(req, res) {
   const { user, allowDevBypass, idToken } = await authenticate(req)
 
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
   if (await denyMemberFeature(user, res, 'forms')) return
 
@@ -127,13 +128,13 @@ export default async function handler(req, res) {
       const [all, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const templates = filterVisibleResources(all, user, ctx)
-      return res.status(200).json({ templates })
+      return sendJson(res, 200, { templates })
     }
 
     if (method === 'POST') {
       const { name, fields = [], originalPdfKey = null, originalPdfUrl = null, pageCount = 0 } = body
       if (!name || !String(name).trim()) {
-        return res.status(400).json({ error: 'Template name is required' })
+        return sendJson(res, 400, { error: 'Template name is required' })
       }
       const now = new Date().toISOString()
       const templateId = `form_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
@@ -142,7 +143,7 @@ export default async function handler(req, res) {
       if (originalPdfKey) {
         resolvedPdfKey = assertCanonicalFormPdfKey(originalPdfKey, user.uid, templateId)
         if (!resolvedPdfKey) {
-          return res.status(400).json({ error: 'originalPdfKey must match the canonical form PDF path' })
+          return sendJson(res, 400, { error: 'originalPdfKey must match the canonical form PDF path' })
         }
       }
       const newTemplate = {
@@ -170,12 +171,12 @@ export default async function handler(req, res) {
         const unique = [...new Set((Array.isArray(body.teamShares) ? body.teamShares : []).filter(Boolean))]
         for (const tid of unique) {
           const team = ctx.teamsIndex[tid]
-          if (!team) return res.status(400).json({ error: `Team not found: ${tid}` })
+          if (!team) return sendJson(res, 400, { error: `Team not found: ${tid}` })
           const isMember =
             team.ownerId === user.uid ||
             (Array.isArray(team.members) && team.members.some((m) => m.uid === user.uid))
           if (!isMember) {
-            return res.status(403).json({ error: 'You must be a member of each team you share with' })
+            return sendJson(res, 403, { error: 'You must be a member of each team you share with' })
           }
         }
         newTemplate.teamShares = unique
@@ -188,12 +189,12 @@ export default async function handler(req, res) {
           newTemplate.sharedMemberUids = patched.sharedMemberUids
           if (patched.teamShares?.length) newTemplate.teamShares = patched.teamShares
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
       if (newTemplate.isTeamLibrary) {
         if (!isTeamAdmin(ctx.team, user.uid)) {
-          return res.status(403).json({ error: 'Only team admins can publish to team library' })
+          return sendJson(res, 403, { error: 'Only team admins can publish to team library' })
         }
         if (ctx.team?.id) {
           newTemplate.visibility = 'team'
@@ -204,7 +205,7 @@ export default async function handler(req, res) {
       const all = await getAllFormTemplates()
       all.push(newTemplate)
       await saveAllFormTemplates(all)
-      return res.status(201).json({ template: newTemplate })
+      return sendJson(res, 201, { template: newTemplate })
     }
 
     if (method === 'PATCH') {
@@ -219,21 +220,21 @@ export default async function handler(req, res) {
         sharedWith,
         teamShares
       } = body
-      if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+      if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
       const [all, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
       const idx = all.findIndex((t) => t.id === templateId)
-      if (idx === -1) return res.status(404).json({ error: 'Template not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Template not found' })
 
       const t = all[idx]
       const ctx = buildAccessContext(allTeams, user)
       const teamsIndex = ctx.teamsIndex
       const access = getResourceAccess(t, user, ctx)
       if (!canView(access)) {
-        return res.status(403).json({ error: 'You do not have access to this template' })
+        return sendJson(res, 403, { error: 'You do not have access to this template' })
       }
       if (!canEdit(access) && lastUsedAt === undefined) {
-        return res.status(403).json({ error: 'You do not have access to this template' })
+        return sendJson(res, 403, { error: 'You do not have access to this template' })
       }
       const isOwner = canChangeVisibility(access)
 
@@ -250,16 +251,16 @@ export default async function handler(req, res) {
           body.sharedMemberUids !== undefined ||
           body.isTeamLibrary !== undefined
         if (touchedOwnerField) {
-          return res.status(403).json({ error: 'Only the template owner can edit this form' })
+          return sendJson(res, 403, { error: 'Only the template owner can edit this form' })
         }
         if (lastUsedAt === undefined) {
-          return res.status(400).json({ error: 'No permitted updates' })
+          return sendJson(res, 400, { error: 'No permitted updates' })
         }
       }
 
       if (name !== undefined) {
         const trimmed = String(name || '').trim()
-        if (!trimmed) return res.status(400).json({ error: 'Template name cannot be empty' })
+        if (!trimmed) return sendJson(res, 400, { error: 'Template name cannot be empty' })
         t.name = trimmed.slice(0, 200)
       }
       if (fields !== undefined) {
@@ -271,7 +272,7 @@ export default async function handler(req, res) {
         } else {
           const validated = assertCanonicalFormPdfKey(originalPdfKey, t.ownerId, t.id)
           if (!validated) {
-            return res.status(400).json({ error: 'originalPdfKey must match the canonical form PDF path' })
+            return sendJson(res, 400, { error: 'originalPdfKey must match the canonical form PDF path' })
           }
           t.originalPdfKey = validated
         }
@@ -284,7 +285,7 @@ export default async function handler(req, res) {
         const arr = Array.isArray(sharedWith) ? sharedWith : []
         const emails = arr.map((e) => (e && String(e).trim()).toLowerCase()).filter(Boolean)
         const uniqueEmails = [...new Set(emails)]
-        if (uniqueEmails.length > 50) return res.status(400).json({ error: 'Maximum 50 share emails allowed' })
+        if (uniqueEmails.length > 50) return sendJson(res, 400, { error: 'Maximum 50 share emails allowed' })
         if (uniqueEmails.length > 0) {
           const knownEmails = new Set()
           all.forEach((f) => {
@@ -303,7 +304,7 @@ export default async function handler(req, res) {
             // with validate-share-email.js behavior.
             const unknown = uniqueEmails.filter((e) => !knownEmails.has(e))
             if (unknown.length > 0) {
-              return res.status(400).json({ error: `No user found with email: ${unknown[0]}` })
+              return sendJson(res, 400, { error: `No user found with email: ${unknown[0]}` })
             }
           }
         }
@@ -316,12 +317,12 @@ export default async function handler(req, res) {
         const unique = [...new Set(arr.filter(Boolean))]
         for (const tid of unique) {
           const team = teamsIndex[tid]
-          if (!team) return res.status(400).json({ error: `Team not found: ${tid}` })
+          if (!team) return sendJson(res, 400, { error: `Team not found: ${tid}` })
           const isMember =
             team.ownerId === user.uid ||
             (Array.isArray(team.members) && team.members.some((m) => m.uid === user.uid))
           if (!isMember) {
-            return res.status(403).json({ error: 'You must be a member of each team you share with' })
+            return sendJson(res, 403, { error: 'You must be a member of each team you share with' })
           }
         }
         const newlyAddedTeamShares = unique.filter((tid) => !prevTeamShares.has(tid))
@@ -343,7 +344,7 @@ export default async function handler(req, res) {
 
       if (body.isTeamLibrary !== undefined && isOwner) {
         if (body.isTeamLibrary === true && !isTeamAdmin(ctx.team, user.uid)) {
-          return res.status(403).json({ error: 'Only team admins can publish to team library' })
+          return sendJson(res, 403, { error: 'Only team admins can publish to team library' })
         }
         t.isTeamLibrary = body.isTeamLibrary === true
         if (t.isTeamLibrary && ctx.team?.id) {
@@ -360,27 +361,27 @@ export default async function handler(req, res) {
           t.sharedMemberUids = patched.sharedMemberUids
           if (patched.teamShares?.length) t.teamShares = patched.teamShares
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
       t.updatedAt = new Date().toISOString()
       all[idx] = t
       await saveAllFormTemplates(all)
-      return res.status(200).json({ template: t })
+      return sendJson(res, 200, { template: t })
     }
 
     if (method === 'DELETE') {
       const { templateId } = body
-      if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+      if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
       const [all, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((t) => t.id === templateId)
-      if (idx === -1) return res.status(404).json({ error: 'Template not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Template not found' })
       const access = getResourceAccess(all[idx], user, ctx)
       if (!canDelete(access)) {
-        return res.status(403).json({ error: 'Only the template owner can delete it' })
+        return sendJson(res, 403, { error: 'Only the template owner can delete it' })
       }
       const removed = all[idx]
       all.splice(idx, 1)
@@ -388,12 +389,12 @@ export default async function handler(req, res) {
       if (removed.originalPdfKey) {
         deleteR2Key(removed.originalPdfKey).catch(() => {})
       }
-      return res.status(200).json({ message: 'Template deleted' })
+      return sendJson(res, 200, { message: 'Template deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
     console.error('forms API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }
