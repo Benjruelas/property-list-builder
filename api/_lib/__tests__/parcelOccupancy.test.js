@@ -29,7 +29,7 @@ import {
   reserveOccupancyLookup,
   resetOccupancyLimitState,
 } from '../occupancyLimit.js'
-import { OCCUPANCY_UNKNOWN_NOTE } from '../occupancyFields.js'
+import { OCCUPANCY_STALE_NOTE, OCCUPANCY_UNKNOWN_NOTE, ownerNamesMatch } from '../occupancyFields.js'
 
 const LRID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 
@@ -489,6 +489,107 @@ describe('tap occupancy', () => {
     expect(landRecordsFetch).not.toHaveBeenCalled()
   })
 
+  it('does not cache a provider owner that does not match the tile', async () => {
+    vi.stubEnv('OCCUPANCY_DAILY_LIMIT', '1')
+    const tileLrid = 'dae996d1-9fb2-49f3-3998-b9fc486291e0'
+    landRecordsFetch.mockResolvedValue(wfsFeature({
+      lrid: tileLrid,
+      parceladdr: '912 LINDEN DR BURLESON 76028',
+      owneraddr: '912 LINDEN DR BURLESON 76028',
+      ownername: 'DAVIS MARK ANTHONY',
+      ownertype: 'INDIVIDUAL',
+      totalvalue: 350305,
+      saledate: '2024-05-09',
+    }))
+    const res = mockRes()
+    await occupancyHandler(occReq({
+      lrid: tileLrid,
+      lat: '32.54212',
+      lng: '-97.32011',
+      owner: 'RUELAS SHERILYN',
+    }, '203.0.113.70'), res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body).toMatchObject({
+      ownerOccupied: null,
+      limitReached: false,
+      cached: false,
+      stale: true,
+      note: OCCUPANCY_STALE_NOTE,
+    })
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    const href = String(landRecordsFetch.mock.calls[0][0])
+    expect(href).toContain('/pro/wms')
+    expect(href).toContain('request=GetFeatureInfo')
+    expect(href).toContain('layers=pro%3Aparcel_us')
+    expect(href).not.toContain('resourceId')
+    expect(writeParcelLookupCache).not.toHaveBeenCalled()
+    const logged = console.error.mock.calls.map((args) => args.join(' ')).join('\n')
+    expect(logged).toContain('provider owner does not match the tile owner; not cached')
+    expect(logged).not.toContain('DAVIS')
+    expect(logged).not.toContain('RUELAS')
+
+    const second = mockRes()
+    await occupancyHandler(occReq({
+      lrid: lridFor(8),
+      lat: '32.78',
+      lng: '-96.81',
+      owner: 'RUELAS SHERILYN',
+    }, '203.0.113.70'), second)
+    expect(second.body.limitReached).toBe(true)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not serve a cached previous owner when the tile owner differs', async () => {
+    readParcelLookupCache.mockResolvedValue({
+      scope: 'occupancy',
+      properties: {
+        SITUS_ADDR: '912 LINDEN DR BURLESON 76028',
+        MAIL_ADDR: '912 LINDEN DR BURLESON 76028',
+        OWNER_NAME: 'DAVIS MARK ANTHONY',
+        MKT_VAL: 350305,
+        SALE_DATE: '2024-05-09',
+      },
+    })
+    const res = mockRes()
+    await occupancyHandler(occReq({
+      lrid: 'dae996d1-9fb2-49f3-3998-b9fc486291e0',
+      lat: '32.54212',
+      lng: '-97.32011',
+      owner: 'RUELAS SHERILYN',
+    }), res)
+    expect(landRecordsFetch).not.toHaveBeenCalled()
+    expect(writeParcelLookupCache).not.toHaveBeenCalled()
+    expect(res.body).toMatchObject({
+      ownerOccupied: null,
+      stale: true,
+      cached: true,
+      note: OCCUPANCY_STALE_NOTE,
+    })
+  })
+
+  it('caches occupancy when the provider owner matches the tile owner', async () => {
+    landRecordsFetch.mockResolvedValue(wfsFeature({
+      lrid: LRID,
+      parceladdr: '912 LINDEN DR',
+      owneraddr: 'PO BOX 9',
+      ownername: 'RUELAS, SHERILYN',
+      ownertype: 'INDIVIDUAL',
+    }))
+    const res = mockRes()
+    await occupancyHandler(occReq({
+      lrid: LRID,
+      lat: '32.77',
+      lng: '-96.8',
+      owner: 'RUELAS SHERILYN',
+    }, '203.0.113.71'), res)
+    expect(res.body.ownerOccupied).toBe('No')
+    expect(res.body.stale).toBeUndefined()
+    expect(landRecordsFetch).toHaveBeenCalledTimes(1)
+    expect(writeParcelLookupCache).toHaveBeenCalledWith(expect.objectContaining({
+      properties: expect.objectContaining({ OWNER_NAME: 'RUELAS, SHERILYN' }),
+    }))
+  })
+
   it('does not serve an occupancy-only cache row as full parcel details', async () => {
     readParcelLookupCache.mockResolvedValue({
       properties: { SITUS_ADDR: '1 Main St', MAIL_ADDR: '1 Main St' },
@@ -508,5 +609,19 @@ describe('tap occupancy', () => {
     }, res)
     expect(res.headers['X-Parcel-Cache']).not.toBe('hit')
     expect(landRecordsFetch).toHaveBeenCalled()
+  })
+})
+
+describe('ownerNamesMatch', () => {
+  it('accepts the same person with punctuation or an extra initial', () => {
+    expect(ownerNamesMatch('RUELAS SHERILYN', 'RUELAS, SHERILYN')).toBe(true)
+    expect(ownerNamesMatch('RUELAS SHERILYN', 'RUELAS SHERILYN L')).toBe(true)
+    expect(ownerNamesMatch('SMITH JOHN JR', 'SMITH JOHN')).toBe(true)
+  })
+
+  it('rejects the previous owner', () => {
+    expect(ownerNamesMatch('RUELAS SHERILYN', 'DAVIS MARK ANTHONY')).toBe(false)
+    expect(ownerNamesMatch('SMITH JOHN', 'SMITH JANE')).toBe(false)
+    expect(ownerNamesMatch('RUELAS SHERILYN', '')).toBe(false)
   })
 })
