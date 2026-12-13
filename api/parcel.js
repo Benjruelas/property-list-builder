@@ -31,6 +31,7 @@ import {
   normalizeParcelLookupLrid,
 } from './_lib/parcelLookup.js'
 import {
+  PARCEL_WFS_URL,
   wfsGetFeatureByLridXml,
   wfsGetFeatureByBboxXml,
   parseGeoJsonFeatureProperties,
@@ -38,7 +39,7 @@ import {
 } from './_lib/parcelWfs.js'
 
 const WMS_BASE = 'https://api.landrecords.us/pro/wms'
-const WFS_BASE = 'https://api.landrecords.us/pro/wfs'
+const WFS_BASE = PARCEL_WFS_URL
 const WMS_BBOX_DELTA = 0.00015
 /** ~50m — enough to reach house lots from a street-center miss. */
 const WFS_NEARBY_DELTA = 0.00045

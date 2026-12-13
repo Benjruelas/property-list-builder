@@ -1,31 +1,24 @@
 /**
- * Landstats parcel_us FeatureServer/0 fields for a single-parcel occupancy lookup.
+ * Fields occupancy reads off a WFS GeoJSON feature (`features[0].properties`).
  *
- * Read once on 2026-12-13 from the free layer description
- * (GET .../parcel_us/FeatureServer/0?f=json with a browser navigation).
- * That description has 102 fields and no homestead / exemption field.
- * homestead_exemption is not a field of this layer — never request it.
- *
- * Requested fields:
- *   lrid        identity
- *   parceladdr  situs address
- *   owneraddr   owner mailing street
- *   ownername   owner name
- *   ownertype   owner type
+ * The layer description (read 2026-12-13, FeatureServer/0?f=json, not a
+ * billable query) has no homestead / exemption column. Do not ask for
+ * homestead_exemption. The lookup itself is the WFS GetFeature /api/parcel
+ * already uses — not an ArcGIS FeatureServer `outFields` query.
  */
-export const OCCUPANCY_OUT_FIELDS = 'lrid,parceladdr,owneraddr,ownername,ownertype'
-
-export const OCCUPANCY_QUERY_URL =
-  'https://api.landrecords.us/arcgis/rest/services/parcel_us/FeatureServer/0/query'
+export const OCCUPANCY_PROPERTIES = ['lrid', 'parceladdr', 'owneraddr', 'ownername', 'ownertype']
 
 export const OCCUPANCY_LIMIT_NOTE = 'Occupancy limit reached today'
+export const OCCUPANCY_UNKNOWN_NOTE = 'Occupancy could not be determined'
 
-export function occupancyQueryBody(lrid) {
-  return new URLSearchParams({
-    f: 'json',
-    where: `lrid='${lrid}'`,
-    outFields: OCCUPANCY_OUT_FIELDS,
-    returnGeometry: 'false',
-    resultRecordCount: '1',
-  }).toString()
+/**
+ * A cached row from the failed FeatureServer parse has every canonical
+ * field blank except PROP_ID. That is not a usable occupancy record.
+ * A row with a situs address or an owner name is a real cache hit.
+ */
+export function parcelRecordIsEmpty(properties) {
+  if (!properties || typeof properties !== 'object') return true
+  const situs = properties.SITUS_ADDR || properties.parceladdr || properties.SITE_ADDR || properties.ADDRESS
+  const owner = properties.OWNER_NAME || properties.ownername
+  return !String(situs || '').trim() && !String(owner || '').trim()
 }

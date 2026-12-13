@@ -15,9 +15,14 @@ import {
 import { sendJson } from './_lib/sendJson.js'
 import {
   OCCUPANCY_LIMIT_NOTE,
-  OCCUPANCY_QUERY_URL,
-  occupancyQueryBody,
+  OCCUPANCY_UNKNOWN_NOTE,
+  parcelRecordIsEmpty,
 } from './_lib/occupancyFields.js'
+import {
+  PARCEL_WFS_URL,
+  parseGeoJsonFeatureProperties,
+  wfsGetFeatureByLridXml,
+} from './_lib/parcelWfs.js'
 import { refundOccupancyLookup, reserveOccupancyLookup } from './_lib/occupancyLimit.js'
 
 function setCors(res) {
@@ -31,11 +36,21 @@ function occupancyFromProperties(properties) {
   return value === 'Yes' || value === 'No' ? value : null
 }
 
-function attributesFromQuery(data) {
-  const feature = data?.features?.[0]
-  if (!feature || typeof feature !== 'object') return null
-  const attrs = feature.attributes || feature.properties
-  return attrs && typeof attrs === 'object' ? attrs : null
+/**
+ * One redacted line. Top-level keys and feature count only, plus the public
+ * situs address when the feature actually has one. No token, no owner name,
+ * no mailing address.
+ */
+function logUnusableOccupancyResponse(data) {
+  const keys = data && typeof data === 'object' ? Object.keys(data) : []
+  const features = Array.isArray(data?.features) ? data.features : []
+  const props = features[0]?.properties
+  const parceladdr = props && typeof props === 'object'
+    ? String(props.parceladdr || props.SITUS_ADDR || '').trim().slice(0, 80)
+    : ''
+  console.error(
+    `[parcel-occupancy] provider response had no situs or owner name keys=${keys.join(',')} featureCount=${features.length} parceladdr=${parceladdr}`,
+  )
 }
 
 export default async function handler(req, res) {
@@ -57,7 +72,17 @@ export default async function handler(req, res) {
   const point = Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null
 
   const cached = await readParcelLookupCache({ lrid, ...(point || {}) })
-  if (cached?.miss || cached?.properties) {
+  if (cached?.miss) {
+    return sendJson(res, 200, {
+      ownerOccupied: null,
+      limitReached: false,
+      cached: true,
+      note: '',
+    })
+  }
+  // A blank PROP_ID-only row is the failed FeatureServer parse. Treat it as a
+  // miss so the next tap can overwrite it. A real details row still hits.
+  if (cached?.properties && !parcelRecordIsEmpty(cached.properties)) {
     return sendJson(res, 200, {
       ownerOccupied: occupancyFromProperties(cached.properties),
       limitReached: false,
@@ -90,11 +115,11 @@ export default async function handler(req, res) {
 
   let upstream
   try {
-    upstream = await landRecordsFetch(OCCUPANCY_QUERY_URL, {
+    upstream = await landRecordsFetch(PARCEL_WFS_URL, {
       apiKey,
       method: 'POST',
-      body: occupancyQueryBody(lrid),
-      contentType: 'application/x-www-form-urlencoded',
+      body: wfsGetFeatureByLridXml(lrid),
+      contentType: 'application/xml',
     })
   } catch {
     await refundOccupancyLookup({ uid: user.uid })
@@ -106,20 +131,35 @@ export default async function handler(req, res) {
     return sendJson(res, 502, { error: 'Occupancy lookup failed' })
   }
 
+  let text = ''
+  try {
+    text = await upstream.text()
+  } catch {
+    text = ''
+  }
   let data = null
   try {
-    data = await upstream.json()
+    data = text ? JSON.parse(text) : null
   } catch {
-    await refundOccupancyLookup({ uid: user.uid })
-    return sendJson(res, 502, { error: 'Occupancy lookup failed' })
+    data = null
   }
-  if (data?.error) {
+  if (!data || data.error) {
     await refundOccupancyLookup({ uid: user.uid })
     return sendJson(res, 502, { error: 'Occupancy lookup failed' })
   }
 
-  const attrs = attributesFromQuery(data) || { lrid }
-  const properties = mapProperties(attrs)
+  const raw = parseGeoJsonFeatureProperties(data)
+  const properties = raw ? mapProperties(raw) : null
+  if (!properties || parcelRecordIsEmpty(properties)) {
+    logUnusableOccupancyResponse(data)
+    return sendJson(res, 200, {
+      ownerOccupied: null,
+      limitReached: false,
+      cached: false,
+      note: OCCUPANCY_UNKNOWN_NOTE,
+    })
+  }
+
   const ownerOccupied = occupancyFromProperties(properties)
   await writeParcelLookupCache({
     lrid,

@@ -1,3 +1,6 @@
+/** Same WFS endpoint /api/parcel uses for a single-parcel details lookup. */
+export const PARCEL_WFS_URL = 'https://api.landrecords.us/pro/wfs'
+
 /** Escape a parcel id for WFS Filter XML (CQL in a query string trips Cloudflare WAF). */
 export function escapeWfsLiteral(value) {
   return String(value ?? '')
