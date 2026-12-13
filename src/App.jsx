@@ -45,6 +45,8 @@ import { resolveParcelCenter } from './utils/parcelGeometry'
 import { resolveLeadParcelAtLocation, parcelDataFromLandRecords } from './utils/resolveLeadParcel'
 import { addParcelToSkipTracedList, addListToSkipTracedList } from './utils/skipTracedList'
 import { computeOwnerOccupied } from './utils/ownerOccupied'
+import { fetchParcelOccupancy } from './utils/fetchParcelOccupancy'
+import { OCCUPANCY_LIMIT_NOTE, tapOccupancyPlan } from './utils/tapOccupancy'
 import PathTracker from './components/PathTracker'
 import TeamLivePathsLayer from './components/TeamLivePathsLayer'
 import { useTeamLivePaths } from './hooks/useTeamLivePaths'
@@ -599,6 +601,19 @@ function App() {
   /** Restore parcel details under hail after exiting storm map view */
   const returnToParcelDetailsAfterHailEventRef = useRef(false)
   const parcelFetchAbortRef = useRef(null)
+  const [occupancyByLrid, setOccupancyByLrid] = useState(() => new Map())
+  const occupancyByLridRef = useRef(occupancyByLrid)
+  occupancyByLridRef.current = occupancyByLrid
+  const noteOccupancy = useCallback((lrid, value) => {
+    if (!lrid || (value !== 'Yes' && value !== 'No')) return
+    const code = value === 'Yes' ? 1 : 0
+    setOccupancyByLrid((prev) => {
+      if (prev.get(lrid) === code) return prev
+      const next = new Map(prev)
+      next.set(lrid, code)
+      return next
+    })
+  }, [])
   const parcelRecenterTimerRef = useRef(null)
   const programmaticMoveRef = useRef(false)
 
@@ -2914,7 +2929,9 @@ function App() {
         ownerName: properties.OWNER_NAME || '',
         marketValue: formatAssessorCurrency(properties.MKT_VAL),
         age,
-        ownerOccupied: computeOwnerOccupied(properties),
+        ownerOccupied: data.ownerOccupied != null ? data.ownerOccupied : computeOwnerOccupied(properties),
+        occupancyLabel: data.occupancyLabel || '',
+        occupancyNote: data.occupancyNote || '',
         listNames: listsWithParcel.map(l => l.name),
         hasSkipTraced, isSkipTracing: isSkipTracingInProgress,
       },
@@ -3093,6 +3110,44 @@ function App() {
       })
     }
 
+    const occupancyPlan = () => tapOccupancyPlan({
+      properties: tileProperties,
+      lrid: lookupLrid,
+      known: occupancyByLridRef.current,
+    })
+
+    const loadTapOccupancy = (withOccupancy) => {
+      const controller = new AbortController()
+      parcelFetchAbortRef.current?.abort()
+      parcelFetchAbortRef.current = controller
+      getToken().then((token) => {
+        if (controller.signal.aborted || currentPopupRef.current !== requestId) return null
+        return fetchParcelOccupancy({
+          lat: clickPoint.lat,
+          lng: clickPoint.lng,
+          lrid: lookupLrid,
+          token,
+          signal: controller.signal,
+        })
+      }).then((result) => {
+        if (controller.signal.aborted || currentPopupRef.current !== requestId || !result) return
+        if (result.limitReached) {
+          presentParcelOnMap(withOccupancy(buildTileParcelData(), {
+            occupancyNote: result.note || OCCUPANCY_LIMIT_NOTE,
+          }))
+          return
+        }
+        if (result.ownerOccupied && lookupLrid) noteOccupancy(lookupLrid, result.ownerOccupied)
+        if (result.ownerOccupied) {
+          presentParcelOnMap(withOccupancy(buildTileParcelData(), {
+            ownerOccupied: result.ownerOccupied,
+          }))
+        }
+      }).catch((err) => {
+        if (err?.name === 'AbortError') return
+      })
+    }
+
     if (isMultiSelectActive) {
       // Multi-select mode: toggle selection
       setSelectedParcels(prev => {
@@ -3128,14 +3183,31 @@ function App() {
       parcelLayerRef.current?.applyClickedHighlight?.(featureStateId, tileParcelId)
 
       const initialParcel = buildTileParcelData()
-      // Show tile attrs immediately; enrichment patches owner / OO / beds in place.
-      presentParcelOnMap(initialParcel)
+      const withOccupancy = (parcel, extra = {}) => ({
+        ...parcel,
+        ownerOccupied: extra.ownerOccupied ?? parcel.ownerOccupied,
+        occupancyLabel: extra.occupancyLabel || '',
+        occupancyNote: extra.occupancyNote || '',
+      })
+      const plan = occupancyPlan()
+      if (plan.ownerOccupied && lookupLrid) noteOccupancy(lookupLrid, plan.ownerOccupied)
+      presentParcelOnMap(plan.action === 'lookup' ? initialParcel : withOccupancy(initialParcel, plan))
 
       if (needsEnrichment) {
+        // The existing details lookup is the one provider call. Occupancy
+        // comes from that record. Do not also call the occupancy endpoint.
         loadLandRecordsParcel((parcelData) => {
           if (currentPopupRef.current !== requestId || !parcelData) return
-          presentParcelOnMap(parcelData)
+          const occ = computeOwnerOccupied(parcelData.properties)
+          if (occ && lookupLrid) noteOccupancy(lookupLrid, occ)
+          const keep = plan.action === 'lookup' ? {} : plan
+          presentParcelOnMap(withOccupancy(parcelData, {
+            ownerOccupied: occ || keep.ownerOccupied,
+            occupancyLabel: occ ? '' : keep.occupancyLabel,
+          }))
         })
+      } else if (plan.action === 'lookup' && lookupLrid) {
+        loadTapOccupancy(withOccupancy)
       }
 
       if (parcelRecenterTimerRef.current) clearTimeout(parcelRecenterTimerRef.current)
@@ -3150,7 +3222,7 @@ function App() {
       })
     }
     
-  }, [isMultiSelectActive, lists, currentUser, authLoading, mapInstanceRef, skipTracingInProgress, showToast, presentParcelOnMap, nav, centerMapOnParcel])
+  }, [isMultiSelectActive, lists, currentUser, authLoading, mapInstanceRef, skipTracingInProgress, showToast, presentParcelOnMap, nav, centerMapOnParcel, getToken, noteOccupancy])
 
   // Add single parcel to list (called from popup button)
   const handleAddSingleParcelToList = useCallback(async (listId) => {
@@ -4632,6 +4704,7 @@ function App() {
             leads={leads}
             leadStatuses={leadStatuses}
             dealCountByLead={dealCountByLead}
+            occupancyByLrid={occupancyByLrid}
             boundaryColor={settings.parcelBoundaryColor}
             boundaryOpacity={settings.parcelBoundaryOpacity}
             onLayerReady={(layerFunctions) => {

@@ -4,7 +4,7 @@ vi.mock('../apiBase', () => ({
   resolveApiUrl: (url) => url,
 }))
 
-import { fetchViewportOccupancy } from '../fetchParcelOccupancy.js'
+import { fetchParcelOccupancy, fetchViewportOccupancy } from '../fetchParcelOccupancy.js'
 
 describe('fetchViewportOccupancy', () => {
   beforeEach(() => {
@@ -23,5 +23,23 @@ describe('fetchViewportOccupancy', () => {
     })
     expect(result).toEqual({ occupancy: {}, key: '', fetched: false })
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('asks /api/parcel-occupancy for one tapped parcel', async () => {
+    fetch.mockResolvedValue({
+      ok: true,
+      json: async () => ({ ownerOccupied: 'No', limitReached: false, cached: false, note: '' }),
+    })
+    const result = await fetchParcelOccupancy({
+      lat: 32.77,
+      lng: -96.8,
+      lrid: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+      token: 'tok',
+    })
+    expect(result.ownerOccupied).toBe('No')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const url = String(fetch.mock.calls[0][0])
+    expect(url).toContain('/api/parcel-occupancy?')
+    expect(url).not.toContain('parcel-bbox')
   })
 })

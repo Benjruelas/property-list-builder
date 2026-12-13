@@ -53,7 +53,11 @@ function decode(raw) {
       return { miss: true, source: 'negative' }
     }
     if (!parsed.properties) return null
-    return { properties: parsed.properties, source: parsed.source || 'cache' }
+    return {
+      properties: parsed.properties,
+      source: parsed.source || 'cache',
+      scope: parsed.scope === 'occupancy' ? 'occupancy' : 'full',
+    }
   } catch {
     return null
   }
@@ -107,9 +111,10 @@ export async function readParcelLookupCache({ lrid, lat, lng } = {}) {
 }
 
 /** Store properties only. Geometry stays out of Redis. */
-export async function writeParcelLookupCache({ lrid, lat, lng, properties, source } = {}) {
+export async function writeParcelLookupCache({ lrid, lat, lng, properties, source, scope } = {}) {
   if (!properties || typeof properties !== 'object') return
   const payload = { properties, source: source || 'lookup' }
+  if (scope === 'occupancy') payload.scope = 'occupancy'
   const keys = [lridCacheKey(lrid), pointCacheKey(lat, lng)].filter(Boolean)
   if (!keys.length) return
   if (r2Configured()) {

@@ -101,7 +101,14 @@ export function ParcelPopupV1({
           {popupData.detailsNotice && (
             <p className="parcel-popup-card__muted text-[11px] leading-snug">{popupData.detailsNotice}</p>
           )}
-          <OwnerOccupiedBadge ownerOccupied={popupData.ownerOccupied} inParcelPopup />
+          <OwnerOccupiedBadge
+            ownerOccupied={popupData.ownerOccupied}
+            label={popupData.occupancyLabel}
+            inParcelPopup
+          />
+          {popupData.occupancyNote ? (
+            <p className="parcel-popup-card__muted text-[11px] leading-snug">{popupData.occupancyNote}</p>
+          ) : null}
           {popupData.age !== null && popupData.age !== undefined && (
             <span className="parcel-popup-card__chip inline-flex items-center px-2 py-0.5 rounded-full text-[10px]">
               {popupData.age} yrs

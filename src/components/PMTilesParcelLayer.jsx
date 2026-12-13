@@ -31,17 +31,72 @@ import {
 //
 // Tiles may use source-layer `parcel_us` OR `parcels` (Cedar Hill is mostly the
 // latter). Paint and hit-test both.
-/** House-number labels. Ownership glyphs are off. */
+const OO_YES_IMAGE = 'parcel-owner-occupied'
+const OO_NO_IMAGE = 'parcel-absentee'
+const KNOWN_OCCUPANCY = ['any', ['==', ['get', '_oo'], 1], ['==', ['get', '_oo'], 0]]
+
+/** Local canvas glyph. Unknown occupancy leaves the icon image empty. */
+function createHomeIconImageData(color) {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.clearRect(0, 0, 64, 64)
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 6
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)'
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.moveTo(32, 8)
+  ctx.lineTo(8, 30)
+  ctx.lineTo(16, 30)
+  ctx.lineTo(16, 56)
+  ctx.lineTo(26, 56)
+  ctx.lineTo(26, 40)
+  ctx.lineTo(38, 40)
+  ctx.lineTo(38, 56)
+  ctx.lineTo(48, 56)
+  ctx.lineTo(48, 30)
+  ctx.lineTo(56, 30)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  return ctx.getImageData(0, 0, 64, 64)
+}
+
+function ensureOwnershipIcons(map) {
+  try {
+    const yes = createHomeIconImageData('#22c55e')
+    const no = createHomeIconImageData('#eab308')
+    if (yes && !map.hasImage?.(OO_YES_IMAGE)) map.addImage(OO_YES_IMAGE, yes, { pixelRatio: 2 })
+    if (no && !map.hasImage?.(OO_NO_IMAGE)) map.addImage(OO_NO_IMAGE, no, { pixelRatio: 2 })
+  } catch { /* canvas or addImage can be missing in tests */ }
+}
+
+/** House-number labels. A glyph appears only when _oo is already known. */
 function parcelLabelLayerLayout() {
   return {
     'text-field': ['get', '_label'],
     'text-font': ['Open Sans Semibold'],
     'text-size': ['interpolate', ['linear'], ['zoom'], 17, 10, 20, 14],
-    'text-anchor': 'center',
+    'text-anchor': ['case', KNOWN_OCCUPANCY, 'right', 'center'],
+    'text-offset': ['case', KNOWN_OCCUPANCY, ['literal', [-0.15, 0]], ['literal', [0, 0]]],
     'text-allow-overlap': false,
     'text-ignore-placement': false,
     'text-padding': 2,
     'symbol-placement': 'point',
+    'icon-image': [
+      'case',
+      ['==', ['get', '_oo'], 1], OO_YES_IMAGE,
+      ['==', ['get', '_oo'], 0], OO_NO_IMAGE,
+      '',
+    ],
+    'icon-size': 0.45,
+    'icon-anchor': 'left',
+    'icon-offset': [2, 0],
+    'icon-allow-overlap': false,
   }
 }
 
@@ -261,6 +316,8 @@ export function PMTilesParcelLayer({
   dealCountByLead = null,
   boundaryColor = '#2563eb',
   boundaryOpacity = 80,
+  /** lrid → 1 (owner-occupied) or 0 (absentee), already known this session. */
+  occupancyByLrid = null,
   onLayerReady,
 }) {
   const onParcelClickRef = useRef(onParcelClick)
@@ -268,6 +325,8 @@ export function PMTilesParcelLayer({
   const isMultiSelectRef = useRef(isMultiSelectActive)
   isMultiSelectRef.current = isMultiSelectActive
 
+  const occupancyRef = useRef(occupancyByLrid)
+  occupancyRef.current = occupancyByLrid
   const colorRef = useRef(boundaryColor || '#2563eb')
   const opacityRef = useRef(boundaryOpacity ?? 80)
   const clickedRef = useRef(clickedParcelId)
@@ -524,6 +583,12 @@ export function PMTilesParcelLayer({
     refreshLabelsForLeadsRef.current?.()
   }, [leadParcelColors, leads, leadStatuses, dealCountByLead, syncLeadFeatureStates, mapReady])
 
+  // A tap can learn occupancy after labels were drawn. Refresh from the
+  // session map only — never look up neighbors to decorate house numbers.
+  useEffect(() => {
+    refreshLabelsForLeadsRef.current?.()
+  }, [occupancyByLrid])
+
   // Reconcile feature-state with selectedParcels prop. This handles external
   // selection changes (list operations, etc.) and keeps the optimistic
   // click-handler updates aligned with the authoritative React state.
@@ -597,6 +662,7 @@ export function PMTilesParcelLayer({
         features,
         leadParcelIdsRef.current,
         currentLeadPoints(),
+        occupancyRef.current,
       )
       const key = labelGeoJSONKey(geo)
       if (!force && key === lastLabelKey) return geo
@@ -678,6 +744,7 @@ export function PMTilesParcelLayer({
           color: colorRef.current,
           opacity: opacityRef.current ?? 80,
         })
+        ensureOwnershipIcons(map)
         if (!map.getSource(LABEL_SOURCE)) {
           map.addSource(LABEL_SOURCE, { type: 'geojson', data: emptyGeoJSON })
         }
