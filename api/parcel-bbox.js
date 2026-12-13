@@ -20,7 +20,7 @@ import {
 import { applyBboxCache, R2_BBOX_TTL_MS, TRANSIENT_CACHE_CONTROL } from './_lib/parcelCachePolicy.js'
 import { getR2Object, putR2Object } from './_lib/r2ObjectCache.js'
 import { loadOccupancyChunks } from './_lib/parcelBboxCache.js'
-import { consumeUpstreamParcelCall } from './_lib/parcelUpstreamBudget.js'
+import { consumeUpstreamParcelCall, sendParcelBudgetDenied } from './_lib/parcelUpstreamBudget.js'
 
 const WFS_BASE = 'https://api.landrecords.us/pro/wfs'
 const MAX_COUNT = 200
@@ -114,15 +114,18 @@ export default async function handler(req, res) {
       get: (key) => getR2Object(key, R2_BBOX_TTL_MS),
       put: (key, body) => putR2Object(key, body, 'application/json'),
       allowUpstream: () => consumeUpstreamParcelCall({ ip, kind: 'bbox' }),
+      getStale: (key) => getR2Object(key, 0), // 0 keeps an expired R2 chunk; still not a provider call
       fetchChunk: async (_tile, bounds) => {
         const { features } = await fetchWfsByBbox({ ...bounds, apiKey })
         return occupancyMapFromWfsFeatures(features)
       },
     })
     if (result.limited && result.upstream === 0 && result.hits === 0) {
-      res.setHeader('Cache-Control', TRANSIENT_CACHE_CONTROL)
-      res.setHeader('Retry-After', String(result.retryAfter || 3600))
-      return res.status(429).json({ error: 'Parcel lookup budget exceeded. Please try again later.' })
+      return sendParcelBudgetDenied(res, {
+        retryAfter: result.retryAfter,
+        scope: result.scope,
+        status: result.status,
+      })
     }
     res.setHeader('X-Parcel-Cache', result.upstream === 0 ? 'r2' : 'miss')
     res.setHeader('X-Parcel-Chunks', String(tiles.length))

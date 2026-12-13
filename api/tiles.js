@@ -14,7 +14,7 @@ import {
   TRANSIENT_CACHE_CONTROL,
 } from './_lib/parcelCachePolicy.js'
 import { getR2Object, putR2Object, readVersionedObject } from './_lib/r2ObjectCache.js'
-import { consumeUpstreamParcelCall } from './_lib/parcelUpstreamBudget.js'
+import { consumeUpstreamParcelCall, sendParcelBudgetDenied } from './_lib/parcelUpstreamBudget.js'
 
 const EMPTY_MARKER = Buffer.alloc(0)
 const TRANSIENT_RETRY_DELAY_MS = 250
@@ -104,8 +104,25 @@ async function fetchLandRecordsPbf(zi, xi, yi) {
   return { error: lastError }
 }
 
-function readTile(key) {
-  return getR2Object(key, R2_TILE_TTL_MS)
+function readTile(key, ttlMs = R2_TILE_TTL_MS) {
+  return getR2Object(key, ttlMs)
+}
+
+function readCachedTile(zi, xi, yi, ttlMs) {
+  return readVersionedObject({
+    get: (key) => readTile(key, ttlMs),
+    put: (key, body) => writeTile(key, body).catch(() => {}),
+    key: tileObjectKey(zi, xi, yi),
+    legacyKey: legacyTileObjectKey(zi, xi, yi),
+  })
+}
+
+function sendTileBytes(res, zi, body, cacheState) {
+  res.setHeader('X-Parcel-Cache', cacheState)
+  if (body.length === 0) return sendEmptyTile(res, zi)
+  res.setHeader('Content-Type', 'application/x-protobuf')
+  applyTileCache(res)
+  return res.status(200).send(body)
 }
 
 function writeTile(key, body) {
@@ -132,28 +149,22 @@ export default async function handler(req, res) {
   const r2Key = tileObjectKey(zi, xi, yi)
 
   try {
-    const cached = await readVersionedObject({
-      get: readTile,
-      put: (key, body) => writeTile(key, body).catch(() => {}),
-      key: r2Key,
-      legacyKey: legacyTileObjectKey(zi, xi, yi),
-    })
-    if (cached !== null) {
-      res.setHeader('X-Parcel-Cache', 'r2')
-      if (cached.length === 0) return sendEmptyTile(res, zi)
-      res.setHeader('Content-Type', 'application/x-protobuf')
-      applyTileCache(res)
-      return res.status(200).send(cached)
-    }
+    const cached = await readCachedTile(zi, xi, yi, R2_TILE_TTL_MS)
+    if (cached !== null) return sendTileBytes(res, zi, cached, 'r2')
   } catch (e) {
     console.error('R2 read error (falling through to origin):', e.message)
   }
 
   const budget = await consumeUpstreamParcelCall({ ip: clientIp(req), kind: 'tile' })
   if (!budget.allowed) {
-    res.setHeader('Cache-Control', TRANSIENT_CACHE_CONTROL)
-    res.setHeader('Retry-After', String(budget.retryAfter || 3600))
-    return res.status(429).json({ error: 'Parcel tile budget exceeded. Please try again later.' })
+    try {
+      // A zero TTL keeps an R2 object past its fresh lifetime. This is not a provider call.
+      const stale = await readCachedTile(zi, xi, yi, 0)
+      if (stale !== null) return sendTileBytes(res, zi, stale, 'stale')
+    } catch (e) {
+      console.error('R2 stale read error:', e.message)
+    }
+    return sendParcelBudgetDenied(res, budget)
   }
 
   const { upstream, error: fetchError } = await fetchLandRecordsPbf(zi, xi, yi)
