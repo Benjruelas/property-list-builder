@@ -1,16 +1,25 @@
 /**
- * LandRecords parcel attribute lookup (WFS by lrid, then WMS GetFeatureInfo).
- * Vector tiles are a reduced MVT (`parcels`): address + values, no owner.
- * GET WFS with cql_filter looks like SQL to Cloudflare WAF, so we POST Filter XML.
+ * LandRecords parcel attribute lookup.
  *
- * Suburban vertex centroids often land in the street (Burleson). WMS
- * GetFeatureInfo samples that exact pixel and returns empty — fall back to a
- * small WFS BBOX and pick the nearest/matching parcel.
+ * An lrid is one POST of Filter XML (PropertyIsEqualTo). The cql_filter GET
+ * is not used: it is a second PARCEL_DETAILS charge, and Cloudflare treats
+ * that query string like SQL. A miss falls through to one WMS GetFeatureInfo
+ * (also details). A street-gap miss then uses a WFS BBOX, which is the query
+ * meter, and the POST and the bbox GET are counted separately.
+ *
+ * R2 (or Redis when R2 is unset) caches a hit by lrid and by rounded lat/lon
+ * for 30 days. A cache hit does not call the provider.
  */
 
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 import { landRecordsFetch } from './_lib/landRecordsAuth.js'
-import { consumeParcelLookup, sendParcelBudgetDenied } from './_lib/parcelUpstreamBudget.js'
+import {
+  consumeMeter,
+  latchMeterExhausted,
+  meterFromProvider,
+  sendParcelBudgetDenied,
+} from './_lib/parcelUpstreamBudget.js'
+import { readParcelLookupCache, writeParcelLookupCache } from './_lib/parcelLookupCache.js'
 import {
   pickParcelFeature,
   pickNearestParcelFeature,
@@ -31,14 +40,36 @@ const WMS_BBOX_DELTA = 0.00015
 const WFS_NEARBY_DELTA = 0.00045
 const WFS_NEARBY_COUNT = 40
 
-async function providerFetch(url, options) {
-  const gate = await consumeParcelLookup()
-  if (!gate.allowed) {
-    const error = new Error('parcel lookup budget')
-    error.budget = gate
-    throw error
+function budgetError(budget) {
+  const error = new Error('parcel lookup budget')
+  error.budget = budget
+  return error
+}
+
+async function noteUpstream429(res, meter) {
+  let resolved = meter
+  try {
+    const text = await res.text()
+    if (text) resolved = meterFromProvider(JSON.parse(text)?.meter) || meter
+  } catch {
+    // A non-JSON 429 still means this meter is exhausted.
   }
-  return landRecordsFetch(url, options)
+  await latchMeterExhausted(resolved)
+  throw budgetError({
+    allowed: false,
+    meter: resolved,
+    scope: 'monthly',
+    status: 503,
+    retryAfter: 3600,
+  })
+}
+
+async function providerFetch(url, options, meter) {
+  const gate = await consumeMeter(meter)
+  if (!gate.allowed) throw budgetError(gate)
+  const res = await landRecordsFetch(url, options)
+  if (res.status === 429) await noteUpstream429(res, meter)
+  return res
 }
 
 async function readJson(res) {
@@ -71,35 +102,21 @@ async function fetchWmsFeaturesByPoint(lat, lng, apiKey) {
   url.searchParams.set('info_format', 'application/json')
   url.searchParams.set('feature_count', '10')
 
-  const res = await providerFetch(url.toString(), { apiKey })
+  const res = await providerFetch(url.toString(), { apiKey }, 'details')
   if (!res.ok) return { status: res.status, features: [] }
   return { status: res.status, features: parseGeoJsonFeatures(await readJson(res)) }
 }
 
+/** One details request. The cql GET fallback was a second charge for the same parcel. */
 async function fetchWfsByLrid(lrid, apiKey) {
   const post = await providerFetch(WFS_BASE, {
     apiKey,
     method: 'POST',
     body: wfsGetFeatureByLridXml(lrid),
     contentType: 'application/xml',
-  })
-  let data = await readJson(post)
-  let properties = parseGeoJsonFeatureProperties(data)
-  if (properties) return { status: post.status, properties, via: 'post' }
-
-  const url = new URL(WFS_BASE)
-  url.searchParams.set('service', 'WFS')
-  url.searchParams.set('version', '2.0.0')
-  url.searchParams.set('request', 'GetFeature')
-  url.searchParams.set('typeNames', 'pro:parcel_us')
-  url.searchParams.set('cql_filter', `lrid='${lrid.replace(/'/g, "''")}'`)
-  url.searchParams.set('outputFormat', 'application/json')
-  url.searchParams.set('count', '1')
-
-  const get = await providerFetch(url.toString(), { apiKey })
-  data = await readJson(get)
-  properties = parseGeoJsonFeatureProperties(data)
-  return { status: get.status, properties, via: 'get' }
+  }, 'details')
+  const properties = parseGeoJsonFeatureProperties(await readJson(post))
+  return { status: post.status, properties, via: 'post' }
 }
 
 async function fetchWfsNearby(lat, lng, apiKey) {
@@ -118,7 +135,7 @@ async function fetchWfsNearby(lat, lng, apiKey) {
       count: WFS_NEARBY_COUNT,
     }),
     contentType: 'application/xml',
-  })
+  }, 'query')
   if (post.ok) {
     const features = parseGeoJsonFeatures(await readJson(post))
     if (features.length) return { status: post.status, features }
@@ -132,7 +149,7 @@ async function fetchWfsNearby(lat, lng, apiKey) {
   url.searchParams.set('bbox', `${west},${south},${east},${north},EPSG:4326`)
   url.searchParams.set('outputFormat', 'application/json')
   url.searchParams.set('count', String(WFS_NEARBY_COUNT))
-  const get = await providerFetch(url.toString(), { apiKey })
+  const get = await providerFetch(url.toString(), { apiKey }, 'query')
   const features = get.ok ? parseGeoJsonFeatures(await readJson(get)) : []
   return { status: get.status, features }
 }
@@ -168,6 +185,13 @@ export default async function handler(req, res) {
   }
 
   try {
+    const cached = await readParcelLookupCache({ lrid, lat, lng })
+    if (cached?.properties) {
+      res.setHeader('X-Parcel-Cache', 'hit')
+      res.setHeader('Cache-Control', 'private, max-age=120')
+      return res.status(200).json({ properties: cached.properties, source: 'cache' })
+    }
+
     let properties = null
     let source = 'wms'
     let wfsStatus = ''
@@ -212,11 +236,14 @@ export default async function handler(req, res) {
     if (wmsStatus) res.setHeader('X-Parcel-Wms', wmsStatus)
 
     if (!properties) {
-      // Do not cache empty misses — SW/browser would keep clicks stuck on tile-only data.
+      // Do not cache empty misses — a later click should be able to try again.
+      res.setHeader('X-Parcel-Cache', 'miss')
       res.setHeader('Cache-Control', 'private, no-store')
       return res.status(200).json({ properties: null, source: 'none' })
     }
 
+    await writeParcelLookupCache({ lrid: lrid || properties.lrid, lat, lng, properties, source })
+    res.setHeader('X-Parcel-Cache', 'miss')
     res.setHeader('Cache-Control', 'private, max-age=120')
     return res.status(200).json({ properties, source })
   } catch (e) {

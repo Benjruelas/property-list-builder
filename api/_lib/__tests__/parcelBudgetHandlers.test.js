@@ -80,9 +80,12 @@ describe('parcel cap handlers', () => {
     store.clear()
     getR2Object.mockClear()
     resetUpstreamBudgetState()
-    vi.stubEnv('PARCEL_MONTHLY_CAP', '100')
-    vi.stubEnv('PARCEL_DAILY_CAP', '100')
-    vi.stubEnv('PARCEL_IP_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_TILE_MONTHLY_CAP', '100')
+    vi.stubEnv('PARCEL_TILE_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_TILE_IP_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_QUERY_MONTHLY_CAP', '100')
+    vi.stubEnv('PARCEL_QUERY_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_QUERY_IP_DAILY_CAP', '100')
     vi.stubEnv('LANDRECORDS_API_KEY', 'test-key')
     vi.stubEnv('VERCEL_ENV', '')
     vi.stubEnv('NODE_ENV', 'test')
@@ -103,7 +106,7 @@ describe('parcel cap handlers', () => {
     expect(res.headers['X-Parcel-Cache']).toBe('r2')
     expect(Buffer.from(res.sent).toString()).toBe('fresh-pbf')
     expect(fetch).not.toHaveBeenCalled()
-    expect((await readUpstreamUsage()).monthlyCount).toBe(0)
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(0)
   })
 
   it('does not count an R2 occupancy hit or call upstream', async () => {
@@ -116,11 +119,11 @@ describe('parcel cap handlers', () => {
     expect(res.statusCode).toBe(200)
     expect(res.body.occupancy['lrid-1'].owneraddr).toBe('1 Main')
     expect(fetch).not.toHaveBeenCalled()
-    expect((await readUpstreamUsage()).monthlyCount).toBe(0)
+    expect((await readUpstreamUsage()).query.monthlyCount).toBe(0)
   })
 
   it('returns 503 with CORS and does not call upstream when the month is spent', async () => {
-    vi.stubEnv('PARCEL_MONTHLY_CAP', '1')
+    vi.stubEnv('PARCEL_TILE_MONTHLY_CAP', '1')
     await consumeUpstreamParcelCall({ ip: '198.51.100.4', kind: 'tile' })
     const res = mockRes()
     await tilesHandler(tileReq(), res)
@@ -129,16 +132,17 @@ describe('parcel cap handlers', () => {
       code: 'parcel_budget',
       scope: 'monthly',
       error: 'Parcel data is temporarily unavailable.',
+      meter: 'tile',
     })
     expect(res.headers['Access-Control-Allow-Origin']).toBe('*')
     expect(Number(res.headers['Retry-After'])).toBeGreaterThanOrEqual(60)
     expect(res.headers['Cache-Control']).toBe('private, no-store')
     expect(fetch).not.toHaveBeenCalled()
-    expect((await readUpstreamUsage()).monthlyCount).toBe(1)
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(1)
   })
 
   it('serves a stale tile instead of calling upstream when the cap is spent', async () => {
-    vi.stubEnv('PARCEL_MONTHLY_CAP', '1')
+    vi.stubEnv('PARCEL_TILE_MONTHLY_CAP', '1')
     store.set(tileObjectKey(14, 1, 2), { body: Buffer.from('stale-pbf'), stale: true })
     await consumeUpstreamParcelCall({ ip: '198.51.100.5', kind: 'tile' })
     const res = mockRes()
@@ -147,11 +151,12 @@ describe('parcel cap handlers', () => {
     expect(res.headers['X-Parcel-Cache']).toBe('stale')
     expect(Buffer.from(res.sent).toString()).toBe('stale-pbf')
     expect(fetch).not.toHaveBeenCalled()
-    expect((await readUpstreamUsage()).monthlyCount).toBe(1)
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(1)
   })
 
   it('returns 429 with CORS for the daily cap and does not call upstream', async () => {
-    vi.stubEnv('PARCEL_DAILY_CAP', '1')
+    vi.stubEnv('PARCEL_QUERY_DAILY_CAP', '1')
+    vi.stubEnv('PARCEL_QUERY_MONTHLY_CAP', '100')
     await consumeUpstreamParcelCall({ ip: '198.51.100.6', kind: 'bbox' })
     const res = mockRes()
     await bboxHandler(bboxReq(), res)
@@ -175,10 +180,10 @@ describe('parcel cap handlers', () => {
       query: {},
     }, res)
     expect(res.statusCode).toBe(200)
-    expect(res.body.monthlyCount).toBe(1)
-    expect(res.body.monthlyCap).toBe(100)
-    expect(res.body.dailyCap).toBe(100)
-    expect(res.body.ipDailyCap).toBe(100)
+    expect(res.body.tile.monthlyCount).toBe(1)
+    expect(res.body.tile.monthlyCap).toBe(100)
+    expect(res.body.tile.dailyCap).toBe(100)
+    expect(res.body.query.dailyCap).toBe(100)
     expect(res.headers['Access-Control-Allow-Origin']).toBe('*')
     expect(fetch).not.toHaveBeenCalled()
   })

@@ -5,6 +5,7 @@ import {
   mapProperties,
   mergeParcelProperties,
   tileHasOwnerName,
+  tileCoversClickPanel,
   tileNeedsAssessorEnrichment,
   formatAssessorCurrency,
 } from '../parcelPropertyMap'
@@ -78,16 +79,19 @@ describe('tileHasOwnerName', () => {
 })
 
 describe('tileNeedsAssessorEnrichment', () => {
-  it('enriches when owner, mailing, or year built is missing', () => {
+  it('skips the detail lookup when the tile already fills the click card', () => {
     expect(tileNeedsAssessorEnrichment({ SITUS_ADDR: '100 W ABRAM ST', MKT_VAL: 100 })).toBe(true)
-    expect(tileNeedsAssessorEnrichment({
+    expect(tileCoversClickPanel({
       OWNER_NAME: 'JANE DOE',
       SITUS_ADDR: '100 W ABRAM ST',
     })).toBe(true)
     expect(tileNeedsAssessorEnrichment({
       OWNER_NAME: 'JANE DOE',
-      MAIL_ADDR: '100 W ABRAM ST',
-      YEAR_BUILT: 1990,
+      SITUS_ADDR: '100 W ABRAM ST',
+    })).toBe(false)
+    expect(tileNeedsAssessorEnrichment({
+      OWNER_NAME: 'JANE DOE',
+      MKT_VAL: 100,
     })).toBe(false)
   })
 })

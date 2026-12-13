@@ -98,6 +98,9 @@ export function ParcelPopupV1({
               Limited assessor data
             </span>
           )}
+          {popupData.detailsNotice && (
+            <p className="parcel-popup-card__muted text-[11px] leading-snug">{popupData.detailsNotice}</p>
+          )}
           <OwnerOccupiedBadge ownerOccupied={popupData.ownerOccupied} inParcelPopup />
           {popupData.age !== null && popupData.age !== undefined && (
             <span className="parcel-popup-card__chip inline-flex items-center px-2 py-0.5 rounded-full text-[10px]">

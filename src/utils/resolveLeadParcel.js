@@ -1,5 +1,5 @@
 import { fetchLandRecordsParcel } from './fetchLandRecordsParcel'
-import { resolveParcelId, mergeParcelProperties, tileHasOwnerName } from './parcelPropertyMap'
+import { resolveParcelId, mergeParcelProperties, tileNeedsAssessorEnrichment } from './parcelPropertyMap'
 import { getFullAddress } from './dealPipeline'
 import { buildLeadPrefillFromParcel } from './leads'
 import { geocodeAddressForLead } from './geocodeAddress'
@@ -41,7 +41,7 @@ export function parcelDataFromTileHit(tileHit, lat, lng) {
 }
 
 function tileHitHasAssessorData(tileParcel) {
-  return tileHasOwnerName(tileParcel?.properties)
+  return !tileNeedsAssessorEnrichment(tileParcel?.properties)
 }
 
 /**

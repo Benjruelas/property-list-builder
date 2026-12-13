@@ -59,9 +59,9 @@ describe('parcel budget warning flag TTL', () => {
     redis.records.clear()
     redis.calls.length = 0
     resetUpstreamBudgetState()
-    vi.stubEnv('PARCEL_MONTHLY_CAP', '2')
-    vi.stubEnv('PARCEL_DAILY_CAP', '100')
-    vi.stubEnv('PARCEL_IP_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_TILE_MONTHLY_CAP', '2')
+    vi.stubEnv('PARCEL_TILE_DAILY_CAP', '100')
+    vi.stubEnv('PARCEL_TILE_IP_DAILY_CAP', '100')
     vi.spyOn(console, 'warn').mockImplementation(() => {})
   })
 
