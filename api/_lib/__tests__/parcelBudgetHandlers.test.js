@@ -163,16 +163,19 @@ describe('parcel cap handlers', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  it('does not count an R2 occupancy hit or call upstream', async () => {
+  it('returns 410 for an occupancy bbox without R2 or an upstream call', async () => {
     store.set(bboxObjectKey(16, 1, 2), {
       body: Buffer.from(JSON.stringify({ 'lrid-1': { owneraddr: '1 Main' } })),
       stale: false,
     })
     const res = mockRes()
     await bboxHandler(bboxReq(), res)
-    expect(res.statusCode).toBe(200)
-    expect(res.body.occupancy['lrid-1'].owneraddr).toBe('1 Main')
+    expect(res.statusCode).toBe(410)
+    expect(res.body.error).toBe('Parcel occupancy lookups are disabled')
+    expect(res.headers['X-Parcel-Cache']).toBe('disabled')
     expect(fetch).not.toHaveBeenCalled()
+    expect(getR2Object).not.toHaveBeenCalled()
+    expect(putR2Object).not.toHaveBeenCalled()
     expect((await readUpstreamUsage()).query.monthlyCount).toBe(0)
   })
 
@@ -208,20 +211,19 @@ describe('parcel cap handlers', () => {
     expect((await readUpstreamUsage()).tile.monthlyCount).toBe(1)
   })
 
-  it('returns 429 with CORS for the daily cap and does not call upstream', async () => {
+  it('returns 410 for an occupancy bbox even when the query budget is spent', async () => {
     vi.stubEnv('PARCEL_QUERY_DAILY_CAP', '1')
     vi.stubEnv('PARCEL_QUERY_MONTHLY_CAP', '100')
     await consumeUpstreamParcelCall({ ip: '198.51.100.6', kind: 'bbox' })
+    const before = (await readUpstreamUsage()).query.monthlyCount
     const res = mockRes()
     await bboxHandler(bboxReq(), res)
-    expect(res.statusCode).toBe(429)
-    expect(res.body).toMatchObject({
-      code: 'parcel_budget',
-      scope: 'daily',
-    })
+    expect(res.statusCode).toBe(410)
     expect(res.headers['Access-Control-Allow-Origin']).toBe('*')
-    expect(res.headers['Retry-After']).toBeTruthy()
     expect(fetch).not.toHaveBeenCalled()
+    expect(getR2Object).not.toHaveBeenCalled()
+    expect(putR2Object).not.toHaveBeenCalled()
+    expect((await readUpstreamUsage()).query.monthlyCount).toBe(before)
   })
 
   it('lets an allowlisted admin read month-to-date usage', async () => {
