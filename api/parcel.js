@@ -8,18 +8,22 @@
  * meter, and the POST and the bbox GET are counted separately.
  *
  * R2 (or Redis when R2 is unset) caches a hit by lrid and by rounded lat/lon
- * for 30 days. A cache hit does not call the provider.
+ * for 30 days. An empty lookup is cached the same way for about an hour.
+ * Either hit does not call the provider.
  */
 
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 import { landRecordsFetch } from './_lib/landRecordsAuth.js'
 import {
+  budgetFromUpstream429,
   consumeMeter,
-  latchMeterExhausted,
-  meterFromProvider,
   sendParcelBudgetDenied,
 } from './_lib/parcelUpstreamBudget.js'
-import { readParcelLookupCache, writeParcelLookupCache } from './_lib/parcelLookupCache.js'
+import {
+  readParcelLookupCache,
+  writeParcelLookupCache,
+  writeParcelLookupMiss,
+} from './_lib/parcelLookupCache.js'
 import {
   pickParcelFeature,
   pickNearestParcelFeature,
@@ -47,21 +51,14 @@ function budgetError(budget) {
 }
 
 async function noteUpstream429(res, meter) {
-  let resolved = meter
+  let text = ''
   try {
-    const text = await res.text()
-    if (text) resolved = meterFromProvider(JSON.parse(text)?.meter) || meter
+    text = await res.text()
   } catch {
-    // A non-JSON 429 still means this meter is exhausted.
+    text = ''
   }
-  await latchMeterExhausted(resolved)
-  throw budgetError({
-    allowed: false,
-    meter: resolved,
-    scope: 'monthly',
-    status: 503,
-    retryAfter: 3600,
-  })
+  const { budget } = await budgetFromUpstream429(text, meter)
+  throw budgetError(budget)
 }
 
 async function providerFetch(url, options, meter) {
@@ -186,6 +183,11 @@ export default async function handler(req, res) {
 
   try {
     const cached = await readParcelLookupCache({ lrid, lat, lng })
+    if (cached?.miss) {
+      res.setHeader('X-Parcel-Cache', 'negative')
+      res.setHeader('Cache-Control', 'private, max-age=60')
+      return res.status(200).json({ properties: null, source: 'negative' })
+    }
     if (cached?.properties) {
       res.setHeader('X-Parcel-Cache', 'hit')
       res.setHeader('Cache-Control', 'private, max-age=120')
@@ -236,9 +238,11 @@ export default async function handler(req, res) {
     if (wmsStatus) res.setHeader('X-Parcel-Wms', wmsStatus)
 
     if (!properties) {
-      // Do not cache empty misses — a later click should be able to try again.
-      res.setHeader('X-Parcel-Cache', 'miss')
-      res.setHeader('Cache-Control', 'private, no-store')
+      // An empty parcel stays empty for about an hour, so the next click
+      // does not spend another details and search request.
+      await writeParcelLookupMiss({ lrid, lat, lng })
+      res.setHeader('X-Parcel-Cache', 'negative')
+      res.setHeader('Cache-Control', 'private, max-age=60')
       return res.status(200).json({ properties: null, source: 'none' })
     }
 

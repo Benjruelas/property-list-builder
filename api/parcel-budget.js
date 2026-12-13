@@ -5,8 +5,9 @@
  * (resets at 00:05 UTC on the 1st).
  * POST { meter: 'tile'|'details'|'query', count } sets that meter's stored
  * month counter so it can be seeded from the Landstats dashboard. The env
- * PARCEL_*_MONTH_OFFSET is added on top of the stored count; set one or the
- * other for the same usage, not both.
+ * PARCEL_*_MONTH_OFFSET is added on top of the stored count only while the
+ * provider month equals PARCEL_OFFSET_MONTH. Set one or the other for the
+ * same usage, not both.
  *
  * Production requires MIGRATE_ADMIN_UIDS or ADMIN_UIDS (uid or email).
  * Outside production an authenticated caller can use it when no allowlist

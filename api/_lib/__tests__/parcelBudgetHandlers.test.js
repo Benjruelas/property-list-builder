@@ -188,6 +188,95 @@ describe('parcel cap handlers', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('counts a 5xx retry as its own tile request', async () => {
+    vi.stubEnv(
+      'LANDRECORDS_TILE_URL',
+      'https://api.landrecords.us/pro:parcel_us@EPSG:3857x2@pbf',
+    )
+    let calls = 0
+    fetch.mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) return { ok: false, status: 502, text: async () => '' }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => Uint8Array.from([9, 9]).buffer,
+      }
+    })
+    const res = mockRes()
+    await tilesHandler(tileReq(), res)
+    expect(res.statusCode).toBe(200)
+    expect(calls).toBe(2)
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(2)
+  })
+
+  it('counts the next tile URL after a 401', async () => {
+    vi.stubEnv(
+      'LANDRECORDS_TILE_URL',
+      'https://api.landrecords.us/pro/gwc/service/tms/1.0.0/pro:parcel_us@EPSG:3857x2@pbf',
+    )
+    let calls = 0
+    fetch.mockImplementation(async () => {
+      calls += 1
+      if (calls === 1) return { ok: false, status: 401, text: async () => '' }
+      return {
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => Uint8Array.from([4]).buffer,
+      }
+    })
+    const res = mockRes()
+    await tilesHandler(tileReq(), res)
+    expect(res.statusCode).toBe(200)
+    expect(calls).toBe(2)
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(2)
+  })
+
+  it('does not latch tiles for the month on a non-JSON 429', async () => {
+    vi.stubEnv(
+      'LANDRECORDS_TILE_URL',
+      'https://api.landrecords.us/pro:parcel_us@EPSG:3857x2@pbf',
+    )
+    fetch.mockImplementation(async () => ({
+      ok: false,
+      status: 429,
+      text: async () => 'slow down',
+    }))
+    const first = mockRes()
+    await tilesHandler(tileReq(), first)
+    expect(first.statusCode).toBe(429)
+    expect(first.body.scope).toBe('burst')
+    const second = mockRes()
+    await tilesHandler(tileReq(), second)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(2)
+  })
+
+  it('latches tiles when the 429 body names PARCEL_TILE_VECTOR', async () => {
+    vi.stubEnv('PARCEL_TILE_MONTHLY_CAP', '80')
+    vi.stubEnv(
+      'LANDRECORDS_TILE_URL',
+      'https://api.landrecords.us/pro:parcel_us@EPSG:3857x2@pbf',
+    )
+    fetch.mockImplementation(async () => ({
+      ok: false,
+      status: 429,
+      text: async () => JSON.stringify({
+        meter: 'PARCEL_TILE_VECTOR',
+        error: 'over its monthly limit',
+      }),
+    }))
+    const first = mockRes()
+    await tilesHandler(tileReq(), first)
+    expect(first.statusCode).toBe(503)
+    expect(first.body.scope).toBe('monthly')
+    const second = mockRes()
+    await tilesHandler(tileReq(), second)
+    expect(second.statusCode).toBe(503)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect((await readUpstreamUsage()).tile.monthlyCount).toBe(80)
+  })
+
   it('hides usage from someone who is not on the admin allowlist', async () => {
     vi.stubEnv('ADMIN_UIDS', 'other@example.com')
     const res = mockRes()

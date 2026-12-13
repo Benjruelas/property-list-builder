@@ -15,9 +15,8 @@ import {
 } from './_lib/parcelCachePolicy.js'
 import { getR2Object, putR2Object, readVersionedObject } from './_lib/r2ObjectCache.js'
 import {
+  budgetFromUpstream429,
   consumeMeter,
-  latchMeterExhausted,
-  meterFromProvider,
   sendParcelBudgetDenied,
 } from './_lib/parcelUpstreamBudget.js'
 
@@ -63,43 +62,54 @@ async function fetchOnce(url, headers) {
  * Cloudflare 403s `User-Agent: node`. Use a real UA, and if the configured
  * GWC TMS path still 401/403, try the XYZ path the API root advertises.
  */
-async function fetchLandRecordsPbf(zi, xi, yi) {
+async function fetchLandRecordsPbf(zi, xi, yi, ip) {
   const headers = landRecordsAuthHeaders()
   const urls = originParcelTileUrls(zi, xi, yi)
   let lastError
   let lastUpstream
 
+  const attempt = async (url) => {
+    const gate = await consumeMeter('tile', { ip })
+    if (!gate.allowed) return { budget: gate }
+    try {
+      return { upstream: await fetchOnce(url, headers) }
+    } catch (error) {
+      return { error }
+    }
+  }
+
   for (let i = 0; i < urls.length; i++) {
     const url = urls[i]
-    let upstream
-    try {
-      upstream = await fetchOnce(url, headers)
-    } catch (e) {
-      lastError = e
+    const first = await attempt(url)
+    if (first.budget) return { budget: first.budget, upstream: lastUpstream }
+    if (first.error) {
+      lastError = first.error
       if (i === urls.length - 1) break
       continue
     }
+    let upstream = first.upstream
 
     if (upstream.ok || upstream.status === 404 || upstream.status === 204) {
       return { upstream }
     }
 
     if (isRetryableParcelUpstreamStatus(upstream.status)) {
-      try {
-        await delay(TRANSIENT_RETRY_DELAY_MS)
-        upstream = await fetchOnce(url, headers)
-        if (upstream.ok || upstream.status === 404 || upstream.status === 204) {
-          return { upstream }
-        }
-      } catch (e) {
-        lastError = e
+      await delay(TRANSIENT_RETRY_DELAY_MS)
+      const retry = await attempt(url)
+      if (retry.budget) return { budget: retry.budget, upstream }
+      if (retry.error) {
+        lastError = retry.error
         lastUpstream = upstream
         continue
+      }
+      upstream = retry.upstream
+      if (upstream.ok || upstream.status === 404 || upstream.status === 204) {
+        return { upstream }
       }
     }
 
     lastUpstream = upstream
-    // 429: the tile meter is spent. Do not try the next URL.
+    // 429: stop. A named quota latches; a burst does not try the next URL.
     if (upstream.status === 429) return { upstream }
     // 401/403: next candidate URL (advertised XYZ). Other errors: stop.
     if (upstream.status !== 401 && upstream.status !== 403) {
@@ -162,8 +172,9 @@ export default async function handler(req, res) {
     console.error('R2 read error (falling through to origin):', e.message)
   }
 
-  const budget = await consumeMeter('tile', { ip: clientIp(req) })
-  if (!budget.allowed) {
+  const ip = clientIp(req)
+  const fetched = await fetchLandRecordsPbf(zi, xi, yi, ip)
+  if (fetched.budget && !fetched.upstream) {
     try {
       // A zero TTL keeps an R2 object past its fresh lifetime. This is not a provider call.
       const stale = await readCachedTile(zi, xi, yi, 0)
@@ -171,10 +182,10 @@ export default async function handler(req, res) {
     } catch (e) {
       console.error('R2 stale read error:', e.message)
     }
-    return sendParcelBudgetDenied(res, budget)
+    return sendParcelBudgetDenied(res, fetched.budget)
   }
 
-  const { upstream, error: fetchError } = await fetchLandRecordsPbf(zi, xi, yi)
+  const { upstream, error: fetchError } = fetched
   if (fetchError || !upstream) {
     console.error('LandRecords fetch error:', fetchError?.message || 'no response')
     return sendTransientTile(res, zi)
@@ -187,20 +198,14 @@ export default async function handler(req, res) {
   }
 
   if (upstream.status === 429) {
-    let meter = 'tile'
+    let text = ''
     try {
-      const text = await upstream.text()
-      if (text) meter = meterFromProvider(JSON.parse(text)?.meter) || 'tile'
+      text = await upstream.text()
     } catch {
-      // Still latch the tile meter.
+      text = ''
     }
-    await latchMeterExhausted(meter)
-    return sendParcelBudgetDenied(res, {
-      meter,
-      scope: 'monthly',
-      status: 503,
-      retryAfter: 3600,
-    })
+    const { budget } = await budgetFromUpstream429(text, 'tile')
+    return sendParcelBudgetDenied(res, budget)
   }
 
   if (!upstream.ok) {

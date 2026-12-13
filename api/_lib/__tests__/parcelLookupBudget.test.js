@@ -3,12 +3,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const landRecordsFetch = vi.hoisted(() => vi.fn())
 const readParcelLookupCache = vi.hoisted(() => vi.fn(async () => null))
 const writeParcelLookupCache = vi.hoisted(() => vi.fn(async () => {}))
+const writeParcelLookupMiss = vi.hoisted(() => vi.fn(async () => {}))
 
 vi.mock('../kvBootstrap.js', () => ({ kv: null, kvAvailable: false }))
 vi.mock('../landRecordsAuth.js', () => ({ landRecordsFetch }))
 vi.mock('../parcelLookupCache.js', () => ({
   readParcelLookupCache,
   writeParcelLookupCache,
+  writeParcelLookupMiss,
 }))
 vi.mock('../auth.js', () => ({
   authenticate: async (req) => {
@@ -60,6 +62,7 @@ describe('parcel lookup provider counting', () => {
     readParcelLookupCache.mockReset()
     readParcelLookupCache.mockResolvedValue(null)
     writeParcelLookupCache.mockReset()
+    writeParcelLookupMiss.mockReset()
     vi.stubEnv('LANDRECORDS_API_KEY', 'test-key')
     vi.stubEnv('PARCEL_DETAILS_MONTHLY_CAP', '')
     vi.stubEnv('PARCEL_DETAILS_DAILY_CAP', '100')
@@ -186,5 +189,45 @@ describe('parcel lookup provider counting', () => {
     expect(second.statusCode).toBe(503)
     expect(landRecordsFetch).toHaveBeenCalledTimes(1)
     expect((await readUpstreamUsage()).details.monthlyCount).toBe(50)
+  })
+
+  it('backs off a non-JSON 429 without pinning the month', async () => {
+    landRecordsFetch.mockResolvedValue({
+      ok: false,
+      status: 429,
+      text: async () => '<html>rate limit</html>',
+    })
+    const first = mockRes()
+    await parcelHandler(parcelReq({ lat: '32.7', lng: '-96.8' }), first)
+    expect(first.statusCode).toBe(429)
+    expect(first.body.scope).toBe('burst')
+    expect(first.headers['Retry-After']).toBe('60')
+    const second = mockRes()
+    await parcelHandler(parcelReq({ lat: '32.71', lng: '-96.81' }), second)
+    expect(landRecordsFetch).toHaveBeenCalledTimes(2)
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(2)
+  })
+
+  it('caches an empty detail lookup so the next click does not call Landstats', async () => {
+    landRecordsFetch.mockResolvedValue(jsonResponse({ features: [] }))
+    const first = mockRes()
+    await parcelHandler(parcelReq({ lat: '32.7', lng: '-96.8', lrid: LRID }), first)
+    expect(first.statusCode).toBe(200)
+    expect(first.body.properties).toBeNull()
+    expect(first.headers['X-Parcel-Cache']).toBe('negative')
+    expect(writeParcelLookupMiss).toHaveBeenCalledWith(expect.objectContaining({
+      lrid: LRID,
+      lat: 32.7,
+      lng: -96.8,
+    }))
+    const spent = landRecordsFetch.mock.calls.length
+    expect(spent).toBeGreaterThan(0)
+    readParcelLookupCache.mockResolvedValue({ miss: true })
+    const second = mockRes()
+    await parcelHandler(parcelReq({ lat: '32.7', lng: '-96.8', lrid: LRID }), second)
+    expect(second.statusCode).toBe(200)
+    expect(second.body).toEqual({ properties: null, source: 'negative' })
+    expect(landRecordsFetch).toHaveBeenCalledTimes(spent)
+    expect((await readUpstreamUsage()).details.monthlyCount).toBe(2)
   })
 })

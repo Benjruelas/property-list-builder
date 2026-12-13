@@ -21,9 +21,11 @@ import { sendJson } from './sendJson.js'
  *   PARCEL_QUERY_MONTHLY_CAP     9500   (allowance 10000)
  *
  * PARCEL_TILE_MONTH_OFFSET, PARCEL_DETAILS_MONTH_OFFSET, and
- * PARCEL_QUERY_MONTH_OFFSET add the provider's already-used count for this
- * window. An admin POST /api/parcel-budget { meter, count } writes the
- * stored counter instead. Use one of those, not both, for the same usage.
+ * PARCEL_QUERY_MONTH_OFFSET add the provider's already-used count, but only
+ * while the provider month equals PARCEL_OFFSET_MONTH (YYYY-MM). January
+ * starts at 0 when that var is 2026-12. An admin POST /api/parcel-budget
+ * { meter, count } writes the stored counter for the current window instead.
+ * Use one of those, not both, for the same usage.
  *
  * Redis stores these integers, not tile or parcel bodies.
  */
@@ -72,7 +74,32 @@ export function meterFromProvider(raw) {
   return null
 }
 
-export function meterLimits(meter) {
+/**
+ * YYYY-MM the dashboard offsets belong to. An explicit PARCEL_OFFSET_MONTH
+ * wins. When offsets are set and the var is missing, they stay on 2026-12
+ * so a deploy that forgets the var still opens January at zero.
+ */
+export function offsetMonth() {
+  const raw = String(process.env.PARCEL_OFFSET_MONTH || '').trim()
+  if (/^\d{4}-\d{2}$/.test(raw)) return raw
+  const seeded = ['TILE', 'DETAILS', 'QUERY'].some(
+    (name) => nonNegativeInt(process.env[`PARCEL_${name}_MONTH_OFFSET`]) > 0,
+  )
+  return seeded ? '2026-12' : null
+}
+
+/**
+ * Dashboard usage for one meter. It counts only in PARCEL_OFFSET_MONTH, so
+ * a December seed does not refuse the whole of January.
+ */
+export function monthOffset(meter, month) {
+  const scoped = offsetMonth()
+  if (!scoped || scoped !== month) return 0
+  const env = String(meter || '').toUpperCase()
+  return nonNegativeInt(process.env[`PARCEL_${env}_MONTH_OFFSET`])
+}
+
+export function meterLimits(meter, month = providerMonth()) {
   const name = normalizeMeter(meter) || 'tile'
   const env = name.toUpperCase()
   const defaults = DEFAULTS[name]
@@ -81,7 +108,7 @@ export function meterLimits(meter) {
     monthly: positiveInt(process.env[`PARCEL_${env}_MONTHLY_CAP`], defaults.monthly),
     daily: positiveInt(process.env[`PARCEL_${env}_DAILY_CAP`], defaults.daily),
     ip: positiveInt(process.env[`PARCEL_${env}_IP_DAILY_CAP`], defaults.ip),
-    offset: nonNegativeInt(process.env[`PARCEL_${env}_MONTH_OFFSET`]),
+    offset: monthOffset(name, month),
   }
 }
 
@@ -342,8 +369,8 @@ export async function consumeMeter(meter, {
 } = {}) {
   const name = normalizeMeter(meter)
   if (!name) return deny('tile', 'monthly', 60, 0)
-  const limits = meterLimits(name)
   const keys = windowKeys(name, { day, month, now, ip })
+  const limits = meterLimits(name, keys.month)
 
   const monthly = await reserve(keys.monthly, limits.monthly, MONTH_TTL_SEC, limits.offset)
   if (!monthly.ok) {
@@ -397,6 +424,61 @@ export async function consumeParcelLookup(options = {}) {
   return consumeMeter('details', options)
 }
 
+export const BURST_RETRY_SEC = 60
+
+/**
+ * A Landstats quota 429 names the spent meter (`PARCEL_DETAILS` and the
+ * same for tiles and search). Anything else — HTML, an empty body, a
+ * rate-limit burst — is not a monthly exhaustion.
+ */
+export function exhaustedMeterFromBody(text) {
+  if (!text || typeof text !== 'string') return null
+  let body
+  try {
+    body = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const named = meterFromProvider(body?.meter)
+  if (named) return named
+  const error = String(body?.error || '')
+  const match = error.match(/PARCEL_TILE_VECTOR|PARCEL_DETAILS|PARCEL_QUERY/)
+  if (!match || !/limit|quota|exhausted/i.test(error)) return null
+  return meterFromProvider(match[0])
+}
+
+export function burstBudget(meter) {
+  return {
+    allowed: false,
+    meter: normalizeMeter(meter) || 'tile',
+    scope: 'burst',
+    status: 429,
+    retryAfter: BURST_RETRY_SEC,
+    count: 0,
+  }
+}
+
+/**
+ * Turn an upstream 429 body into either a month latch or a one-minute pause.
+ * The latch runs only when the body names a spent parcel meter.
+ */
+export async function budgetFromUpstream429(text, fallbackMeter) {
+  const named = exhaustedMeterFromBody(text)
+  if (!named) return { latched: false, budget: burstBudget(fallbackMeter) }
+  await latchMeterExhausted(named)
+  return {
+    latched: true,
+    budget: {
+      allowed: false,
+      meter: named,
+      scope: 'monthly',
+      status: 503,
+      retryAfter: 3600,
+      count: 0,
+    },
+  }
+}
+
 /**
  * Landstats answered 429 for this meter. Pin the local month counter at
  * the cap so later requests stop before they reach the provider.
@@ -404,8 +486,8 @@ export async function consumeParcelLookup(options = {}) {
 export async function latchMeterExhausted(meter, { now, month } = {}) {
   const name = normalizeMeter(meter) || meterFromProvider(meter)
   if (!name) return null
-  const limits = meterLimits(name)
   const keys = windowKeys(name, { now, month, ip: 'latch' })
+  const limits = meterLimits(name, keys.month)
   const storedTarget = Math.max(0, limits.monthly - limits.offset)
   try {
     await setCounter(keys.monthly, storedTarget, MONTH_TTL_SEC)
@@ -440,7 +522,7 @@ export async function seedMeterCount(meter, count, { now, month } = {}) {
 }
 
 async function readMeter(meter, day, month) {
-  const limits = meterLimits(meter)
+  const limits = meterLimits(meter, month)
   const stored = await readCount(monthKey(meter, month))
   return {
     meter,
@@ -467,6 +549,7 @@ export async function readUpstreamUsage({ day, month, now } = {}) {
   return {
     reset: '00:05 UTC on the 1st',
     month: monthKeyValue,
+    offsetMonth: offsetMonth(),
     day: dayKeyValue,
     tile,
     details,
