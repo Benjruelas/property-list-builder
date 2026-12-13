@@ -89,6 +89,9 @@ export default async function handler(req, res) {
   const user = await requireAuth(req, res)
   if (!user) return
 
+  const { requirePlanFeature } = await import('./_lib/billingStore.js')
+  if (!(await requirePlanFeature(user, res, 'reports'))) return
+
   const rl = await rateLimit({ key: `reports-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
