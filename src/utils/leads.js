@@ -32,9 +32,11 @@ const LOCAL_LEADS_UID_KEY = 'user_leads_local_uid'
 const DELETED_LEADS_KEY = 'user_leads_deleted_ids'
 const MAX_LEAD_ACTIVITY = 200
 let leadsListVersion = null
+const inflightLeadLists = new Map()
 
 export function resetLeadsListEtag() {
   leadsListVersion = null
+  inflightLeadLists.clear()
 }
 
 let currentLeadsUid = null
@@ -427,6 +429,23 @@ function leadsRequestAborted(error, signal) {
 
 export async function fetchLeads(getToken, { view = 'list', signal } = {}) {
   // null: the server list is unknown. [] is a successful empty list.
+  if (shouldIgnoreBootLoadError() || signal?.aborted) return null
+  // Overlapping list reads (boot plus a sync tick) share one request.
+  // A caller with its own abort signal stays separate. A finished read
+  // is not cached, so the next poll still hits the network.
+  const key = String(view || '')
+  if (!signal && inflightLeadLists.has(key)) return inflightLeadLists.get(key)
+  const run = fetchLeadsRequest(getToken, { view, signal })
+  if (!signal) {
+    inflightLeadLists.set(key, run)
+    run.finally(() => {
+      if (inflightLeadLists.get(key) === run) inflightLeadLists.delete(key)
+    })
+  }
+  return run
+}
+
+async function fetchLeadsRequest(getToken, { view = 'list', signal } = {}) {
   if (shouldIgnoreBootLoadError() || signal?.aborted) return null
   const token = await getToken()
   if (isAuthSessionSignedOut() || signal?.aborted || !token) return null

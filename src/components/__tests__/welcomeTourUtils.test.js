@@ -42,6 +42,19 @@ describe('onboarding sequence', () => {
     })).toBe(false)
   })
 
+  it('does not cover desktop Home with the location card', () => {
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      desktopHome: true,
+    })).toBe(false)
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      desktopHome: false,
+    })).toBe(true)
+  })
+
   it('asks for location after sign-in, then notifications, then the tour', () => {
     expect(shouldShowLocationOnboarding({
       ...signedIn,

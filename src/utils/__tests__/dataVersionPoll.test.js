@@ -47,6 +47,26 @@ describe('versioned poll', () => {
     expect(calls[3].init.cache).toBe('no-store')
   })
 
+  it('shares one in-flight leads list fetch across callers', async () => {
+    let calls = 0
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    globalThis.fetch = async () => {
+      calls += 1
+      await gate
+      return jsonResponse({ leads: [{ id: 'a' }] }, { version: '3' })
+    }
+    const first = fetchLeads(async () => 'token')
+    const second = fetchLeads(async () => 'token')
+    release()
+    const [a, b] = await Promise.all([first, second])
+    expect(calls).toBe(1)
+    expect(a).toEqual([{ id: 'a' }])
+    expect(b).toEqual(a)
+    await fetchLeads(async () => 'token')
+    expect(calls).toBe(2)
+  })
+
   it('drops an aborted or unauthorized pipelines read instead of throwing', async () => {
     const signal = { aborted: true }
     globalThis.fetch = async () => { throw new Error('should not be called') }

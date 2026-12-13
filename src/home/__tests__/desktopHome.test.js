@@ -3,11 +3,13 @@ import {
   DESKTOP_HOME_MIN_WIDTH,
   HOME_RECORD_ENDPOINTS,
   buildHomeDashboard,
+  homeRecordRequestFlags,
   isMapDeepLink,
   resolveDesktopSurface,
   shouldUseDesktopHome,
   visibleCards,
 } from '../desktopHome'
+import { formatTaskScheduledDate } from '../../utils/leadTasks'
 
 const soloAccess = () => true
 
@@ -156,6 +158,81 @@ describe('home cards by role', () => {
     const failed = buildHomeDashboard({ signedIn: true, billing: null, billingLoading: false, canAccess: soloAccess })
     expect(visibleCards(loading).find((card) => card.id === 'plan').emptyText).toBe('Plan details are still loading.')
     expect(visibleCards(failed).find((card) => card.id === 'plan').emptyText).toBe('Plan details are unavailable.')
+  })
+
+  it('counts stored list membership, including a count when the parcels array is absent', () => {
+    const model = buildHomeDashboard({
+      signedIn: true,
+      canAccess: soloAccess,
+      lists: [
+        { id: 'a', name: 'A', parcels: [{ id: '1' }, { id: '2' }], updatedAt: '2026-12-03T00:00:00Z' },
+        { id: 'b', name: 'B', parcelCount: 4, updatedAt: '2026-12-02T00:00:00Z' },
+        { id: 'c', name: 'C', parcelIds: ['x', 'y', 'z'], updatedAt: '2026-12-01T00:00:00Z' },
+      ],
+    })
+    const card = visibleCards(model).find((item) => item.id === 'lists')
+    expect(card.summary).toBe('3 lists · 9 parcels')
+    expect(card.items.map((item) => item.secondary)).toEqual(['2 parcels', '4 parcels', '3 parcels'])
+  })
+
+  it('shows the active lead total plus the status breakdown', () => {
+    const leads = [
+      { id: 'n1', status: 'new' },
+      { id: 'n2', status: 'new' },
+      { id: 'c1', status: 'contacted' },
+      { id: 'lost', status: 'lost' },
+      { id: 'legacy', status: 'not-a-status' },
+    ]
+    const model = buildHomeDashboard({
+      signedIn: true,
+      canAccess: soloAccess,
+      leads,
+      pipelines: [{ id: 'p', deals: [{ id: 'd', leadId: 'legacy' }] }],
+    })
+    expect(visibleCards(model).find((card) => card.id === 'leads').summary)
+      .toBe('3 active · 2 New · 1 Contacted · 1 Lost · 1 Converted')
+  })
+
+  it('formats follow-up times in the same local clock as the Tasks page', () => {
+    const iso = '2026-12-14T05:54:00.000Z'
+    const ms = Date.parse(iso)
+    const fromIso = buildHomeDashboard({
+      signedIn: true,
+      canAccess: soloAccess,
+      tasks: [{ id: 't1', title: 'Call 05:54', scheduledAt: iso, completed: false }],
+    })
+    const fromMs = buildHomeDashboard({
+      signedIn: true,
+      canAccess: soloAccess,
+      tasks: [{ id: 't2', title: 'Call 05:54', scheduledAt: ms, completed: false }],
+    })
+    const isoLabel = visibleCards(fromIso).find((card) => card.id === 'tasks').items[0].secondary
+    const msLabel = visibleCards(fromMs).find((card) => card.id === 'tasks').items[0].secondary
+    expect(isoLabel).toBe(formatTaskScheduledDate(ms))
+    expect(msLabel).toBe(isoLabel)
+    expect(isoLabel).not.toBe('No date')
+  })
+
+  it('does not request role-gated records before team access is known', () => {
+    const denied = () => false
+    expect(homeRecordRequestFlags({ teamContextReady: false, canAccess: soloAccess })).toEqual({
+      quotes: false,
+      reports: false,
+      forms: false,
+      tasks: false,
+      activity: false,
+      outreach: false,
+    })
+    expect(homeRecordRequestFlags({
+      teamContextReady: true,
+      canAccess: denied,
+      teamId: 't1',
+    }).outreach).toBe(false)
+    expect(homeRecordRequestFlags({
+      teamContextReady: true,
+      canAccess: soloAccess,
+      teamId: 't1',
+    })).toMatchObject({ quotes: true, outreach: true, activity: true })
   })
 
   it('gives a signed-out desktop a Home with no records', () => {

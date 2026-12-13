@@ -4,6 +4,7 @@ import { resolveFeatureLrid } from '@/utils/parcelLookup'
 import { parcelTileUrl } from '@/config/mapProviders'
 import { showToast } from '@/components/ui/toast'
 import { handleParcelTileBudgetError } from '@/utils/parcelBudget'
+import { safeGetLayer } from '@/utils/mapLayer'
 import {
   PARCEL_SOURCE_MIN_ZOOM,
   PARCEL_LAYER_MIN_ZOOM,
@@ -193,7 +194,7 @@ function queryFeatureStateIdForParcelId(map, parcelId) {
 
 function hasParcelFillLayer(map) {
   try {
-    return PARCEL_FILL_LAYERS.some((id) => map.getLayer(id))
+    return PARCEL_FILL_LAYERS.some((id) => safeGetLayer(map, id))
   } catch {
     return false
   }
@@ -202,7 +203,7 @@ function hasParcelFillLayer(map) {
 function removeParcelStyle(map) {
   for (const id of [LABEL_LAYER, ...PARCEL_LINE_LAYERS, ...PARCEL_FILL_LAYERS]) {
     try {
-      if (map.getLayer(id)) map.removeLayer(id)
+      if (safeGetLayer(map, id)) map.removeLayer(id)
     } catch { /* ignore */ }
   }
   try {
@@ -214,11 +215,12 @@ function removeParcelStyle(map) {
 }
 
 function addParcelPaintLayers(map, { color, opacity }) {
+  if (!map?.style) return
   for (let i = 0; i < PARCEL_SOURCE_LAYERS.length; i++) {
     const sourceLayer = PARCEL_SOURCE_LAYERS[i]
     const fillId = PARCEL_FILL_LAYERS[i]
     const lineId = PARCEL_LINE_LAYERS[i]
-    if (!map.getLayer(fillId)) {
+    if (!safeGetLayer(map, fillId)) {
       map.addLayer({
         id: fillId,
         type: 'fill',
@@ -228,7 +230,7 @@ function addParcelPaintLayers(map, { color, opacity }) {
         paint: { 'fill-color': 'transparent', 'fill-opacity': 0.3 },
       })
     }
-    if (!map.getLayer(lineId)) {
+    if (!safeGetLayer(map, lineId)) {
       map.addLayer({
         id: lineId,
         type: 'line',
@@ -431,14 +433,14 @@ export function PMTilesParcelLayer({
     const idxMap = colorIndexRef.current
     try {
       for (const fillId of PARCEL_FILL_LAYERS) {
-        if (!map.getLayer(fillId)) continue
+        if (!safeGetLayer(map, fillId)) continue
         map.setPaintProperty(fillId, 'fill-color',
           buildFillColorExpression(clicked, idxMap, color))
         map.setPaintProperty(fillId, 'fill-opacity',
           buildFillOpacityExpression(clicked, idxMap))
       }
       for (const lineId of PARCEL_LINE_LAYERS) {
-        if (!map.getLayer(lineId)) continue
+        if (!safeGetLayer(map, lineId)) continue
         map.setPaintProperty(lineId, 'line-color',
           buildColorExpression(clicked, idxMap, color))
         map.setPaintProperty(lineId, 'line-width',
@@ -748,7 +750,7 @@ export function PMTilesParcelLayer({
         if (!map.getSource(LABEL_SOURCE)) {
           map.addSource(LABEL_SOURCE, { type: 'geojson', data: emptyGeoJSON })
         }
-        if (!map.getLayer(LABEL_LAYER)) {
+        if (!safeGetLayer(map, LABEL_LAYER)) {
           map.addLayer({
             id: LABEL_LAYER,
             type: 'symbol',
@@ -774,16 +776,21 @@ export function PMTilesParcelLayer({
     }
 
     const onStyleData = () => {
-      const styleSrc = map.getStyle()?.sources?.[SOURCE_ID]
-      if (!styleSrc || !parcelPromoteIdMatches(styleSrc.promoteId)) {
-        layersAddedRef.current = false
-        ensureLayers()
-        return
+      if (!map?.style) return
+      try {
+        const styleSrc = map.getStyle()?.sources?.[SOURCE_ID]
+        if (!styleSrc || !parcelPromoteIdMatches(styleSrc.promoteId)) {
+          layersAddedRef.current = false
+          ensureLayers()
+          return
+        }
+        addParcelPaintLayers(map, {
+          color: colorRef.current,
+          opacity: opacityRef.current ?? 80,
+        })
+      } catch {
+        /* style was removed while switching Home and Map */
       }
-      addParcelPaintLayers(map, {
-        color: colorRef.current,
-        opacity: opacityRef.current ?? 80,
-      })
     }
     map.on('styledata', onStyleData)
 
@@ -950,7 +957,7 @@ export function PMTilesParcelLayer({
     const map = mapRef?.current
     if (!map) return
     for (const lineId of PARCEL_LINE_LAYERS) {
-      if (map.getLayer(lineId)) {
+      if (safeGetLayer(map, lineId)) {
         map.setPaintProperty(lineId, 'line-opacity', opacity / 100)
       }
     }

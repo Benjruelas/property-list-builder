@@ -30,6 +30,7 @@ import { OfflineBanner } from './components/OfflineBanner'
 import { loadUserData, scheduleUserDataSync } from './utils/userDataSync'
 import { subscribeOutboxReplay } from './utils/offlineMutate'
 import { fetchLists, updateList, deleteList, validateShareEmail } from './utils/lists'
+import { listParcelCount } from './utils/listParcelCount'
 import { runPipelineBoot, createPipeline, updatePipeline, deletePipeline, validateShareEmail as validatePipelineShareEmail, canAddDealsToPipeline, canAddLeadsToPipeline, localPipelineMigrationKey, pipelinesUserCanWorkIn } from './utils/pipelines'
 import { auth } from './config/firebase'
 import { skipTraceParcels, pollSkipTraceJobUntilComplete, saveSkipTracedParcel, saveSkipTracedParcels, getSkipTracedParcel, isParcelSkipTraced, deleteSkipTracedParcel, buildSkipTraceRequest } from './utils/skipTrace'
@@ -108,7 +109,7 @@ import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEA
 import { useBilling } from './hooks/useBilling'
 import { DesktopHome } from './components/home/DesktopHome'
 import { DesktopShell } from './components/home/DesktopShell'
-import { buildHomeDashboard } from './home/desktopHome'
+import { buildHomeDashboard, homeRecordRequestFlags } from './home/desktopHome'
 import { useDesktopShell } from './home/useDesktopShell'
 import { useHomeRecords } from './home/useHomeRecords'
 import { subscribeToWebPush } from './utils/pushNotifications'
@@ -570,6 +571,7 @@ function App() {
   const deletedLeadIdsRef = useRef(loadDeletedLeadIds())
   const refreshLeadsGenerationRef = useRef(0)
   const refreshPipelinesGenerationRef = useRef(0)
+  const bootLoadsRef = useRef({})
   const [photoModeParcelId, setPhotoModeParcelId] = useState(null)
   const [photoModeAddress, setPhotoModeAddress] = useState('')
   const [photoModeAutoCamera, setPhotoModeAutoCamera] = useState(false)
@@ -586,6 +588,7 @@ function App() {
   const [visiblePathIds, setVisiblePathIds] = useState([])
   const [teams, setTeams] = useState([])
   const [teamMembership, setTeamMembership] = useState(null)
+  const [teamContextReady, setTeamContextReady] = useState(false)
   const [pendingTeamInvites, setPendingTeamInvites] = useState([])
   const activeTeamForDetail = useMemo(
     () => (teamsDetailTeamId ? teams.find((t) => t.id === teamsDetailTeamId) : null),
@@ -609,6 +612,8 @@ function App() {
   const locationWatchRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const mapRef = useRef(null)
+  const mapResizeRafRef = useRef(0)
+  const mapResizeTimerRef = useRef(0)
   const parcelLayerRef = useRef(null)
   const currentPopupRef = useRef(null)
   const isParcelDetailsOpenRef = useRef(false)
@@ -715,6 +720,25 @@ function App() {
     bootSplashVisible,
   })
   const showMap = !desktopShell.enabled || desktopShell.page === 'map' || welcomeTourActive
+  const showMapRef = useRef(showMap)
+  if (showMapRef.current !== showMap) {
+    showMapRef.current = showMap
+    if (!showMap) {
+      // Drop the previous map before the next page's effects run. A leftover
+      // mapReady flag made parcel layers call getLayer on a removed map.
+      mapInstanceRef.current = null
+      mapRef.current = null
+      if (mapResizeRafRef.current) {
+        cancelAnimationFrame(mapResizeRafRef.current)
+        mapResizeRafRef.current = 0
+      }
+      if (mapResizeTimerRef.current) {
+        clearTimeout(mapResizeTimerRef.current)
+        mapResizeTimerRef.current = 0
+      }
+      if (mapReady) setMapReady(false)
+    }
+  }
   const { mapStyle: basemapStyle, basemapStatus, retryBasemap } = useBasemapStyle(settings.mapStyle, {
     onTileUrlRefresh: refreshBasemapTiles,
     enabled: showMap,
@@ -1341,6 +1365,8 @@ function App() {
     } catch (error) {
       if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading teams:', error)
+    } finally {
+      if (!shouldIgnoreBootLoadError()) setTeamContextReady(true)
     }
   }, [currentUser, getToken])
 
@@ -1350,6 +1376,7 @@ function App() {
       setTeams([])
       setTeamMembership(null)
       setPendingTeamInvites([])
+      setTeamContextReady(false)
     }
   }, [currentUser, refreshTeams])
 
@@ -1394,14 +1421,20 @@ function App() {
     [teamMembership, teamMemberFeatures, canAccessQuotes, canAccessForms, canAccessReports]
   )
 
+  const homeFlags = homeRecordRequestFlags({
+    teamContextReady,
+    canAccess: canAccessFeature,
+    teamId: teamMembership?.teamId,
+  })
+
   const homeRecords = useHomeRecords({
-    enabled: desktopShell.enabled && !!currentUser?.uid,
+    enabled: desktopShell.enabled && !!currentUser?.uid && teamContextReady,
     getToken,
-    quotes: canAccessFeature('quotes'),
-    reports: canAccessFeature('reports'),
-    forms: canAccessFeature('forms'),
-    tasks: canAccessFeature('tasks'),
-    activity: !!teamMembership?.teamId && canAccessFeature('activity'),
+    quotes: homeFlags.quotes,
+    reports: homeFlags.reports,
+    forms: homeFlags.forms,
+    tasks: homeFlags.tasks,
+    activity: homeFlags.activity,
   })
 
   const homeModel = useMemo(() => buildHomeDashboard({
@@ -1756,7 +1789,10 @@ function App() {
       // A cancelled read is null, not an empty server list. Don't merge it away.
       if (next == null) return
       if (next?.notModified) {
-        await hydrateSharedLeadPhotosRef.current?.()
+        const openLeadId = leadsDetailLeadIdRef.current || photoModeLeadRef.current?.id
+        if (openLeadId) {
+          await hydrateSharedLeadPhotosRef.current?.({ priorityLeadIds: [openLeadId], limit: 1 })
+        }
         return
       }
       const excludeIds = deletedLeadIdsRef.current
@@ -1781,7 +1817,14 @@ function App() {
       if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
       await refreshTags()
       if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
-      await hydrateSharedLeadPhotosRef.current?.({ leadsSnapshot: mergedLeads })
+      const openLeadId = leadsDetailLeadIdRef.current || photoModeLeadRef.current?.id
+      if (openLeadId) {
+        await hydrateSharedLeadPhotosRef.current?.({
+          leadsSnapshot: mergedLeads,
+          priorityLeadIds: [openLeadId],
+          limit: 1,
+        })
+      }
     } catch (error) {
       if (!shouldIgnoreBootLoadError(error)) {
         console.error('Error loading leads:', error)
@@ -1990,8 +2033,10 @@ function App() {
     hydrateSharedLeadPhotos({ priorityLeadIds: [lead.id], limit: 1 })
   }, [leadsDetailLeadId, currentUser, leads, hydrateSharedLeadPhotos])
 
+  bootLoadsRef.current = { refreshLeads, refreshPipelines, refreshTags }
   useEffect(() => {
-    if (currentUser) {
+    const uid = currentUser?.uid
+    if (uid) {
       setLeadsBootSettled(false)
       const cached = loadLocalLeads()
       deletedLeadIdsRef.current = loadDeletedLeadIds()
@@ -2003,15 +2048,16 @@ function App() {
       } else {
         setLeadsLoading(true)
       }
+      const { refreshLeads: loadLeads, refreshPipelines: loadPipelines, refreshTags: loadTags } = bootLoadsRef.current
       prefetchAllPanels()
       runLeadsDealsFreshStartMigration()
-      void Promise.resolve(refreshPipelines()).catch((error) => {
+      void Promise.resolve(loadPipelines()).catch((error) => {
         if (!shouldIgnoreBootLoadError(error)) console.warn('Pipeline refresh failed', error)
       })
-      void Promise.resolve(refreshLeads({ existingLeads: cached }))
+      void Promise.resolve(loadLeads({ existingLeads: cached }))
         .catch(() => {})
         .finally(() => setLeadsBootSettled(true))
-      refreshTags()
+      loadTags()
     } else {
       deletedLeadIdsRef.current.clear()
       clearAccountSessionCaches()
@@ -2023,7 +2069,7 @@ function App() {
       setPipelinesLoading(false)
       setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
     }
-  }, [currentUser, refreshPipelines, refreshLeads, refreshTags])
+  }, [currentUser?.uid])
 
   useEffect(() => {
     if (!currentUser || pipelines.length === 0) return
@@ -2069,11 +2115,18 @@ function App() {
     void ensureUnifiedTasks(getToken).catch((e) => {
       console.warn('task migration failed:', e?.message || e)
     })
+  }, [getToken])
+
+  useEffect(() => {
+    if (!getToken || !homeFlags.outreach) return undefined
+    let cancelled = false
     void import('./utils/outreachTemplates').then(({ fetchOutreachTemplates }) => {
+      if (cancelled) return
       fetchOutreachTemplates(getToken, 'email').catch(() => {})
       fetchOutreachTemplates(getToken, 'text').catch(() => {})
     })
-  }, [getToken])
+    return () => { cancelled = true }
+  }, [getToken, homeFlags.outreach])
 
   useEffect(() => {
     if (isDealPipelineOpen && pipelines.length === 0) setDealPipelineDeals(loadDeals())
@@ -2947,7 +3000,7 @@ function App() {
   const handleDeleteList = useCallback(async (list) => {
     const listId = list?.id || list
     const listName = typeof list === 'object' ? list?.name : 'this list'
-    const parcelCount = typeof list === 'object' ? (list?.parcels?.length ?? 0) : 0
+    const parcelCount = typeof list === 'object' ? listParcelCount(list) : 0
     const parcelText = parcelCount === 1 ? '1 parcel' : `${parcelCount} parcels`
     clearListAddMode()
     const wasListOpen = isListPanelOpen
@@ -4798,6 +4851,7 @@ function App() {
         permissionsReady,
         bootSplashVisible,
         locationGranted,
+        desktopHome: showHome,
       }) && (
         <PermissionPrompt onComplete={({ orientationGranted, locationState, position }) => {
           if (position) {
@@ -4892,9 +4946,15 @@ function App() {
             setMapReady(true)
             // iOS black-translucent: canvas can mount against a short box; remeasure
             // after layout so tiles fill under the floating action bar.
-            requestAnimationFrame(() => {
-              map.resize()
-              window.setTimeout(() => map.resize(), 150)
+            mapResizeRafRef.current = requestAnimationFrame(() => {
+              mapResizeRafRef.current = 0
+              if (mapInstanceRef.current !== map) return
+              try { map.resize() } catch { /* map removed during Home/Map switch */ }
+              mapResizeTimerRef.current = window.setTimeout(() => {
+                mapResizeTimerRef.current = 0
+                if (mapInstanceRef.current !== map) return
+                try { map.resize() } catch { /* map removed during Home/Map switch */ }
+              }, 150)
             })
             const loc = getUserLocation()
             if (loc && !initialSetDoneRef.current) {
