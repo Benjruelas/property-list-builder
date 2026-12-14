@@ -1,3 +1,5 @@
+import { DesktopNavIcon } from './desktopNavIcons'
+
 const TOUR_ID = {
   leads: 'action-bar-leads',
   tasks: 'action-bar-tasks',
@@ -27,7 +29,8 @@ export function DesktopShell({ nav = [], activeId = 'home', onNavigate }) {
               aria-current={activeId === item.id ? 'page' : undefined}
               onClick={() => onNavigate?.(item.id)}
             >
-              {item.label}
+              <DesktopNavIcon id={item.id} />
+              <span>{item.label}</span>
             </button>
           </li>
         ))}
