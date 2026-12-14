@@ -11850,6 +11850,9 @@ html[data-desktop-shell='1'] .desktop-nav {
 
 .desktop-nav-item {
   width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   text-align: left;
   border: 0;
   border-radius: 8px;
@@ -11859,6 +11862,14 @@ html[data-desktop-shell='1'] .desktop-nav {
   font-size: 14px;
   padding: 8px 10px;
   cursor: pointer;
+}
+
+.desktop-nav-icon {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  color: currentColor;
+  stroke: currentColor;
 }
 
 .desktop-nav-item:hover,
