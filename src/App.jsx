@@ -178,6 +178,7 @@ import {
   rememberDeletedLeadId,
   pruneDeletedLeadIds,
   deleteLead,
+  resetLeadsListEtag,
 } from './utils/leads'
 import {
   logLeadOutreach,
@@ -1630,11 +1631,24 @@ function App() {
     if (showSpinner) setLeadsLoading(true)
     let mergedLeads = null
     try {
-      const next = await fetchLeads(getToken)
+      // Never conditional-GET when the client has nothing to show — a sticky ETag
+      // 304 would leave the leads panel / map empty.
+      const hasClientLeads = baseline.length > 0 || leadsRef.current.length > 0
+      let next = await fetchLeads(getToken, { allowNotModified: hasClientLeads })
       if (requestId !== refreshLeadsGenerationRef.current) return
       if (next?.notModified) {
-        await hydrateSharedLeadPhotosRef.current?.()
-        return
+        if (leadsRef.current.length === 0 && baseline.length === 0) {
+          resetLeadsListEtag()
+          next = await fetchLeads(getToken, { allowNotModified: false })
+          if (requestId !== refreshLeadsGenerationRef.current) return
+          if (next?.notModified) {
+            await hydrateSharedLeadPhotosRef.current?.()
+            return
+          }
+        } else {
+          await hydrateSharedLeadPhotosRef.current?.()
+          return
+        }
       }
       const excludeIds = deletedLeadIdsRef.current
       const serverIds = new Set((next || []).map((l) => String(l.id)))
@@ -4557,6 +4571,7 @@ function App() {
             leadStatuses={leadStatuses}
             dealCountByLead={dealCountByLead}
             onLeadClick={openLeadDetailsFromMap}
+            visible={!selectedHailEvent}
           />
           <PathTracker
             ref={pathTrackerRef}
@@ -4569,7 +4584,9 @@ function App() {
           {isTeamAdminViewer ? <TeamLivePathsLayer sessions={teamLiveSessions} /> : null}
           <LocationMarker />
           <HailStormBasemapDim active={!!selectedHailEvent} />
-          <HailStormOverlay tileUrl={hailStormTimeline.tileUrl} />
+          {selectedHailEvent ? (
+            <HailStormOverlay tileUrl={hailStormTimeline.tileUrl} />
+          ) : null}
           {selectedHailEvent && hailParcelCoords ? (
             <HailStormMapMarkers
               parcel={hailParcelCoords}

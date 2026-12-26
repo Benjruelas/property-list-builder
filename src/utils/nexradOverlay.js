@@ -1,8 +1,8 @@
 const IEM_TILE_BASE = 'https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0'
 
 /** Hours before / after hail report time for the scrub window. */
-export const STORM_TIMELINE_BEFORE_HOURS = 6
-export const STORM_TIMELINE_AFTER_HOURS = 3
+export const STORM_TIMELINE_BEFORE_HOURS = 12
+export const STORM_TIMELINE_AFTER_HOURS = 6
 /** @deprecated Prefer STORM_TIMELINE_BEFORE_HOURS / AFTER — kept for older callers. */
 export const STORM_TIMELINE_RADIUS_HOURS = STORM_TIMELINE_BEFORE_HOURS
 export const STORM_TIMELINE_LOOKBACK_HOURS = STORM_TIMELINE_BEFORE_HOURS
@@ -16,7 +16,7 @@ export const STORM_SCAN_MAX_DIFF_MS = 20 * 60 * 1000
 export const N0Q_ARCHIVE_START_MS = Date.UTC(2010, 10, 13, 16, 25)
 export const STORM_LOCAL_TIME_ZONE = 'America/Chicago'
 
-const TIMELINE_CACHE_VERSION = 'v6'
+const TIMELINE_CACHE_VERSION = 'v8'
 /** Compiled SPC archive ends in 2024; later years come from 12Z convective-day files. */
 const SPC_DAILY_REPORT_START_YEAR = 2025
 const COMPOSITE_RADAR_ID = 'USCOMP'
@@ -47,6 +47,28 @@ export function iemTimestamp(date) {
 }
 
 /**
+ * Tile stamp for an IEM scan list entry (`2024-04-28T21:01Z` → `202404282101`).
+ * Site NEXRAD (N0B) volumes are not on a 5-minute grid — flooring them 503s.
+ */
+export function iemScanTileStamp(ts) {
+  if (!ts) return null
+  const match = String(ts).trim().match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/)
+  if (match) {
+    return `${match[1]}${match[2]}${match[3]}${match[4]}${match[5]}`
+  }
+  const at = parseIemScanTime(ts)
+  if (!at) return null
+  const pad = (n) => String(n).padStart(2, '0')
+  return (
+    at.getUTCFullYear().toString() +
+    pad(at.getUTCMonth() + 1) +
+    pad(at.getUTCDate()) +
+    pad(at.getUTCHours()) +
+    pad(at.getUTCMinutes())
+  )
+}
+
+/**
  * SPC daily climo files (`YYMMDD_rpts_hail.csv`) cover 12Z–12Z.
  * Times 00:00–11:59 UTC are the next calendar day.
  */
@@ -61,17 +83,30 @@ export function eventUsesConvectiveDayClock(evt) {
 /**
  * Build a UTC Date for the event. Uses evt.time_utc when present,
  * otherwise defaults to 21:00 UTC (afternoon CONUS hail).
+ *
+ * Calendar date preference:
+ * 1. `date_utc` when the API preserved the CST→UTC day roll
+ * 2. SPC `date` + convective-day overnight roll (2025+ daily files)
+ * 3. SPC `date` + compiled-archive evening wrap (time_utc 00–05 without date_utc)
  */
 export function eventDateTimeUTC(evt) {
-  if (!evt?.date) return null
-  const [y, m, d] = evt.date.split('-').map(Number)
+  if (!evt?.date && !evt?.date_utc) return null
+  const dateStr = evt.date_utc || evt.date
+  const [y, m, d] = String(dateStr).split('-').map(Number)
   if (!y || !m || !d) return null
   if (evt.time_utc) {
     const [hh, mm] = evt.time_utc.split(':').map(Number)
     const hour = hh || 0
     const dt = new Date(Date.UTC(y, m - 1, d, hour, mm || 0))
-    if (eventUsesConvectiveDayClock(evt) && hour < 12) {
-      dt.setUTCDate(dt.getUTCDate() + 1)
+    // date_utc is already absolute — do not apply further day rolls.
+    if (!evt.date_utc) {
+      if (eventUsesConvectiveDayClock(evt) && hour < 12) {
+        dt.setUTCDate(dt.getUTCDate() + 1)
+      } else if (!eventUsesConvectiveDayClock(evt) && hour < 6) {
+        // Compiled SPC archive converted CST→UTC but only stored HH:MM.
+        // Evening local times (18:00–23:59 CST) become 00:00–05:59 UTC next day.
+        dt.setUTCDate(dt.getUTCDate() + 1)
+      }
     }
     return dt
   }
@@ -177,6 +212,7 @@ export function hailEventTimelineKey(evt) {
     `b${STORM_TIMELINE_BEFORE_HOURS}`,
     `a${STORM_TIMELINE_AFTER_HOURS}`,
     evt.date,
+    evt.date_utc ?? '',
     evt.time_utc ?? '',
     evt.convective_day === true ? 'cd' : '',
     evt.lat,
@@ -268,16 +304,22 @@ export async function resolveRadarCoverage(evt) {
  */
 export async function fetchScansForEvent(evt, start, end) {
   const coverage = await resolveRadarCoverage(evt)
-  const mosaicProduct = preferredRadarProduct(evt)
+  const preferred = preferredRadarProduct(evt)
+  const mosaicFallback = preferred === 'N0Q' ? 'N0R' : 'N0Q'
   const attempts = [
     {
       radarId: COMPOSITE_RADAR_ID,
       radarName: coverage.radarId && coverage.radarId !== COMPOSITE_RADAR_ID
         ? `Near ${coverage.radarName || coverage.radarId}`
         : 'National mosaic',
-      product: mosaicProduct,
+      product: preferred,
       nearestSiteId: coverage.radarId !== COMPOSITE_RADAR_ID ? coverage.radarId : null,
       nearestSiteName: coverage.radarId !== COMPOSITE_RADAR_ID ? (coverage.radarName || coverage.radarId) : null,
+    },
+    {
+      radarId: COMPOSITE_RADAR_ID,
+      radarName: 'National mosaic',
+      product: mosaicFallback,
     },
     // Last resort if mosaic list is empty (pre-N0Q era already handled via N0R product).
     coverage,
@@ -325,8 +367,7 @@ export function pickNearestScanTimestamp(
     }
   }
   if (bestTs == null || bestDiff > maxDiffMs) return null
-  const stampAt = parseIemScanTime(bestTs)
-  return stampAt ? iemTimestamp(stampAt) : null
+  return iemScanTileStamp(bestTs)
 }
 
 /**
@@ -405,6 +446,7 @@ export function formatEventTimeLocal(timeUtc, dateStr, timeZone = STORM_LOCAL_TI
     time_utc: timeUtc,
     year: extra?.year,
     convective_day: extra?.convective_day,
+    date_utc: extra?.date_utc,
   })
   if (!evt) return null
   return evt.toLocaleString('en-US', {
@@ -496,7 +538,10 @@ export async function resolveStormTimeline(evt) {
   const frames = allFrames.filter((f) => f.tileUrl)
   const usable = frames.length ? frames : allFrames.filter((f) => f.offsetHours === 0)
 
-  if (cacheKey) TIMELINE_CACHE.set(cacheKey, usable)
+  // Only cache successful timelines so transient IEM failures can retry.
+  if (cacheKey && usable.some((f) => f.tileUrl)) {
+    TIMELINE_CACHE.set(cacheKey, usable)
+  }
   return usable
 }
 

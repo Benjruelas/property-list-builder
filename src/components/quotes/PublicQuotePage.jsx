@@ -13,6 +13,8 @@ import { PublicOwnerPreviewBackBar } from '../shared/PublicOwnerPreviewBackBar'
 import { shouldShowOwnerPreviewBack } from '@/utils/clientPreview'
 import { preparePublicDocumentShell, restoreAppDocumentShell } from '@/utils/publicDocumentShell'
 import { PublicDocumentLoading } from '../shared/PublicDocumentLoading'
+import { AppLoadingScreen } from '../AppLoadingScreen'
+import { APP_LOADING_MESSAGES } from '@/config/appLoadingMessages'
 import { LegalConsentCheckbox } from '../legal/LegalConsentCheckbox'
 import { LegalFooterLinks } from '../legal/LegalFooterLinks'
 import { buildLegalConsentPayload } from '../../legal/legalMeta'
@@ -177,20 +179,18 @@ export function PublicQuotePage({ token, onClose }) {
     <PublicFormBrandBar className="public-form-brand-bar--page" />
   )
 
+  let body = null
   if (loading) {
-    if (embedded) {
-      return (
-        <div className={pageClass}>
-          {closeBar}
-          <PublicDocumentLoading />
-        </div>
-      )
-    }
-    return <PublicDocumentLoading />
-  }
-
-  if (error && !data) {
-    return (
+    body = embedded ? (
+      <div className={pageClass}>
+        {closeBar}
+        <PublicDocumentLoading />
+      </div>
+    ) : (
+      <PublicDocumentLoading />
+    )
+  } else if (error && !data) {
+    body = (
       <div className={pageClass}>
         {closeBar}
         {embedded ? null : <PublicFormBrandBar className="public-form-brand-bar--page" />}
@@ -201,10 +201,8 @@ export function PublicQuotePage({ token, onClose }) {
         </div>
       </div>
     )
-  }
-
-  if (data?.status === 'paid' || paymentParam === 'success') {
-    return (
+  } else if (data?.status === 'paid' || paymentParam === 'success') {
+    body = (
       <div className={pageClass}>
         {closeBar}
         {showOwnerBack ? <PublicOwnerPreviewBackBar /> : null}
@@ -221,9 +219,8 @@ export function PublicQuotePage({ token, onClose }) {
         </div>
       </div>
     )
-  }
-
-  return (
+  } else if (data) {
+    body = (
     <div className={pageClass}>
       {closeBar}
       {showOwnerBack ? <PublicOwnerPreviewBackBar /> : null}
@@ -449,5 +446,17 @@ export function PublicQuotePage({ token, onClose }) {
         <LegalFooterLinks className="mt-8 pb-6" />
       </div>
     </div>
+    )
+  }
+
+  // Keep AppLoadingScreen mounted — unmounting while it owns #initial-loader
+  // leaves the looping splash stuck over the quote.
+  return (
+    <>
+      {embedded ? null : (
+        <AppLoadingScreen active={loading} holdWhileActive message={APP_LOADING_MESSAGES.quote} />
+      )}
+      {body}
+    </>
   )
 }

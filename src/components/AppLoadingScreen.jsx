@@ -18,6 +18,8 @@ import {
 const FADE_OUT_MS = 700
 /** Absolute ceiling so a hung basemap/leads fetch cannot trap the splash forever. */
 const BOOT_HOLD_MAX_MS = 20000
+/** Hard ceiling so holdWhileActive / ownership leaks cannot trap the splash. */
+const HARD_DISMISS_MS = LOGO_SPLASH_ANIM_MS + 12000
 const BOOT_LOADER_ID = 'initial-loader'
 const LOGO_PLATE = '#000000'
 
@@ -30,10 +32,32 @@ function prefersReducedMotion() {
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
+function restoreInitialLoaderRemover() {
+  window.__removeInitialLoader = function removeInitialLoader() {
+    document.getElementById(BOOT_LOADER_ID)?.remove()
+  }
+}
+
+/**
+ * Release HTML boot splash ownership. Generation-gated so React Strict Mode
+ * remounts can reclaim before a deferred cleanup runs.
+ */
+function releaseBootSplashOwnership(generation) {
+  if (window.__bootSplashOwnerGen !== generation) return
+  window.__bootSplashOwnedByReact = false
+  document.getElementById(BOOT_LOADER_ID)?.remove()
+  restoreInitialLoaderRemover()
+  clearBootLogoLayout()
+}
+
 /**
  * Full-screen KnockScout boot splash.
  * Plays the logo MP4 once, freezes on the last frame / poster, and only fades
  * out once `hold` is false (auth + map + leads ready) so the app reveals ready.
+ *
+ * Keep this component mounted and toggle `active` — unmounting while it owns
+ * `#initial-loader` used to leave the looping splash stuck forever (public
+ * report/quote/form routes).
  *
  * @param {{
  *   active: boolean,
@@ -41,6 +65,7 @@ function prefersReducedMotion() {
  *   holdForAuth?: boolean,
  *   message?: string,
  *   onVisibleChange?: (visible: boolean) => void,
+ *   holdWhileActive?: boolean,
  * }} props
  */
 export function AppLoadingScreen({
@@ -49,6 +74,7 @@ export function AppLoadingScreen({
   holdForAuth = false,
   message = APP_LOADING_MESSAGES.mapAuth,
   onVisibleChange,
+  holdWhileActive = false,
 }) {
   const reduceMotion = prefersReducedMotion()
   const alreadyPlayed = !reduceMotion && hasLogoSplashPlayed()
@@ -70,17 +96,23 @@ export function AppLoadingScreen({
   const holdRef = useRef(keepHeld)
   const playCompletedRef = useRef(playCompleted)
   const exitingRef = useRef(false)
+  const hardDismissedRef = useRef(false)
+  const ownershipGenRef = useRef(0)
+  const holdWhileActiveRef = useRef(holdWhileActive)
   const onVisibleChangeRef = useRef(onVisibleChange)
   onVisibleChangeRef.current = onVisibleChange
   activeRef.current = active
   holdRef.current = keepHeld
   playCompletedRef.current = playCompleted
+  holdWhileActiveRef.current = holdWhileActive
 
-  const tryExit = () => {
+  const tryExit = ({ force = false } = {}) => {
     if (exitingRef.current) return
-    if (!playCompletedRef.current) return
+    if (!force && !playCompletedRef.current) return
     // Cover until the shell is ready — otherwise users see black map → tiles → leads.
-    if (holdRef.current || activeRef.current) return
+    if (!force && (holdRef.current || activeRef.current)) return
+    // Public routes pass holdWhileActive so we do not uncover an empty page.
+    if (!force && holdWhileActiveRef.current && activeRef.current) return
     exitingRef.current = true
     setExiting(true)
   }
@@ -95,6 +127,7 @@ export function AppLoadingScreen({
   useLayoutEffect(() => {
     if (reduceMotion) {
       window.__removeInitialLoader?.()
+      window.__bootSplashOwnedByReact = false
       clearBootLogoLayout()
       setHost('portal')
       return undefined
@@ -111,6 +144,8 @@ export function AppLoadingScreen({
     const boot = document.getElementById(BOOT_LOADER_ID)
     if (boot) {
       setHost('boot')
+      const gen = (window.__bootSplashOwnerGen = (window.__bootSplashOwnerGen || 0) + 1)
+      ownershipGenRef.current = gen
       window.__bootSplashOwnedByReact = true
       window.__removeInitialLoader = null
       boot.classList.add(
@@ -132,12 +167,17 @@ export function AppLoadingScreen({
           boot.querySelector('img.boot-logo-anim, #boot-logo-anim'),
           { onDone: () => markCompleted(), failsafeMs: LOGO_SPLASH_ANIM_MS },
         )
-        return () => cancelWatch()
+        return () => {
+          cancelWatch()
+          queueMicrotask(() => releaseBootSplashOwnership(gen))
+        }
       }
 
       if (hasLogoSplashPlayed() || video.ended) {
         markCompleted()
-        return undefined
+        return () => {
+          queueMicrotask(() => releaseBootSplashOwnership(gen))
+        }
       }
 
       const cancelWatch = watchLogoSplashProgress(video, {
@@ -145,7 +185,11 @@ export function AppLoadingScreen({
         failsafeMs: LOGO_SPLASH_ANIM_MS,
       })
       beginLogoSplashPlayback(video)
-      return () => cancelWatch()
+      return () => {
+        cancelWatch()
+        // Defer so Strict Mode remount can reclaim ownership before teardown.
+        queueMicrotask(() => releaseBootSplashOwnership(gen))
+      }
     }
 
     setHost('portal')
@@ -157,12 +201,31 @@ export function AppLoadingScreen({
     onVisibleChangeRef.current?.(mounted)
   }, [mounted])
 
+  // Absolute dismiss: even with holdWhileActive, never leave the splash up forever
+  // (hung public-report fetch / ownership bugs previously looped the logo endlessly).
   useEffect(() => {
-    if (playCompletedRef.current || playCompleted) {
-      if (!exiting && mounted) tryExit()
+    if (!mounted || reduceMotion) return undefined
+    const t = window.setTimeout(() => {
+      hardDismissedRef.current = true
+      playCompletedRef.current = true
+      setPlayCompleted(true)
+      holdRef.current = false
+      activeRef.current = false
+      tryExit({ force: true })
+    }, holdWhileActive ? HARD_DISMISS_MS : BOOT_HOLD_MAX_MS)
+    return () => window.clearTimeout(t)
+  }, [mounted, reduceMotion, holdWhileActive])
+
+  useEffect(() => {
+    if (hardDismissedRef.current) {
+      if (!mounted || exiting) return undefined
+      tryExit({ force: true })
       return undefined
     }
-    if (active || keepHeld) {
+    if (playCompletedRef.current || playCompleted) {
+      if (!exiting && mounted) tryExit()
+    }
+    if (active || keepHeld || (holdWhileActive && active)) {
       exitingRef.current = false
       setExiting(false)
       setMounted(true)
@@ -171,20 +234,7 @@ export function AppLoadingScreen({
     if (!mounted || exiting) return undefined
     tryExit()
     return undefined
-  }, [active, keepHeld, mounted, exiting, playCompleted, reduceMotion])
-
-  // Absolute failsafe: never trap behind a hung network forever.
-  useEffect(() => {
-    if (reduceMotion || exiting) return undefined
-    const t = window.setTimeout(() => {
-      playCompletedRef.current = true
-      setPlayCompleted(true)
-      holdRef.current = false
-      activeRef.current = false
-      tryExit()
-    }, BOOT_HOLD_MAX_MS)
-    return () => window.clearTimeout(t)
-  }, [reduceMotion, exiting])
+  }, [active, keepHeld, mounted, exiting, playCompleted, reduceMotion, holdWhileActive])
 
   useLayoutEffect(() => {
     if (host !== 'portal' || reduceMotion || playCompleted) return undefined
@@ -242,6 +292,8 @@ export function AppLoadingScreen({
         if (host === 'boot') {
           const boot = document.getElementById(BOOT_LOADER_ID) || screenRef.current
           boot?.remove()
+          window.__bootSplashOwnedByReact = false
+          restoreInitialLoaderRemover()
         }
         setMounted(false)
         setExiting(false)

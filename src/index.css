@@ -9000,7 +9000,13 @@ button.leads-analytics-stat-value-toggle:focus-visible {
 }
 .hail-storm-progress {
   width: 100%;
-  padding: 0 0.15rem;
+  padding: 0.45rem 0.15rem;
+  cursor: pointer;
+  touch-action: none;
+  outline: none;
+}
+.hail-storm-progress:focus-visible .hail-storm-progress-track {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--map-accent-blue) 55%, transparent);
 }
 .hail-storm-progress-track {
   position: relative;
@@ -9020,20 +9026,27 @@ button.leads-analytics-stat-value-toggle:focus-visible {
     color-mix(in srgb, var(--map-accent-blue) 55%, transparent),
     var(--map-accent-blue)
   );
-  transition: width 220ms ease;
+  transition: none;
   pointer-events: none;
 }
 .hail-storm-progress-report {
   position: absolute;
   top: 50%;
-  width: 2px;
-  height: 10px;
-  margin-left: -1px;
+  width: 3px;
+  height: 14px;
+  margin-left: -1.5px;
+  padding: 0;
+  border: 0;
   transform: translateY(-50%);
   border-radius: 1px;
   background: rgba(250, 204, 21, 0.95);
   box-shadow: 0 0 6px rgba(250, 204, 21, 0.65);
-  pointer-events: none;
+  cursor: pointer;
+  z-index: 2;
+}
+.hail-storm-progress-report:focus-visible {
+  outline: 2px solid rgba(250, 204, 21, 0.9);
+  outline-offset: 2px;
 }
 .hail-storm-progress-thumb {
   position: absolute;
@@ -9046,8 +9059,9 @@ button.leads-analytics-stat-value-toggle:focus-visible {
   background: var(--map-panel-surface);
   border: 2px solid var(--map-accent-blue);
   box-shadow: var(--map-chrome-shadow);
-  transition: left 220ms ease;
+  transition: none;
   pointer-events: none;
+  z-index: 1;
 }
 .hail-storm-panel-status {
   margin: 0;
@@ -10704,18 +10718,15 @@ html.photo-native-camera-active #modal-root,
 }
 
 /*
- * Stable web camera stage: fixed px cover size locked when the camera opens
- * (--photo-camera-cover). Do NOT use 100vmax — iOS recalculates vmax mid-rotate
- * and the stage briefly shrinks to the short edge, then snaps. Chrome (bars /
- * shutter) still reflows with the visual viewport; only the feed stays put.
+ * Web camera stage fills the viewport. object-fit:cover then matches a normal
+ * camera-app 1x FOV. (An oversized square stage was previously used for rotate
+ * stability but cropped ~2× past true 1x.)
  */
 .photo-mode-video-stage {
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: var(--photo-camera-cover, 100vmax);
-  height: var(--photo-camera-cover, 100vmax);
-  transform: translate(-50%, -50%);
+  inset: 0;
+  width: 100%;
+  height: 100%;
   overflow: hidden;
   background: #000;
   pointer-events: none;
@@ -10879,14 +10890,14 @@ html.photo-native-camera-active #modal-root,
 }
 
 .photo-mode-zoom-btn {
-  min-width: 36px;
-  height: 32px;
-  padding: 0 8px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 6px;
   border: none;
   border-radius: 999px;
   background: transparent;
   color: rgba(255, 255, 255, 0.75);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   touch-action: manipulation;
 }
