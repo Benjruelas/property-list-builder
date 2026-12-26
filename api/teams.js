@@ -55,9 +55,8 @@ if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
   }
 } else if (process.env.REDIS_URL) {
   try {
-    const { createClient } = await import('redis')
-    kv = createClient({ url: process.env.REDIS_URL })
-    await kv.connect()
+    const { connectRedisClient } = await import('./_lib/redisClient.js')
+    kv = await connectRedisClient('teams')
     kvAvailable = true
   } catch {
     kvAvailable = false
@@ -232,6 +231,22 @@ export default async function handler(req, res) {
       const trimmed = (name || '').trim()
       if (!trimmed) return res.status(400).json({ error: 'Team name is required' })
       if (trimmed.length > 80) return res.status(400).json({ error: 'Team name is too long' })
+
+      try {
+        const { ensureTrialStarted } = await import('./_lib/billingStore.js')
+        const { resolveEffectivePlan, planAllows } = await import('./_lib/billingPlans.js')
+        const billing = await ensureTrialStarted(user.uid, user.email, {
+          accountCreatedAt: user.createdAt || null,
+        })
+        const effective = resolveEffectivePlan(billing)
+        if (!planAllows(effective.plan, 'teams')) {
+          return res.status(403).json({
+            error: 'Teams require a Team or Business subscription. Manage your plan on knockscout.com.',
+          })
+        }
+      } catch (e) {
+        console.warn('teams create billing check', e.message)
+      }
 
       const all = await getAllTeams()
       if (userHasTeamMembership(all, user.uid)) {

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   centroidFromGeometry,
   centroidFromProperties,
+  pointInParcelGeometry,
   resolveParcelCenter,
 } from '../parcelGeometry.js'
 
@@ -33,16 +34,32 @@ describe('parcelGeometry', () => {
     })
   })
 
-  it('prefers geometry over properties and fallback', () => {
+  it('prefers a click already inside the polygon over a geometry average', () => {
+    const geometry = {
+      type: 'Polygon',
+      coordinates: [[[-96.8, 32.78], [-96.799, 32.78], [-96.799, 32.781], [-96.8, 32.781], [-96.8, 32.78]]],
+    }
     const center = resolveParcelCenter({
-      geometry: {
-        type: 'Polygon',
-        coordinates: [[[-96.8, 32.78], [-96.799, 32.78], [-96.799, 32.781], [-96.8, 32.781], [-96.8, 32.78]]],
-      },
+      geometry,
+      properties: { centroidy: 40, centroidx: -100 },
+      latlng: { lat: 32.7802, lng: -96.7997 },
+    })
+    expect(center).toEqual({ lat: 32.7802, lng: -96.7997 })
+    expect(pointInParcelGeometry(center.lng, center.lat, geometry)).toBe(true)
+  })
+
+  it('uses an interior geometry point when the click is outside the parcel', () => {
+    const geometry = {
+      type: 'Polygon',
+      coordinates: [[[-96.8, 32.78], [-96.799, 32.78], [-96.799, 32.781], [-96.8, 32.781], [-96.8, 32.78]]],
+    }
+    const center = resolveParcelCenter({
+      geometry,
       properties: { centroidy: 40, centroidx: -100 },
       latlng: { lat: 30, lng: -90 },
     })
     expect(center.lat).toBeCloseTo(32.7805, 4)
+    expect(pointInParcelGeometry(center.lng, center.lat, geometry)).toBe(true)
   })
 
   it('falls back to latlng when no geometry or properties', () => {

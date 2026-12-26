@@ -1,12 +1,16 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
   buildQuotePublicUrl,
   buildReportPublicUrl,
   buildResourceSharePublicUrl,
   parsePublicRoute,
+  parseQuoteTokenFromPublicUrl,
   parseReportTokenFromPublicUrl,
   parseShareTokenFromPublicUrl,
   getShareClaimTokenFromWindow,
+  isUsablePublicOrigin,
+  getPublicWebOrigin,
+  DEFAULT_PUBLIC_WEB_ORIGIN,
 } from '../publicLinks'
 
 describe('publicLinks', () => {
@@ -46,6 +50,11 @@ describe('publicLinks', () => {
     expect(parsePublicRoute('/', '?report=legacy-token')).toEqual({ type: 'report', token: 'legacy-token' })
   })
 
+  it('parses quote tokens from public URLs', () => {
+    expect(parseQuoteTokenFromPublicUrl('https://app.test/q/Ab3xK9mP2r'))
+      .toBe('Ab3xK9mP2r')
+  })
+
   it('parses report tokens from public URLs', () => {
     expect(parseReportTokenFromPublicUrl('https://app.test/r/0ta0xaVdQbdJY3kSIRKQHP'))
       .toBe('0ta0xaVdQbdJY3kSIRKQHP')
@@ -58,5 +67,24 @@ describe('publicLinks', () => {
 
   it('returns empty share claim token when window is unavailable', () => {
     expect(getShareClaimTokenFromWindow()).toBe('')
+  })
+
+  it('rejects Capacitor and localhost origins for share links', () => {
+    expect(isUsablePublicOrigin('capacitor://localhost')).toBe(false)
+    expect(isUsablePublicOrigin('https://localhost')).toBe(false)
+    expect(isUsablePublicOrigin('http://127.0.0.1:5173')).toBe(false)
+    expect(isUsablePublicOrigin('https://knockscout.app')).toBe(true)
+  })
+})
+
+describe('getPublicWebOrigin', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('does not use the Capacitor WebView origin', () => {
+    vi.stubGlobal('window', { location: { origin: 'capacitor://localhost' } })
+    expect(getPublicWebOrigin()).toBe(DEFAULT_PUBLIC_WEB_ORIGIN)
+    expect(buildReportPublicUrl('H3nQw8zK2p')).toBe(`${DEFAULT_PUBLIC_WEB_ORIGIN}/r/H3nQw8zK2p`)
   })
 })

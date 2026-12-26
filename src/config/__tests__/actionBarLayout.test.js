@@ -18,7 +18,8 @@ describe('actionBarLayout', () => {
     expect(isDesktop).toBe(true)
     expect(barIds).not.toContain('pipes')
     expect(barIds).not.toContain('settings')
-    expect(overflowPrimaryIds).toContain('pipes')
+    expect(overflowPrimaryIds).not.toContain('pipes')
+    expect(overflowPrimaryIds).toContain('deals')
     expect(overflowPrimaryIds).toContain('quotes')
   })
 

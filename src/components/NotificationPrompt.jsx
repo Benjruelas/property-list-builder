@@ -1,12 +1,13 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { Bell } from 'lucide-react'
-import { subscribeToWebPush } from '../utils/pushNotifications'
+import { beginNativePushPermissionRequest, canRequestPushPermission, subscribeToWebPush } from '../utils/pushNotifications'
+import { isNativeApp } from '../utils/apiBase'
 import { getSettings, updateSettings } from '../utils/settings'
 
 const LS_KEY = 'notification_prompt_done'
 
-function alreadyHandled() {
+export function hasCompletedNotificationOnboarding() {
   try { return localStorage.getItem(LS_KEY) === '1' } catch { return false }
 }
 
@@ -18,15 +19,35 @@ function markHandled() {
  * Lightweight overlay shown once (after location/orientation prompt is done) to
  * ask for Notification permission. Dismissed permanently via localStorage flag.
  */
-export function NotificationPrompt({ getToken }) {
+export function NotificationPrompt({ getToken, onComplete }) {
   const [visible, setVisible] = useState(false)
+  const onCompleteRef = useRef(onComplete)
+  onCompleteRef.current = onComplete
+
+  const finish = () => {
+    markHandled()
+    setVisible(false)
+    onCompleteRef.current?.()
+  }
 
   useEffect(() => {
-    if (alreadyHandled()) return
-    if (typeof Notification === 'undefined') return
-    if (Notification.permission === 'granted' || Notification.permission === 'denied') {
-      markHandled()
+    if (hasCompletedNotificationOnboarding()) {
+      onCompleteRef.current?.()
       return
+    }
+    if (!canRequestPushPermission()) {
+      finish()
+      return
+    }
+    if (!isNativeApp()) {
+      if (typeof Notification === 'undefined') {
+        finish()
+        return
+      }
+      if (Notification.permission === 'granted' || Notification.permission === 'denied') {
+        finish()
+        return
+      }
     }
     setVisible(true)
   }, [])
@@ -34,27 +55,39 @@ export function NotificationPrompt({ getToken }) {
   if (!visible) return null
 
   async function handleEnable() {
-    markHandled()
+    const pending = isNativeApp() ? beginNativePushPermissionRequest() : null
     try {
-      const perm = await Notification.requestPermission()
-      if (perm === 'granted') {
-        const next = updateSettings(
-          { notifications: { ...getSettings().notifications, pushEnabled: true } },
-          getToken
-        )
-        // Settings state is synced via the shared localStorage key; App picks it up on next read.
-        void next
-        if (typeof getToken === 'function') {
-          try { await subscribeToWebPush(getToken) } catch { /* ignore */ }
+      if (pending) {
+        const status = await pending
+        if (status === 'granted') {
+          const next = updateSettings(
+            { notifications: { ...getSettings().notifications, pushEnabled: true } },
+            getToken
+          )
+          void next
+          if (typeof getToken === 'function') {
+            try { await subscribeToWebPush(getToken, pending) } catch { /* ignore */ }
+          }
+        }
+      } else {
+        const perm = await Notification.requestPermission()
+        if (perm === 'granted') {
+          const next = updateSettings(
+            { notifications: { ...getSettings().notifications, pushEnabled: true } },
+            getToken
+          )
+          void next
+          if (typeof getToken === 'function') {
+            try { await subscribeToWebPush(getToken) } catch { /* ignore */ }
+          }
         }
       }
     } catch { /* denied or unsupported */ }
-    setVisible(false)
+    finish()
   }
 
   function handleSkip() {
-    markHandled()
-    setVisible(false)
+    finish()
   }
 
   const ui = (
@@ -67,7 +100,7 @@ export function NotificationPrompt({ getToken }) {
         </div>
         <h2 className="permission-prompt-title">Enable Notifications</h2>
         <p className="permission-prompt-desc">
-          Get notified when items are shared with you, when deals move stages, when forms or quotes update, when skip traces finish, and when tasks are due.
+          Get alerts for shares, deal stage changes, form and quote updates, and upcoming tasks.
         </p>
         <button
           type="button"

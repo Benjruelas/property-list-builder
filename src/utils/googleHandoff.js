@@ -1,8 +1,9 @@
 /**
- * Client helpers for iOS Home Screen Google OAuth handoff via Safari.
+ * Client helpers for iOS Home Screen PWA Google OAuth handoff.
  *
- * Opens accounts.google.com (not a same-origin KnockScout URL) so iOS does not
- * reclaim the window into the standalone PWA before Google finishes.
+ * Capacitor native Google sign-in lives in nativeGoogleSignIn.js (Google Sign-In SDK).
+ * This module is only for the standalone Home Screen web app, which cannot use
+ * native SDKs and must top-level-navigate to accounts.google.com.
  */
 
 import { resolveApiUrl } from './apiBase'
@@ -67,18 +68,11 @@ export function clearStoredHandoff() {
   }
 }
 
-/** @deprecated Prefer session.authUrl / session.safariUrl from startGoogleHandoff */
-export function buildHandoffSafariUrl(handoffId, origin = window.location.origin) {
-  const url = new URL('/auth/google-handoff', origin)
-  url.searchParams.set('id', handoffId)
-  return url.toString()
-}
-
 export async function startGoogleHandoff() {
   const res = await fetch(resolveApiUrl('/api/auth-google-handoff'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'start' }),
+    body: JSON.stringify({ action: 'start', native: false }),
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -102,6 +96,7 @@ export async function startGoogleHandoff() {
   return session
 }
 
+/** Legacy Safari bridge page (`GoogleHandoffPage`) posts the Firebase ID token. */
 export async function completeGoogleHandoff({ handoffId, idToken }) {
   const res = await fetch(resolveApiUrl('/api/auth-google-handoff'), {
     method: 'POST',
@@ -121,7 +116,15 @@ export async function pollGoogleHandoffStatus({ handoffId, pollToken }) {
   const url = new URL(resolveApiUrl('/api/auth-google-handoff'))
   url.searchParams.set('handoffId', handoffId)
   url.searchParams.set('pollToken', pollToken)
-  const res = await fetch(url.toString(), { method: 'GET' })
+  url.searchParams.set('_', String(Date.now()))
+  const res = await fetch(url.toString(), {
+    method: 'GET',
+    cache: 'no-store',
+    headers: {
+      'Cache-Control': 'no-cache',
+      Pragma: 'no-cache',
+    },
+  })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     const err = new Error(data.error || 'Unable to check Google sign-in.')
@@ -132,7 +135,7 @@ export async function pollGoogleHandoffStatus({ handoffId, pollToken }) {
 }
 
 /**
- * Poll until ready/expired/timeout. Calls onTick optionally.
+ * Poll until ready/failed/expired/timeout.
  * Returns customToken string when ready.
  */
 export async function waitForGoogleHandoffCustomToken(session, { signal, onTick } = {}) {
@@ -156,6 +159,12 @@ export async function waitForGoogleHandoffCustomToken(session, { signal, onTick 
       clearStoredHandoff()
       return status.customToken
     }
+    if (status.status === 'failed') {
+      clearStoredHandoff()
+      const err = new Error(status.error || 'Google sign-in failed.')
+      err.code = 'handoff/failed'
+      throw err
+    }
     if (status.status === 'expired') {
       clearStoredHandoff()
       const err = new Error('Google sign-in expired. Try again.')
@@ -165,10 +174,11 @@ export async function waitForGoogleHandoffCustomToken(session, { signal, onTick 
 
     await new Promise((resolve) => {
       const t = window.setTimeout(resolve, HANDOFF_POLL_MS)
-      signal?.addEventListener('abort', () => {
+      const onAbort = () => {
         window.clearTimeout(t)
         resolve()
-      }, { once: true })
+      }
+      signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
 }

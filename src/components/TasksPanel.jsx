@@ -318,7 +318,7 @@ export function TasksPanel({
           </PanelHeader>
         </DialogHeader>
         <div
-          className="flex-1 min-h-0 overflow-y-auto scrollbar-hide px-6 py-4"
+          className="tasks-panel-content flex-1 min-h-0 overflow-y-auto scrollbar-hide"
           style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
         >
           {needsSignIn ? (
@@ -328,11 +328,11 @@ export function TasksPanel({
           ) : (
             <div className={cn(listReady && 'panel-data-fade-in')}>
           {showEmptyOpen && (
-            <p className="text-sm text-white/60 py-8 text-center">No open tasks</p>
+            <p className="text-[15px] text-white/60 py-8 text-center">No open tasks</p>
           )}
           {unlabeled.length > 0 && (
-            <section className="mb-4" aria-label="Tasks not in a pipe">
-              <ul className="space-y-2">
+            <section className="tasks-panel-section" aria-label="Tasks not in a pipe">
+              <ul className="tasks-panel-list">
                 <WindowedItems items={unlabeled} sentinelTag="li">
                   {(task) => (
                     <li key={`${task.id}-${task.__source || 'p'}`}>
@@ -357,24 +357,22 @@ export function TasksPanel({
             const sid = pipeline.id
             const collapsed = !!collapsedSections[sid]
             return (
-              <section key={sid} className="mb-4 last:mb-0">
+              <section key={sid} className="tasks-panel-section">
                 <button
                   type="button"
                   onClick={() => toggleSection(sid)}
-                  className="flex items-center gap-2 w-full text-left mb-2 py-1 rounded-md hover:bg-white/5 -ml-1 pl-1 pr-2"
+                  className="tasks-panel-section-toggle"
                 >
                   {collapsed ? (
                     <ChevronRight className="h-4 w-4 text-white/70 shrink-0" />
                   ) : (
                     <ChevronDown className="h-4 w-4 text-white/70 shrink-0" />
                   )}
-                  <span className="text-xs font-semibold text-white/80 uppercase tracking-wide truncate">
-                    {pipeline.title}
-                  </span>
-                  <span className="text-[10px] text-white/45 ml-auto shrink-0">{tasks.length}</span>
+                  <span className="tasks-panel-section-title">{pipeline.title}</span>
+                  <span className="tasks-panel-section-count">{tasks.length}</span>
                 </button>
                 {!collapsed && (
-                  <ul className="space-y-2">
+                  <ul className="tasks-panel-list">
                     <WindowedItems items={tasks} sentinelTag="li">
                       {(task) => (
                         <li key={`${task.id}-${task.__source || 'p'}`}>
@@ -399,10 +397,10 @@ export function TasksPanel({
           })}
           {showClosedTasks && hasClosedContent && (
             <div className="mt-1.5 pt-0">
-              <h2 className="text-xs font-semibold text-white/55 uppercase tracking-wide mb-1.5">Closed tasks</h2>
+              <h2 className="tasks-panel-closed-heading">Closed tasks</h2>
               {closedUnlabeled.length > 0 && (
-                <section className="mb-4" aria-label="Closed tasks not in a pipe">
-                  <ul className="space-y-2">
+                <section className="tasks-panel-section" aria-label="Closed tasks not in a pipe">
+                  <ul className="tasks-panel-list">
                     <WindowedItems items={closedUnlabeled} sentinelTag="li">
                       {(task) => (
                         <li key={`${task.id}-${task.__source || 'p'}`}>
@@ -427,24 +425,22 @@ export function TasksPanel({
                 const sid = `closed-${pipeline.id}`
                 const collapsed = !!collapsedSections[sid]
                 return (
-                  <section key={sid} className="mb-4 last:mb-0">
+                  <section key={sid} className="tasks-panel-section">
                     <button
                       type="button"
                       onClick={() => toggleSection(sid)}
-                      className="flex items-center gap-2 w-full text-left mb-2 py-1 rounded-md hover:bg-white/5 -ml-1 pl-1 pr-2"
+                      className="tasks-panel-section-toggle"
                     >
                       {collapsed ? (
                         <ChevronRight className="h-4 w-4 text-white/70 shrink-0" />
                       ) : (
                         <ChevronDown className="h-4 w-4 text-white/70 shrink-0" />
                       )}
-                      <span className="text-xs font-semibold text-white/80 uppercase tracking-wide truncate">
-                        {pipeline.title}
-                      </span>
-                      <span className="text-[10px] text-white/45 ml-auto shrink-0">{tasks.length}</span>
+                      <span className="tasks-panel-section-title">{pipeline.title}</span>
+                      <span className="tasks-panel-section-count">{tasks.length}</span>
                     </button>
                     {!collapsed && (
-                      <ul className="space-y-2">
+                      <ul className="tasks-panel-list">
                         <WindowedItems items={tasks} sentinelTag="li">
                           {(task) => (
                             <li key={`${task.id}-${task.__source || 'p'}`}>
@@ -605,14 +601,21 @@ export function TaskRow({
     return () => document.removeEventListener('pointerdown', handleOutside)
   }, [menuOpen])
 
+  const contextParts = []
+  if (leadLabel) contextParts.push(leadLabel)
+  if (dealLabel) contextParts.push(dealLabel)
+  const contextLabel = contextParts.length > 0
+    ? contextParts.join(' · ')
+    : (showShared ? 'Team task' : null)
+  const ContextIcon = dealLabel ? Briefcase : (leadLabel || showShared ? User : null)
+
   return (
     <div
       className={cn(
-        'text-sm rounded-lg p-3 transition-colors',
-        onActivate ? 'cursor-pointer' : '',
-        isDone
-          ? 'map-panel-list-item opacity-80 border border-white/[0.08] bg-white/[0.04] hover:bg-white/[0.08]'
-          : 'map-panel-list-item border border-white/10 bg-white/[0.06] hover:bg-white/10'
+        'tasks-panel-row',
+        onActivate && 'cursor-pointer',
+        isDone && 'tasks-panel-row--done',
+        overdue && 'tasks-panel-row--overdue',
       )}
       onClick={onActivate ? () => onActivate() : undefined}
       role={onActivate ? 'button' : undefined}
@@ -624,117 +627,108 @@ export function TaskRow({
         }
       } : undefined}
     >
-      <div className="flex items-start gap-2.5">
-        <button
-          type="button"
-          onClick={(e) => onToggle(e, task)}
-          className={cn(
-            'flex-shrink-0 mt-0.5',
-            isDone ? 'text-green-600 hover:text-green-500' : 'text-white/70 hover:text-white'
-          )}
-          title={isDone ? 'Mark incomplete' : 'Mark done'}
-        >
-          {isDone ? (
-            <CheckSquare className="h-[18px] w-[18px] text-green-600 fill-green-600" />
-          ) : (
-            <Square className="h-[18px] w-[18px]" />
-          )}
-        </button>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 flex-wrap min-w-0">
-            <span className={cn('font-medium panel-item-title text-white/95', isDone && 'line-through text-white/55')}>
-              {task.title || '(untitled)'}
-            </span>
+      <button
+        type="button"
+        onClick={(e) => onToggle(e, task)}
+        className="tasks-panel-row-check"
+        title={isDone ? 'Mark incomplete' : 'Mark done'}
+      >
+        {isDone ? (
+          <CheckSquare className="h-5 w-5 text-green-600 fill-green-600" />
+        ) : (
+          <Square className="h-5 w-5" />
+        )}
+      </button>
+      <div className="tasks-panel-row-body">
+        <div className="tasks-panel-row-title panel-item-title">
+          {task.title || '(untitled)'}
+        </div>
+        {(contextLabel || dueLabel) && (
+          <div className="tasks-panel-row-meta panel-item-meta">
+            {contextLabel && (
+              <span className="tasks-panel-row-context" title={contextLabel}>
+                {showShared && !leadLabel && !dealLabel ? (
+                  <TeamSharedIcon title="Shared task" size="xs" />
+                ) : ContextIcon ? (
+                  <ContextIcon className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden />
+                ) : null}
+                <span className="truncate">{contextLabel}</span>
+              </span>
+            )}
+            {dueLabel && (
+              <span
+                className={cn('tasks-panel-row-due', overdue && 'tasks-panel-row-due--overdue')}
+                title={dueLabel}
+              >
+                {dueLabel}
+              </span>
+            )}
           </div>
-          {(showShared || leadLabel || dealLabel || dueLabel) && (
-            <div className="flex items-center gap-2 flex-wrap min-w-0 mt-0.5 panel-item-meta text-white/55">
-              {showShared && (
-                <TeamSharedIcon title="Shared task" size="xs" />
-              )}
-              {leadLabel && (
-                <span className="inline-flex items-center gap-1 min-w-0 max-w-full truncate" title={`Lead: ${leadLabel}`}>
-                  <User className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                  <span className="truncate">{leadLabel}</span>
-                </span>
-              )}
-              {dealLabel && (
-                <span className="inline-flex items-center gap-1 min-w-0 max-w-full truncate" title={`Deal: ${dealLabel}`}>
-                  <Briefcase className="h-3 w-3 shrink-0 opacity-70" aria-hidden />
-                  <span className="truncate">{dealLabel}</span>
-                </span>
-              )}
-              {dueLabel && (
-                <span className={cn('truncate', overdue && 'text-red-400')} title={dueLabel}>
-                  {dueLabel}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-        <div className="relative flex-shrink-0">
-          <button
-            ref={optionsBtnRef}
-            type="button"
-            onClick={(e) => { e.stopPropagation(); setMenuOpen((p) => !p) }}
-            className="p-1.5 -m-1 rounded-md text-white/50 hover:text-white/80 hover:bg-white/10 transition-colors"
-            title="Options"
+        )}
+      </div>
+      <div className="relative flex-shrink-0">
+        <button
+          ref={optionsBtnRef}
+          type="button"
+          onClick={(e) => { e.stopPropagation(); setMenuOpen((p) => !p) }}
+          className="tasks-panel-row-menu-btn"
+          title="Options"
+        >
+          <MoreVertical className="h-[18px] w-[18px]" />
+        </button>
+        {menuOpen && menuFixed && getModalPortalContainer() && createPortal(
+          <div
+            ref={portalMenuRef}
+            data-task-options-dropdown
+            className="pointer-events-auto fixed z-[10030] rounded-xl py-1 overflow-hidden shadow-xl border border-white/20 min-w-[160px]"
+            style={{
+              top: menuFixed.top,
+              left: menuFixed.left,
+              background: 'rgba(30, 30, 30, 0.92)',
+              backdropFilter: 'blur(20px)',
+              WebkitBackdropFilter: 'blur(20px)',
+            }}
+            role="menu"
           >
-            <MoreVertical className="h-[18px] w-[18px]" />
-          </button>
-          {menuOpen && menuFixed && getModalPortalContainer() && createPortal(
-            <div
-              ref={portalMenuRef}
-              data-task-options-dropdown
-              className="pointer-events-auto fixed z-[10030] rounded-xl py-1 overflow-hidden shadow-xl border border-white/20 min-w-[160px]"
-              style={{
-                top: menuFixed.top,
-                left: menuFixed.left,
-                background: 'rgba(30, 30, 30, 0.92)',
-                backdropFilter: 'blur(20px)',
-                WebkitBackdropFilter: 'blur(20px)',
-              }}
-              role="menu"
-            >
-              {onOpenLead && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onOpenLead() }}
-                  className="w-full px-3 py-2.5 text-left text-sm text-white/90 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
-                >
-                  <User className="h-4 w-4" /> Lead
-                </button>
-              )}
-              {onViewOnSchedule && !isDone && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onViewOnSchedule() }}
-                  className="w-full px-3 py-2.5 text-left text-sm text-white/90 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
-                >
-                  <Calendar className="h-4 w-4" /> View
-                </button>
-              )}
-              {onEdit && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onEdit() }}
-                  className="w-full px-3 py-2.5 text-left text-sm text-white/90 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
-                >
-                  <Pencil className="h-4 w-4" /> Edit
-                </button>
-              )}
-              {onDelete && (
-                <button
-                  type="button"
-                  onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onDelete() }}
-                  className="w-full px-3 py-2.5 text-left text-sm text-red-400 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
-                >
-                  <Trash2 className="h-4 w-4" /> Delete
-                </button>
-              )}
-            </div>,
-            getModalPortalContainer()
-          )}
-        </div>
+            {onOpenLead && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onOpenLead() }}
+                className="w-full px-3 py-2.5 text-left text-sm text-white/90 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
+              >
+                <User className="h-4 w-4" /> Lead
+              </button>
+            )}
+            {onViewOnSchedule && !isDone && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onViewOnSchedule() }}
+                className="w-full px-3 py-2.5 text-left text-sm text-white/90 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
+              >
+                <Calendar className="h-4 w-4" /> View
+              </button>
+            )}
+            {onEdit && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onEdit() }}
+                className="w-full px-3 py-2.5 text-left text-sm text-white/90 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
+              >
+                <Pencil className="h-4 w-4" /> Edit
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); setMenuOpen(false); onDelete() }}
+                className="w-full px-3 py-2.5 text-left text-sm text-red-400 flex items-center gap-2.5 hover:bg-white/10 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" /> Delete
+              </button>
+            )}
+          </div>,
+          getModalPortalContainer()
+        )}
       </div>
     </div>
   )

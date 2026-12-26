@@ -1,0 +1,540 @@
+/**
+ * App-wide panel redesign.
+ * Large titles, open rows, hairline dividers, unified surfaces.
+ */
+
+/* ---------- Shared chrome ---------- */
+.map-panel.fullscreen-panel,
+.map-panel.hamburger-menu,
+.map-panel.mobile-action-bar-menu {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+[data-ui-theme='glass'] .map-panel.fullscreen-panel,
+[data-ui-theme='glass'] .map-panel.hamburger-menu,
+[data-ui-theme='glass'] .map-panel.mobile-action-bar-menu {
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+}
+
+[data-ui-theme='dark'] .map-panel,
+[data-ui-theme='dark'] .parcel-details-dialog,
+[data-ui-theme='dark'] .parcel-popup-card {
+  background: #090909 !important;
+  color: #f4f4f4;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-ui-theme='light'] .map-panel,
+[data-ui-theme='light'] .parcel-details-dialog {
+  background: #ffffff !important;
+}
+
+[data-ui-theme='glass'] .lead-details-panel,
+[data-ui-theme='glass'] .deal-details-panel,
+[data-ui-theme='glass'] .team-details-panel {
+  background: var(--map-panel-surface) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+}
+
+/*
+ * Glass stacking: keep only the top panel visible, same as the Leads list.
+ * Lower panels stay mounted for Back, but they must not show through.
+ * Nested scrims stay click-blocking and fully transparent so they cannot
+ * compound into a darker plate.
+ */
+html[data-ui-theme='glass']:not([data-tasks-docked='1']) .map-panel-dialog.fullscreen-panel[data-state='open']:has(~ .map-panel-dialog.fullscreen-panel[data-state='open']),
+html[data-ui-theme='glass']:not([data-tasks-docked='1']) .map-panel-dialog.crm-list-under-detail[data-state='open'],
+html[data-ui-theme='glass']:not([data-tasks-docked='1']) .map-panel-dialog.crm-panel-obscured[data-state='open'] {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+@media (min-width: 768px) {
+  html[data-ui-theme='glass'] .map-panel-dialog.quotes-list-with-detail[data-state='open'],
+  html[data-ui-theme='glass'] .map-panel-dialog.reports-list-with-detail[data-state='open'] {
+    opacity: 1 !important;
+    visibility: visible !important;
+  }
+}
+
+html[data-ui-theme='glass']:has(.map-panel-dialog.fullscreen-panel[data-state='open']) [data-app-dialog-backdrop],
+html[data-ui-theme='glass']:has(.map-panel-dialog.fullscreen-panel[data-state='open']) [data-crm-detail-focus] {
+  background: transparent !important;
+  background-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.map-panel .panel-list-header,
+.map-panel .map-panel-header-toolbar {
+  border-bottom-color: transparent;
+}
+
+.map-panel .map-panel-header-toolbar .text-xl,
+.map-panel .panel-list-header .text-xl {
+  font-size: 1.85rem !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.045em;
+  line-height: 1.05 !important;
+}
+
+.map-panel .panel-item-title,
+.map-panel .crm-lead-name,
+.map-panel .deal-detail-lead-name {
+  font-weight: 750;
+  letter-spacing: -0.03em;
+}
+
+/* ---------- Open list rows ---------- */
+.map-panel .map-panel-list-item,
+.map-panel .leads-panel-list-item,
+.map-panel .teams-panel-list-item,
+.map-panel .crm-lead-row,
+.map-panel .crm-deal-row {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.map-panel .map-panel-list-item:hover,
+.map-panel .leads-panel-list-item:hover,
+.map-panel .teams-panel-list-item:hover,
+.map-panel .crm-lead-row:hover,
+.map-panel .crm-deal-row:hover {
+  background: rgba(255, 255, 255, 0.03) !important;
+}
+
+[data-ui-theme='light'] .map-panel .map-panel-list-item,
+[data-ui-theme='light'] .map-panel .leads-panel-list-item,
+[data-ui-theme='light'] .map-panel .teams-panel-list-item,
+[data-ui-theme='light'] .map-panel .crm-lead-row,
+[data-ui-theme='light'] .map-panel .crm-deal-row,
+[data-ui-theme='glass'] .map-panel .map-panel-list-item,
+[data-ui-theme='glass'] .map-panel .leads-panel-list-item,
+[data-ui-theme='glass'] .map-panel .teams-panel-list-item,
+[data-ui-theme='glass'] .map-panel .crm-lead-row,
+[data-ui-theme='glass'] .map-panel .crm-deal-row {
+  background: transparent !important;
+  border-bottom-color: rgba(17, 24, 39, 0.06) !important;
+}
+
+[data-ui-theme='glass'] .map-panel .map-panel-list-item,
+[data-ui-theme='glass'] .map-panel .leads-panel-list-item,
+[data-ui-theme='glass'] .map-panel .teams-panel-list-item,
+[data-ui-theme='glass'] .map-panel .crm-lead-row,
+[data-ui-theme='glass'] .map-panel .crm-deal-row {
+  border-bottom-color: rgba(255, 255, 255, 0.12) !important;
+}
+
+[data-ui-theme='light'] .map-panel .map-panel-list-item:hover,
+[data-ui-theme='light'] .map-panel .leads-panel-list-item:hover,
+[data-ui-theme='light'] .map-panel .teams-panel-list-item:hover,
+[data-ui-theme='light'] .map-panel .crm-lead-row:hover,
+[data-ui-theme='light'] .map-panel .crm-deal-row:hover {
+  background: rgba(17, 24, 39, 0.03) !important;
+}
+
+/* Pipeline / board cards stay cards, but flatten the chrome */
+.map-panel .pipe-item-card,
+.map-panel .deal-pipeline-lead-card {
+  border-radius: 0.85rem !important;
+  box-shadow: none !important;
+}
+
+/* ---------- Search ---------- */
+.map-panel .panel-search-input,
+.map-panel input[type='search'] {
+  min-height: 2.85rem;
+  font-size: 1rem;
+}
+
+[data-ui-theme='light'] .map-panel .panel-search-input,
+[data-ui-theme='light'] .map-panel input[type='search'],
+[data-ui-theme='light'] .map-panel .panel-search-input input,
+[data-ui-theme='glass'] .map-panel .panel-search-input,
+[data-ui-theme='glass'] .map-panel input[type='search'],
+[data-ui-theme='glass'] .map-panel .panel-search-input input {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel .panel-search-input,
+[data-ui-theme='light'] .map-panel input[type='search'],
+[data-ui-theme='light'] .map-panel .panel-search-input input {
+  border-bottom-color: rgba(17, 24, 39, 0.1) !important;
+  color: #0b1220 !important;
+}
+
+[data-ui-theme='dark'] .map-panel .panel-search-input,
+[data-ui-theme='dark'] .map-panel input[type='search'],
+[data-ui-theme='dark'] .map-panel .panel-search-input input {
+  background: #161616 !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* ---------- Filter tabs ---------- */
+.map-panel .leads-status-tabs .panel-filter-option,
+.map-panel .leads-status-chips .panel-filter-option,
+.map-panel .panel-filter-option {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel .panel-filter-option,
+[data-ui-theme='light'] .map-panel .panel-filter-option:not(.panel-filter-option--active):not(.panel-filter-option--status-active):not(.panel-filter-option--status-idle):not(.tag-chip--filter),
+[data-ui-theme='light'] .map-panel .panel-filter-option--active {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel .panel-filter-option--active {
+  color: #0b1220 !important;
+  box-shadow: inset 0 -2px 0 #0b1220 !important;
+}
+
+/* ---------- Detail sections / fields ---------- */
+.map-panel .deal-finances-panel,
+.map-panel .deal-finances-panel > div,
+.map-panel .deal-finances-panel > div > div {
+  background: transparent !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.map-panel .deal-finances-panel {
+  border: none !important;
+}
+
+[data-ui-theme='light'] .map-panel .deal-finances-panel,
+[data-ui-theme='light'] .map-panel .deal-finances-panel > div,
+[data-ui-theme='light'] .map-panel .deal-finances-panel > div > div,
+[data-ui-theme='light'] .map-panel .deal-finances-panel [class*='bg-white'],
+[data-ui-theme='glass'] .map-panel .deal-finances-panel,
+[data-ui-theme='glass'] .map-panel .deal-finances-panel > div,
+[data-ui-theme='glass'] .map-panel .deal-finances-panel > div > div,
+[data-ui-theme='dark'] .map-panel .deal-finances-panel,
+[data-ui-theme='dark'] .map-panel .deal-finances-panel [class*='bg-white'] {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+[data-ui-theme='light'] .map-panel .deal-finances-panel > div,
+[data-ui-theme='light'] .map-panel .deal-finances-panel > div > div {
+  border-color: rgba(17, 24, 39, 0.06) !important;
+}
+
+.map-panel .lead-detail-section,
+.map-panel .settings-section {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel .lead-detail-section,
+[data-ui-theme='light'] .map-panel .settings-section,
+[data-ui-theme='light'] .map-panel .lead-detail-section [class*='bg-white'],
+[data-ui-theme='light'] .map-panel .settings-section [class*='bg-white'] {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+[data-ui-theme='light'] .map-panel .lead-detail-section,
+[data-ui-theme='light'] .map-panel .settings-section {
+  border-bottom-color: rgba(17, 24, 39, 0.06) !important;
+}
+
+.map-panel .lead-detail-columns-wrap {
+  gap: 0;
+}
+
+.map-panel .settings-section > button,
+.map-panel .settings-profile-account {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel .lead-detail-section input:not([type='checkbox']):not([type='radio']):not([type='file']),
+[data-ui-theme='light'] .map-panel .lead-detail-section textarea,
+[data-ui-theme='light'] .map-panel .lead-detail-field,
+[data-ui-theme='light'] .map-panel input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='search']),
+[data-ui-theme='light'] .map-panel textarea {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* ---------- Deal details hero ---------- */
+.deal-details-panel .lead-detail-header {
+  border-bottom: none !important;
+}
+
+.deal-details-panel .lead-detail-hero {
+  padding: 0.2rem 1.25rem 0.85rem;
+}
+
+.deal-details-panel .lead-detail-name {
+  margin: 0;
+  font-size: 2.35rem !important;
+  font-weight: 800 !important;
+  letter-spacing: -0.05em;
+  line-height: 0.98 !important;
+  white-space: normal;
+  color: #fff;
+}
+
+[data-ui-theme='light'] .deal-details-panel .lead-detail-name {
+  color: #0b1220;
+}
+
+.deal-details-panel .lead-detail-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.75rem;
+}
+
+/* ---------- Analytics heroes on other CRM lists ---------- */
+.map-panel .leads-analytics-hero {
+  border: none !important;
+  border-radius: 1.25rem;
+  background: #f4f4f4 !important;
+  color: #111 !important;
+}
+
+.map-panel .leads-analytics-hero-value,
+.map-panel .leads-analytics-hero-label {
+  color: #111 !important;
+}
+
+.map-panel .leads-analytics-hero-hint {
+  color: rgba(17, 17, 17, 0.55) !important;
+}
+
+.map-panel .leads-analytics-stat,
+[data-ui-theme='light'] .map-panel .leads-analytics-stat,
+[data-ui-theme='glass'] .map-panel .leads-analytics-stat,
+[data-ui-theme='dark'] .map-panel .leads-analytics-stat {
+  background: transparent !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  align-items: flex-start;
+  text-align: left;
+  padding-left: 0;
+}
+
+[data-ui-theme='light'] .map-panel .leads-analytics-hero {
+  background: #0b1220 !important;
+}
+
+[data-ui-theme='glass'] .map-panel .leads-analytics-hero {
+  background: rgba(255, 255, 255, 0.88) !important;
+  color: #111 !important;
+}
+
+[data-ui-theme='light'] .map-panel .leads-analytics-hero-value,
+[data-ui-theme='light'] .map-panel .leads-analytics-hero-label {
+  color: #fff !important;
+}
+
+[data-ui-theme='glass'] .map-panel .leads-analytics-hero-value,
+[data-ui-theme='glass'] .map-panel .leads-analytics-hero-label {
+  color: #111 !important;
+}
+
+[data-ui-theme='light'] .map-panel .leads-analytics-hero-hint {
+  color: rgba(255, 255, 255, 0.62) !important;
+}
+
+[data-ui-theme='glass'] .map-panel .leads-analytics-hero-hint {
+  color: rgba(17, 17, 17, 0.55) !important;
+}
+
+[data-ui-theme='light'] .map-panel .leads-analytics-stat-value,
+[data-ui-theme='light'] .map-panel .leads-analytics-stat-label {
+  color: #0b1220;
+}
+
+[data-ui-theme='dark'] .map-panel .leads-analytics-hero {
+  background: #f4f4f4 !important;
+}
+
+/* ---------- Tasks / settings rows ---------- */
+.map-panel .tasks-panel-row,
+.map-panel .tasks-panel-list > li {
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-ui-theme='light'] .map-panel .tasks-panel-row,
+[data-ui-theme='light'] .map-panel .tasks-panel-list > li {
+  border-bottom-color: rgba(17, 24, 39, 0.06);
+}
+
+.map-panel .hamburger-menu-btn {
+  border-radius: 0;
+}
+
+.map-panel .hamburger-menu-divider {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+[data-ui-theme='light'] .map-panel .hamburger-menu-divider {
+  border-color: rgba(17, 24, 39, 0.06);
+}
+
+.map-panel .settings-profile-account,
+.map-panel .settings-section .rounded-lg.border,
+.map-panel .settings-section .rounded-md.border {
+  background: transparent !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-top: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.map-panel .settings-profile-account {
+  padding-left: 0;
+  padding-right: 0;
+  border-bottom: none !important;
+}
+
+[data-ui-theme='dark'] .map-panel.settings-panel input:not([type='checkbox']):not([type='radio']):not([type='file']),
+[data-ui-theme='dark'] .map-panel.settings-panel textarea,
+[data-ui-theme='dark'] .map-panel.settings-panel select {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel.settings-panel input:not([type='checkbox']):not([type='radio']):not([type='file']),
+[data-ui-theme='light'] .map-panel.settings-panel textarea,
+[data-ui-theme='light'] .map-panel.settings-panel select,
+[data-ui-theme='glass'] .map-panel.settings-panel input:not([type='checkbox']):not([type='radio']):not([type='file']),
+[data-ui-theme='glass'] .map-panel.settings-panel textarea,
+[data-ui-theme='glass'] .map-panel.settings-panel select {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.18) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel.settings-panel input:not([type='checkbox']):not([type='radio']):not([type='file']),
+[data-ui-theme='light'] .map-panel.settings-panel textarea,
+[data-ui-theme='light'] .map-panel.settings-panel select {
+  border-bottom-color: rgba(17, 24, 39, 0.12) !important;
+  color: #0b1220 !important;
+}
+
+.map-panel.outreach-panel .rounded-lg.border,
+.map-panel.quote-details-panel .rounded-lg.border,
+.map-panel.report-details-panel .rounded-lg.border,
+.map-panel.team-details-panel .rounded-lg.border {
+  background: transparent !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-top: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.map-panel.outreach-panel input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='search']),
+.map-panel.outreach-panel textarea {
+  background: transparent !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12) !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+[data-ui-theme='light'] .map-panel.outreach-panel input:not([type='checkbox']):not([type='radio']):not([type='file']):not([type='search']),
+[data-ui-theme='light'] .map-panel.outreach-panel textarea {
+  border-bottom-color: rgba(17, 24, 39, 0.12) !important;
+  color: #0b1220 !important;
+}
+
+.map-panel.hamburger-menu,
+.map-panel.mobile-action-bar-menu,
+.panel-filter-menu-panel,
+[data-options-menu],
+[data-panel-filter-menu] {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-ui-theme='dark'] .map-panel.hamburger-menu,
+[data-ui-theme='dark'] .map-panel.mobile-action-bar-menu,
+[data-ui-theme='dark'] .panel-filter-menu-panel,
+[data-ui-theme='dark'] [data-options-menu],
+[data-ui-theme='dark'] [data-panel-filter-menu],
+[data-ui-theme='dark'] .pipeline-dropdown-menu,
+[data-ui-theme='dark'] .pipeline-dropdown-item {
+  background: #090909 !important;
+}
+
+[data-ui-theme='light'] .map-panel.hamburger-menu,
+[data-ui-theme='light'] .map-panel.mobile-action-bar-menu,
+[data-ui-theme='light'] .panel-filter-menu-panel,
+[data-ui-theme='light'] [data-options-menu],
+[data-ui-theme='light'] [data-panel-filter-menu],
+[data-ui-theme='light'] .pipeline-dropdown-menu,
+[data-ui-theme='light'] .pipeline-dropdown-item {
+  background: #ffffff !important;
+  color: #0b1220 !important;
+  border-color: rgba(17, 24, 39, 0.08) !important;
+}
+
+[data-ui-theme='glass'] .map-panel.hamburger-menu,
+[data-ui-theme='glass'] .map-panel.mobile-action-bar-menu,
+[data-ui-theme='glass'] .panel-filter-menu-panel,
+[data-ui-theme='glass'] [data-options-menu],
+[data-ui-theme='glass'] [data-panel-filter-menu] {
+  background: rgba(12, 16, 28, 0.72) !important;
+}
+
+[data-ui-theme='dark'] .schedule-picker-panel,
+[data-ui-theme='dark'] .map-panel .form-builder-mobile-inspector {
+  background: #090909 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+[data-ui-theme='light'] .schedule-picker-panel {
+  background: #ffffff !important;
+  color: #0b1220 !important;
+}
+
+[data-ui-theme='light'] .map-panel .leads-analytics-stat:last-child .leads-analytics-stat-value {
+  color: #0b1220 !important;
+}
+
+[data-ui-theme='glass'] .map-panel .lead-detail-section,
+[data-ui-theme='glass'] .map-panel .settings-section,
+[data-ui-theme='glass'] .deal-details-panel .lead-detail-name {
+  color: #fff;
+}
+
+[data-ui-theme='glass'] .deal-details-panel .lead-detail-name {
+  color: #fff;
+}

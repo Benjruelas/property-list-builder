@@ -1,0 +1,22 @@
+---
+description: After web/UI changes, always run npm run cap:sync without asking so Xcode picks up the bundle.
+alwaysApply: true
+---
+
+# Auto Capacitor sync
+
+Xcode loads the bundled web app from `ios/App/App/public` (via Capacitor `webDir: dist`), not live Vite `src/` files.
+
+Whenever you finish a change that affects the native WebView UI — anything under `src/`, `index.html`, `vite.config.*`, `public/`, or other client assets that land in `dist/` — **always** run:
+
+```bash
+npm run cap:sync
+```
+
+Do this at the end of the turn **without asking**. Do not wait for the user to request sync.
+
+## Exceptions
+
+- Pure `api/` / server-only changes that do not touch the client bundle: skip sync (deploy handles those).
+- If `cap:sync` already ran successfully in the same turn after the final client edits, do not run it again.
+- If sync fails, report the error; still do not ask whether to retry — fix and retry when reasonable.

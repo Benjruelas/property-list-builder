@@ -1,8 +1,12 @@
 /**
- * Closed deals archive — snapshot when a deal is closed from a pipeline.
+ * Legacy closed deals archive — snapshots written before Won/Lost stayed on the pipe.
+ * Active path: deal.status is `closed` (Won) or `lost`. Migration restores archives once.
  */
 
+import { isTerminalDealStatus } from './dealStatuses'
+
 const STORAGE_KEY = 'closed_deals'
+export const ARCHIVE_RESTORE_FLAG = 'closed_deals_restored_to_pipe_v1'
 
 export function loadClosedDeals() {
   try {
@@ -20,6 +24,14 @@ export function saveClosedDeals(list) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.isArray(list) ? list : []))
   } catch (e) {
     console.error('Error saving closed deals:', e)
+  }
+}
+
+export function clearClosedDeals() {
+  try {
+    localStorage.removeItem(STORAGE_KEY)
+  } catch (e) {
+    console.error('Error clearing closed deals:', e)
   }
 }
 
@@ -56,6 +68,106 @@ export function buildClosedDealRecord({ deal, lead, pipeline, stageTime }) {
     lead: lead ? { ...lead } : null,
     stageTime: stageTime || deal.cumulativeTimeByStatus || {},
   }
+}
+
+/**
+ * Build deal objects to restore onto pipelines from local archive snapshots.
+ * Returns { byPipelineId: Map<string, deal[]>, orphans: deal[] } — orphans need a fallback pipe.
+ */
+export function planClosedDealsRestore(archives = [], pipelines = []) {
+  const existingIds = new Set()
+  for (const p of pipelines || []) {
+    for (const d of p.deals || []) {
+      if (d?.id) existingIds.add(String(d.id))
+    }
+  }
+
+  const byPipelineId = new Map()
+  const orphans = []
+
+  for (const record of archives || []) {
+    const deal = record?.deal
+    if (!deal?.id) continue
+    if (existingIds.has(String(deal.id))) continue
+
+    const now = Date.now()
+    const restored = {
+      ...deal,
+      status: isTerminalDealStatus(deal.status) ? deal.status : 'closed',
+      statusEnteredAt: deal.statusEnteredAt || record.closedAt || now,
+      cumulativeTimeByStatus: record.stageTime || deal.cumulativeTimeByStatus || {},
+      updatedAt: now,
+    }
+
+    const pipelineId = record.closedFrom?.pipelineId
+    const target = pipelineId && (pipelines || []).some((p) => p.id === pipelineId)
+      ? pipelineId
+      : null
+
+    if (target) {
+      const list = byPipelineId.get(target) || []
+      list.push(restored)
+      byPipelineId.set(target, list)
+    } else {
+      orphans.push(restored)
+    }
+    existingIds.add(String(deal.id))
+  }
+
+  return { byPipelineId, orphans }
+}
+
+/**
+ * One-time: restore local closed_deals onto API pipelines as status closed/lost, then clear archive.
+ * @returns {{ restored: number, skipped: boolean }}
+ */
+export async function restoreClosedDealsToPipelines({
+  getToken,
+  pipelines,
+  updatePipeline,
+  canWritePipeline,
+}) {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem(ARCHIVE_RESTORE_FLAG) === '1') {
+    return { restored: 0, skipped: true }
+  }
+
+  const archives = loadClosedDeals()
+  if (!archives.length) {
+    try {
+      localStorage.setItem(ARCHIVE_RESTORE_FLAG, '1')
+    } catch { /* ignore */ }
+    return { restored: 0, skipped: false }
+  }
+
+  const writable = (pipelines || []).filter((p) => (canWritePipeline ? canWritePipeline(p) : true))
+  const { byPipelineId, orphans } = planClosedDealsRestore(archives, pipelines)
+
+  let restored = 0
+  const fallback = writable[0] || null
+
+  for (const [pipelineId, deals] of byPipelineId) {
+    const pipe = writable.find((p) => p.id === pipelineId) || (pipelines || []).find((p) => p.id === pipelineId)
+    if (!pipe || (canWritePipeline && !canWritePipeline(pipe))) {
+      orphans.push(...deals)
+      continue
+    }
+    const nextDeals = [...(pipe.deals || []), ...deals]
+    await updatePipeline(getToken, pipelineId, { deals: nextDeals })
+    restored += deals.length
+  }
+
+  if (orphans.length && fallback) {
+    const nextDeals = [...(fallback.deals || []), ...orphans]
+    await updatePipeline(getToken, fallback.id, { deals: nextDeals })
+    restored += orphans.length
+  }
+
+  clearClosedDeals()
+  try {
+    localStorage.setItem(ARCHIVE_RESTORE_FLAG, '1')
+  } catch { /* ignore */ }
+
+  return { restored, skipped: false }
 }
 
 export const MIGRATION_FLAG = 'leads_deals_v2_migrated'

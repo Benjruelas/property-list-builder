@@ -147,6 +147,13 @@ export async function flushOutbox(getToken = getTokenRef) {
           // Stop — still offline / flaky. Leave remaining items queued.
           break
         }
+        // DELETE of an already-removed lead is success (shard/monolith race).
+        if (err?.status === 404 && String(item.method || '').toUpperCase() === 'DELETE') {
+          await removeMutation(item.id)
+          flushed += 1
+          emitReplay({ type: 'flushed', item, data: null })
+          continue
+        }
         // Permanent failure (4xx) — drop so we don't retry forever, surface error.
         failed += 1
         await updateMutation(item.id, {

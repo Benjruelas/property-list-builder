@@ -25,7 +25,7 @@ import { DealDetails } from './DealDetails'
 import { LeadDetails } from './LeadDetails'
 import { canCollaborateOnPipeline, pipelinesUserCanWorkIn } from '@/utils/pipelines'
 import { CreatePipelineDialog } from './CreatePipelineDialog'
-import { updateLead, toLeadPatchBody, isLeadPhotosOnlyPatch, mergeLeadDetail, mergeLeadDetailFromPhotoApi, upsertLeadInLocalStore } from '@/utils/leads'
+import { updateLead, toLeadPatchBody, isLeadPhotosOnlyPatch, isLeadStatusOnlyPatch, mergeLeadDetail, mergeLeadDetailFromPhotoApi, upsertLeadInLocalStore } from '@/utils/leads'
 import { LeadSharingIcon, TeamSharedIcon } from './ResourceSharePicker'
 import { ShareResourceDialog } from './ShareResourceDialog'
 import { PipelineDealCard, PipelineLeadCard } from './DealRow'
@@ -122,7 +122,6 @@ export function DealPipeline({
   onAddTaskRequestHandled,
   onRequestMoveDeal,
   onRequestRemoveDeal,
-  onRequestCloseDeal,
   onGoToParcelOnMap,
   onLeadsChange,
   onRefreshLeads,
@@ -178,7 +177,6 @@ export function DealPipeline({
   const [draggedDealId, setDraggedDealId] = useState(null)
   const [draggedLeadId, setDraggedLeadId] = useState(null)
   const [dragOverColId, setDragOverColId] = useState(null)
-  const [pipeView, setPipeView] = useState('deals')
   const [collapsedStageIds, setCollapsedStageIds] = useState(() => new Set())
   const [isEditMode, setIsEditMode] = useState(false)
   const [pipelineTitle, setPipelineTitle] = useState('Pipes')
@@ -221,18 +219,18 @@ export function DealPipeline({
   }, [leads])
 
   const isStageCollapsed = useCallback(
-    (stageId) => collapsedStageIds.has(`${pipeView}:${stageId}`),
-    [collapsedStageIds, pipeView],
+    (stageId) => collapsedStageIds.has(`deals:${stageId}`),
+    [collapsedStageIds],
   )
   const toggleStageCollapsed = useCallback((stageId) => {
-    const key = `${pipeView}:${stageId}`
+    const key = `deals:${stageId}`
     setCollapsedStageIds((current) => {
       const next = new Set(current)
       if (next.has(key)) next.delete(key)
       else next.add(key)
       return next
     })
-  }, [pipeView])
+  }, [])
 
   const isPipelineOwnedByUser = (p) => p?.ownerId === currentUser?.uid
 
@@ -400,6 +398,7 @@ export function DealPipeline({
     onLeadsChange?.((prev) => upsertLeadInLocalStore(prev, updated, merge))
     if (opts.localOnly) return
     if (isLeadPhotosOnlyPatch(payload)) return
+    if (isLeadStatusOnlyPatch(payload)) return
     try {
       const saved = await updateLead(getToken, updated.id, payload)
       onLeadsChange?.((prev) => upsertLeadInLocalStore(prev, saved))
@@ -930,41 +929,16 @@ export function DealPipeline({
         }}
       >
         <DialogHeader className={cn(PANEL_LIST_HEADER_CLASS, 'pb-4')} style={PANEL_LIST_HEADER_STYLE}>
-          <DialogDescription className="sr-only">Manage leads and deals in Pipes</DialogDescription>
+          <DialogDescription className="sr-only">Manage deals in Pipes</DialogDescription>
           <PanelHeader onBack={handlePipelineBack} title={pipelineTitle} />
         </DialogHeader>
-        <div className="flex-shrink-0 px-6 pt-3 pb-3">
-          <div className="flex gap-4" role="tablist" aria-label="Pipe type">
-            {[
-              { id: 'leads', label: 'Leads' },
-              { id: 'deals', label: 'Deals' },
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={pipeView === tab.id}
-                onClick={() => setPipeView(tab.id)}
-                className={cn(
-                  'pb-1.5 text-sm font-medium border-b-2 transition-opacity',
-                  pipeView === tab.id
-                    ? 'opacity-100 border-white/70'
-                    : 'opacity-50 border-transparent hover:opacity-80',
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </div>
-        </div>
         <div className="flex-1 flex flex-col md:flex-row min-h-0 overflow-hidden deal-pipeline-content">
           <div
             ref={columnsScrollRef}
             className="flex-1 overflow-x-auto overflow-y-auto scrollbar-hide px-6 pt-0 pb-3 min-w-0 min-h-0 deal-pipeline-columns"
           >
           <div className="deal-pipeline-columns-row flex flex-col md:flex-row md:flex-nowrap gap-2 h-full min-w-0 md:w-full md:min-h-full">
-            {pipeView === 'deals'
-              ? columns.map((col) => {
+            {columns.map((col) => {
                 const collapsed = isStageCollapsed(col.id)
                 const stageDeals = getDealsForColumn(col.id)
                 return (
@@ -1022,282 +996,11 @@ export function DealPipeline({
                     )}
                   </div>
                 )
-              })
-              : leadStatuses.map((status) => {
-                const statusLeads = getLeadsForColumn(status.id)
-                const collapsed = isStageCollapsed(status.id)
-                return (
-                  <div
-                    key={status.id}
-                    onDragOver={collapsed ? (event) => {
-                      event.preventDefault()
-                      event.dataTransfer.dropEffect = 'move'
-                      setDragOverColId(status.id)
-                    } : undefined}
-                    onDragLeave={collapsed ? handleDragLeave : undefined}
-                    onDrop={collapsed ? (event) => {
-                      event.preventDefault()
-                      const leadId = event.dataTransfer.getData('text/plain') || draggedLeadId
-                      if (leadId) void handleMoveLead(leadId, status.id)
-                      setDraggedLeadId(null)
-                      setDragOverColId(null)
-                    } : undefined}
-                    className={cn(
-                      'deal-pipeline-column flex-none w-full rounded-xl border flex flex-col overflow-hidden transition-[width,min-width] duration-200',
-                      status.color || 'border-white/15 bg-white/[0.12] text-white',
-                      collapsed && 'deal-pipeline-column--collapsed',
-                      collapsed && dragOverColId === status.id && 'ring-2 ring-blue-400/60',
-                      collapsed
-                        ? 'min-h-0 md:w-12 md:min-w-12'
-                        : 'md:flex-1 md:min-w-0 md:w-auto min-h-[100px] md:min-h-[200px]',
-                    )}
-                  >
-                    <PipeStageHeader
-                      label={status.label}
-                      count={statusLeads.length}
-                      color={status.color}
-                      collapsed={collapsed}
-                      onToggle={() => toggleStageCollapsed(status.id)}
-                    />
-                    {!collapsed && (
-                      <div
-                        className={`deal-pipeline-column-body flex-1 overflow-y-auto scrollbar-hide p-2 space-y-2.5 min-h-[60px] transition-colors ${dragOverColId === status.id ? 'bg-blue-500/15' : ''}`}
-                        onDragOver={(event) => {
-                          event.preventDefault()
-                          event.dataTransfer.dropEffect = 'move'
-                          setDragOverColId(status.id)
-                        }}
-                        onDragLeave={handleDragLeave}
-                        onDrop={(event) => {
-                          event.preventDefault()
-                          const leadId = event.dataTransfer.getData('text/plain') || draggedLeadId
-                          if (leadId) void handleMoveLead(leadId, status.id)
-                          setDraggedLeadId(null)
-                          setDragOverColId(null)
-                        }}
-                      >
-                        <WindowedItems items={statusLeads} batch={40}>
-                          {(lead) => (
-                            <PipelineLeadCard
-                              key={lead.id}
-                              lead={lead}
-                              draggable
-                              isDragging={draggedLeadId === lead.id}
-                              onDragStart={(event) => {
-                                setDraggedLeadId(lead.id)
-                                event.dataTransfer.effectAllowed = 'move'
-                                event.dataTransfer.setData('text/plain', lead.id)
-                              }}
-                              onDragEnd={() => {
-                                setDraggedLeadId(null)
-                                setDragOverColId(null)
-                              }}
-                              onClick={() => onOpenLeadOverlay?.(lead.id)}
-                            />
-                          )}
-                        </WindowedItems>
-                      </div>
-                    )}
-                  </div>
-                )
+
               })}
           </div>
           </div>
 
-          {/* Tasks - collapsible; mobile: pinned bottom, expands upward; desktop: right sidebar */}
-          <div
-            className={cn(
-              'hidden w-full flex-col border-t md:border-t-0 md:border-l border-white/20 transition-[width] duration-200 deal-pipeline-tasks',
-              'max-lg:mt-auto max-lg:flex-shrink-0 max-lg:flex-col-reverse',
-              tasksCollapsed ? 'md:w-16' : 'md:w-80 md:self-start h-auto',
-            )}
-          >
-            <div
-              className={cn(
-                'deal-pipeline-tasks-header px-3 py-2 flex items-center gap-2 flex-shrink-0 min-h-[44px]',
-                'border-white/20 max-lg:border-t max-lg:border-b-0 border-b',
-                tasksCollapsed ? 'md:flex-row md:px-2 md:py-3 md:justify-between md:min-h-[48px]' : 'justify-between',
-              )}
-            >
-              <button
-                type="button"
-                className={`flex items-center min-w-0 flex-1 md:flex-none pipeline-icon-btn ${tasksCollapsed ? 'md:justify-between md:w-full md:px-1' : 'gap-2'}`}
-                onClick={() => setTasksCollapsed(!tasksCollapsed)}
-                title={tasksCollapsed ? 'Expand tasks' : 'Collapse tasks'}
-              >
-                {tasksCollapsed ? (
-                  <>
-                    <span className="hidden md:inline opacity-70 order-first flex-shrink-0">
-                      <ChevronUp className="h-4 w-4 rotate-[-90deg]" />
-                    </span>
-                    <span className="hidden md:inline flex-shrink-0 order-last"><ListTodo className="h-4 w-4" /></span>
-                    <span className="md:hidden flex items-center gap-2">
-                      <ListTodo className="h-4 w-4 flex-shrink-0" />
-                      <span className="font-semibold text-sm truncate">Tasks</span>
-                      {tasksCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <ListTodo className="h-4 w-4 flex-shrink-0" />
-                    <span className="font-semibold text-sm truncate">Tasks</span>
-                    <span className="ml-1 opacity-70">
-                      <span className="md:hidden">{tasksCollapsed ? <ChevronDown className="h-4 w-4" /> : <ChevronUp className="h-4 w-4" />}</span>
-                      <span className="hidden md:inline"><ChevronDown className="h-4 w-4 rotate-[-90deg]" /></span>
-                    </span>
-                  </>
-                )}
-              </button>
-              {!tasksCollapsed && (
-              <div className="flex items-center gap-0.5">
-              {displayTasks.filter((t) => t.completed).length > 0 && (
-                <button
-                  type="button"
-                  className="pipeline-icon-btn h-7 w-7 p-0 flex-shrink-0 opacity-80 hover:opacity-100"
-                  onClick={() => setShowCompletedTasks((s) => !s)}
-                  title={showCompletedTasks ? 'Hide completed tasks' : 'Show completed tasks'}
-                >
-                  {showCompletedTasks ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                className="pipeline-icon-btn h-7 w-7 p-0 flex-shrink-0"
-                onClick={() => {
-                  setAddTaskPrefill(null)
-                  setShowAddTaskDialog(true)
-                }}
-                title="Add task"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </Button>
-              </div>
-              )}
-            </div>
-            {hasPipeTasks && !tasksCollapsed && (
-            <div
-              className={cn(
-                'scrollbar-hide p-2 space-y-3 max-md:space-y-1.5 max-md:p-1.5 border-white/10 overflow-y-auto',
-                'max-lg:border-b border-white/10',
-                'max-h-[min(50vh,calc(var(--vw-height,100vh)-10rem))] md:max-h-[min(70vh,calc(var(--vw-height,100vh)-10rem))]',
-              )}
-            >
-              {(() => {
-                    const filtered = showCompletedTasks ? displayTasks : displayTasks.filter((t) => !t.completed)
-                    const scheduled = filtered.filter((t) => t.scheduledAt)
-                    const unscheduled = filtered.filter((t) => !t.scheduledAt)
-                    const TaskItem = ({ task }) => (
-                  <div
-                    className={`text-xs map-panel-list-item rounded-md p-2 max-md:p-1.5 cursor-pointer transition-colors border border-solid ${task.completed ? 'opacity-60 border-white/[0.08] bg-white/[0.04] hover:opacity-90 hover:bg-white/[0.07]' : 'border-white/10 bg-white/[0.06] hover:bg-white/10'}`}
-                    onClick={() => openDealFromTask(task)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === 'Enter') openDealFromTask(task) }}
-                  >
-                    <div className="flex items-start gap-2">
-                      <button
-                        type="button"
-                        onClick={(e) => handleToggleTask(e, task)}
-                        className="flex-shrink-0 mt-0.5 text-gray-600 hover:text-gray-900"
-                        title={task.completed ? 'Mark incomplete' : 'Mark done'}
-                      >
-                        {task.completed ? (
-                          <CheckSquare className="h-3.5 w-3.5 text-green-600 fill-green-600" />
-                        ) : (
-                          <Square className="h-3.5 w-3.5" />
-                        )}
-                      </button>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                          <span className={task.completed ? 'line-through text-gray-500' : 'font-medium'}>
-                            {task.title || '(untitled)'}
-                          </span>
-                          {task.__source === 'team' && (
-                            <TeamSharedIcon title="Team task" size="xs" />
-                          )}
-                        </div>
-                        {(task.dealId || task.parcelId) && (
-                          <div className="text-[10px] text-gray-500 mt-0.5 truncate" title={getDealLabel(task.dealId, task.parcelId)}>Deal: {getDealLabel(task.dealId, task.parcelId)}</div>
-                        )}
-                        {task.__source === 'team' && formatAssigneeList(task.assignedUids, teams) && (
-                          <div className="text-[10px] text-gray-500 mt-0.5 truncate" title={formatAssigneeList(task.assignedUids, teams)}>
-                            {formatAssigneeList(task.assignedUids, teams)}
-                          </div>
-                        )}
-                        {(task.completed || task.scheduledAt) && (
-                          <div className="text-[10px] text-gray-500 mt-0.5">
-                            {task.completed
-                              ? `Completed ${formatTaskCompletedDate(task.completedAt)}`
-                              : formatTaskScheduledDate(task.scheduledAt)}
-                          </div>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          const rect = e.currentTarget.getBoundingClientRect()
-                          setTaskMenu({ task, anchor: positionTaskMenu(rect) })
-                        }}
-                        className="flex-shrink-0 text-gray-500 hover:text-gray-700 p-0.5 -mt-0.5 -mr-0.5"
-                        title="Task options"
-                      >
-                        <MoreVertical className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                    )
-                    return (
-                      <>
-                        {scheduled.length > 0 && (
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => setScheduledSectionCollapsed((c) => !c)}
-                              className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-white/70 mb-1.5 px-0.5 w-full text-left hover:text-white/90"
-                            >
-                              <span>Scheduled</span>
-                              {scheduledSectionCollapsed ? (
-                                <ChevronDown className="h-3.5 w-3.5 ml-auto" />
-                              ) : (
-                                <ChevronUp className="h-3.5 w-3.5 ml-auto" />
-                              )}
-                            </button>
-                            {!scheduledSectionCollapsed && (
-                              <div className="space-y-1.5">
-                                {scheduled.map((task) => <TaskItem key={`${task.id}-${task.__source || 'p'}`} task={task} />)}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {unscheduled.length > 0 && (
-                          <div>
-                            <button
-                              type="button"
-                              onClick={() => setUnscheduledSectionCollapsed((c) => !c)}
-                              className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-white/70 mb-1.5 px-0.5 w-full text-left hover:text-white/90"
-                            >
-                              <span>Unscheduled</span>
-                              {unscheduledSectionCollapsed ? (
-                                <ChevronDown className="h-3.5 w-3.5 ml-auto" />
-                              ) : (
-                                <ChevronUp className="h-3.5 w-3.5 ml-auto" />
-                              )}
-                            </button>
-                            {!unscheduledSectionCollapsed && (
-                              <div className="space-y-1.5">
-                                {unscheduled.map((task) => <TaskItem key={`${task.id}-${task.__source || 'p'}`} task={task} />)}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </>
-                    )
-                  })()}
-            </div>
-            )}
-          </div>
         </div>
       </DialogContent>
 
@@ -1327,13 +1030,6 @@ export function DealPipeline({
             persistDeals(displayDeals.map(d => d.id === updated.id ? updated : d))
           }}
           onRequestMoveDeal={onRequestMoveDeal}
-          onRequestCloseDeal={async (deal, pipeline) => {
-            const ok = await onRequestCloseDeal?.(deal, pipeline)
-            if (ok) {
-              onCloseDeal?.()
-              onCloseLeadOverlay?.()
-            }
-          }}
           onRequestRemoveDeal={async (deal, pipeline) => {
             const ok = await onRequestRemoveDeal?.(deal, pipeline)
             if (ok) {
@@ -1390,6 +1086,7 @@ export function DealPipeline({
           tagRegistry={tagRegistry}
           onRefreshTags={onRefreshTags}
           leadStatuses={leadStatuses}
+          dealStatuses={dealStatuses}
           leadCustomFields={leadCustomFields}
         />
       )}

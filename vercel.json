@@ -83,6 +83,14 @@
       "destination": "/api/share-landing?token=:token"
     },
     {
+      "source": "/q/:token",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/r/:token",
+      "destination": "/index.html"
+    },
+    {
       "source": "/apple-touch-icon.png",
       "destination": "/icon-180.png"
     },
@@ -102,6 +110,27 @@
     }
   ],
   "headers": [
+    {
+      "source": "/api/auth-google-handoff",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, max-age=0"
+        },
+        {
+          "key": "CDN-Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Vercel-CDN-Cache-Control",
+          "value": "no-store"
+        },
+        {
+          "key": "Pragma",
+          "value": "no-cache"
+        }
+      ]
+    },
     {
       "source": "/api/(.*)",
       "headers": [

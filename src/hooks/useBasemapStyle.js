@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { buildMapStyle } from '../config/buildMapStyle'
 import { getMapboxFallbackSource, normalizeGoogleSource } from '../config/mapProviders'
+import { resolveApiUrl } from '../utils/apiBase'
 
 const SESSION_REFRESH_BUFFER_MS = 120_000
 /** Max wait for Google tiles session so the boot splash cannot hang forever (iOS/Safari). */
@@ -52,7 +53,7 @@ export async function fetchGoogleTilesSession(mapStyleSetting, opts = {}) {
   const timer = window.setTimeout(() => controller.abort(), timeoutMs)
   try {
     return await fetch(
-      `/api/google-tiles-session?mapType=${encodeURIComponent(mapStyleSetting)}`,
+      resolveApiUrl(`/api/google-tiles-session?mapType=${encodeURIComponent(mapStyleSetting)}`),
       { signal: controller.signal },
     )
   } finally {

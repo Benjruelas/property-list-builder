@@ -95,7 +95,12 @@ async function handleStart(req, res) {
     })
   }
 
-  const { handoffId, pollToken, pollTokenHash } = createHandoffSecrets()
+  const native = Boolean(req.body?.native)
+  const secrets = createHandoffSecrets()
+  // Prefix native handoffs so the OAuth callback can detect Capacitor even if
+  // the KV `native` flag is missing (prevents PWA HTML + custom-scheme Load Failed).
+  const handoffId = native ? `n_${secrets.handoffId}` : secrets.handoffId
+  const { pollToken, pollTokenHash } = secrets
   const { verifier, challenge } = createPkcePair()
   const redirectUri = googleOAuthRedirectUri()
   const authUrl = buildGooglePkceAuthUrl({
@@ -112,6 +117,7 @@ async function handleStart(req, res) {
       pollTokenHash,
       pkceVerifier: verifier,
       createdAt: Date.now(),
+      native,
     },
     HANDOFF_TTL_SEC,
   )
@@ -192,6 +198,12 @@ async function handleComplete(req, res) {
 }
 
 async function handleStatus(req, res) {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+  res.setHeader('Pragma', 'no-cache')
+  res.setHeader('Expires', '0')
+  res.setHeader('CDN-Cache-Control', 'no-store')
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store')
+
   const handoffId = String(req.query?.handoffId || '').trim()
   const pollToken = String(req.query?.pollToken || '').trim()
   if (!handoffId || !pollToken) {
@@ -212,8 +224,19 @@ async function handleStatus(req, res) {
     return res.status(403).json({ error: 'Invalid poll token.' })
   }
 
+  // Handle status polls for exchanging (in-flight code exchange)
+  if (session.status === 'exchanging') {
+    return res.status(200).json({ status: 'pending' })
+  }
+
   if (session.status === 'pending') {
     return res.status(200).json({ status: 'pending' })
+  }
+
+  if (session.status === 'failed') {
+    const error = String(session.error || 'Google sign-in failed.')
+    await kvDelKey(key)
+    return res.status(200).json({ status: 'failed', error })
   }
 
   if (session.status === 'ready' && session.customToken) {

@@ -38,6 +38,24 @@ describe('buildMapStyle', () => {
     expect(street.sources['carto-labels']).toBeUndefined()
   })
 
+  it('appends VITE_CARTO_API_KEY to label tile URLs when set', () => {
+    const prev = import.meta.env.VITE_CARTO_API_KEY
+    import.meta.env.VITE_CARTO_API_KEY = 'test-carto-key'
+    try {
+      const style = buildMapStyle({
+        tileUrl: 'https://example.com/{z}/{x}/{y}',
+        tileSize: 512,
+        maxzoom: 22,
+        attribution: 'test',
+        provider: 'google',
+      }, 'satellite')
+      expect(style.sources['carto-labels'].tiles[0]).toContain('key=test-carto-key')
+    } finally {
+      if (prev === undefined) delete import.meta.env.VITE_CARTO_API_KEY
+      else import.meta.env.VITE_CARTO_API_KEY = prev
+    }
+  })
+
   it('empty style has no sources', () => {
     const style = buildEmptyMapStyle()
     expect(style.sources).toEqual({})

@@ -19,13 +19,24 @@ describe('findActivePreviewQuoteInvite', () => {
     expect(found).toBe(invite)
   })
 
-  it('ignores non-preview and expired invites', () => {
+  it('ignores non-preview invites', () => {
     const invites = [
       { token: 'a', quoteId: 'q1', ownerId: 'u1', preview: false, status: 'pending', expiresAt: future },
-      { token: 'b', quoteId: 'q1', ownerId: 'u1', preview: true, status: 'pending', expiresAt: past },
       { token: 'c', quoteId: 'q1', ownerId: 'u2', preview: true, status: 'pending', expiresAt: future },
     ]
     expect(findActivePreviewQuoteInvite(invites, { quoteId: 'q1', ownerId: 'u1' })).toBeNull()
+  })
+
+  it('keeps preview invites active even when expiresAt is in the past', () => {
+    const invite = {
+      token: 'b',
+      quoteId: 'q1',
+      ownerId: 'u1',
+      preview: true,
+      status: 'pending',
+      expiresAt: past,
+    }
+    expect(findActivePreviewQuoteInvite([invite], { quoteId: 'q1', ownerId: 'u1' })).toBe(invite)
   })
 })
 
@@ -47,13 +58,15 @@ describe('findActivePreviewReportInvite', () => {
 })
 
 describe('preview invite expiry helpers', () => {
-  it('isInviteExpired respects expiresAt', () => {
-    expect(isInviteExpired({ expiresAt: new Date(Date.now() - 1000).toISOString() })).toBe(true)
+  it('isInviteExpired is always false — quote links are permanent', () => {
+    expect(isInviteExpired({ expiresAt: new Date(Date.now() - 1000).toISOString() })).toBe(false)
     expect(isInviteExpired({ expiresAt: new Date(Date.now() + 86400000).toISOString() })).toBe(false)
+    expect(isInviteExpired({})).toBe(false)
   })
 
-  it('isReportInviteExpired respects expiresAt', () => {
-    expect(isReportInviteExpired({ expiresAt: new Date(Date.now() - 1000).toISOString() })).toBe(true)
+  it('isReportInviteExpired is always false — report links are permanent', () => {
+    expect(isReportInviteExpired({ expiresAt: new Date(Date.now() - 1000).toISOString() })).toBe(false)
     expect(isReportInviteExpired({ expiresAt: new Date(Date.now() + 86400000).toISOString() })).toBe(false)
+    expect(isReportInviteExpired({})).toBe(false)
   })
 })

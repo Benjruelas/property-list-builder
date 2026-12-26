@@ -446,6 +446,18 @@ export function recipeOpenLeadDetailFromSchedule(currentStack, leadId, opts = {}
   return appendTrailingTasks([...stackBase, detail], opts.keepTasks ? tasksFrames : [])
 }
 
+/** Open deal detail as primary panel; keeps Schedule in stack for back. */
+export function recipeOpenDealDetailFromSchedule(currentStack, dealId, pipelineId, opts = {}) {
+  const { tasksFrames, coreStack } = splitTrailingTasks(currentStack)
+  const withoutDealFrames = coreStack.filter(
+    (f) => f.type !== 'deals.detail' && f.type !== 'deals.lead' && f.type !== 'deals.closed',
+  )
+  const hasSchedule = withoutDealFrames.some((f) => frameRoot(f.type) === 'schedule')
+  const stackBase = hasSchedule ? withoutDealFrames : [...withoutDealFrames, { type: 'schedule' }]
+  const detail = { type: 'deals.detail', dealId, pipelineId, dockBesideTasks: true }
+  return appendTrailingTasks([...stackBase, detail], opts.keepTasks ? tasksFrames : [])
+}
+
 /** Open deal detail only — no Deals list panel (e.g. from Tasks). */
 export function recipeOpenStandaloneDealDetail(currentStack, dealId, pipelineId, opts = {}) {
   const detailStack = [{ type: 'deals.detail', dealId, pipelineId, dockBesideTasks: true }]

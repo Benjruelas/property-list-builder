@@ -264,3 +264,68 @@ export async function mintFirebaseCustomTokenForGoogleProfile(profile) {
   const customToken = await adminAuth.createCustomToken(user.uid)
   return { uid: user.uid, customToken }
 }
+
+/**
+ * Exchange a Firebase custom token for ID/refresh tokens via Identity Toolkit.
+ * Done server-side so Capacitor WKWebView never has to call Google (known hang).
+ */
+export async function exchangeCustomTokenForSession(customToken) {
+  const apiKey = (
+    process.env.VITE_FIREBASE_API_KEY
+    || process.env.FIREBASE_API_KEY
+    || ''
+  ).trim()
+  if (!apiKey) {
+    throw new Error('Missing VITE_FIREBASE_API_KEY for Identity Toolkit exchange')
+  }
+
+  const signInRes = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: customToken, returnSecureToken: true }),
+    },
+  )
+  const signInData = await signInRes.json().catch(() => ({}))
+  if (!signInRes.ok || !signInData.idToken || !signInData.refreshToken) {
+    const msg = signInData?.error?.message || 'Identity Toolkit custom-token exchange failed'
+    throw new Error(msg)
+  }
+
+  let email = null
+  let displayName = null
+  let photoUrl = null
+  let emailVerified = false
+  try {
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken: signInData.idToken }),
+      },
+    )
+    const lookupData = await lookupRes.json().catch(() => ({}))
+    const u = lookupData?.users?.[0]
+    if (u) {
+      email = u.email || null
+      displayName = u.displayName || null
+      photoUrl = u.photoUrl || null
+      emailVerified = Boolean(u.emailVerified)
+    }
+  } catch {
+    /* profile fields are optional for session hydrate */
+  }
+
+  return {
+    idToken: signInData.idToken,
+    refreshToken: signInData.refreshToken,
+    expiresIn: String(signInData.expiresIn || '3600'),
+    localId: signInData.localId,
+    email,
+    displayName,
+    photoUrl,
+    emailVerified,
+  }
+}

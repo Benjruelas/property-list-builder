@@ -1,12 +1,9 @@
 import { useState, useRef, useEffect, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import {
   Search,
   X,
   Loader2,
-  Plus,
-  CheckSquare,
-  Square,
-  Route,
   User,
   Briefcase,
   ListTodo,
@@ -14,16 +11,11 @@ import {
   Camera,
   MapPin,
 } from 'lucide-react'
-import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 import { useMapboxGeocode } from '@/hooks/useMapboxGeocode'
 import { useMapEntitySearch } from '@/hooks/useMapEntitySearch'
 import { isAddressLikeQuery } from '@/utils/mapEntitySearch'
-import {
-  MAP_CHROME_BTN,
-  MAP_CHROME_BTN_OFFSET_LEFT,
-  MAP_CHROME_STACK_LEFT,
-} from '@/lib/mapChrome'
+import { MAP_CHROME_BTN, MAP_CHROME_STACK_LEFT } from '@/lib/mapChrome'
 
 const KIND_ICON = {
   address: MapPin,
@@ -42,13 +34,6 @@ export function AddressSearch({
   onLocationFound,
   mapInstanceRef,
   onCloseParcelPopup,
-  onToggleMultiSelect,
-  isMultiSelectActive,
-  multiSelectParcelCount = 0,
-  onCancelMultiSelect,
-  onOpenListPanel,
-  onTogglePathTracking,
-  isPathTrackingActive,
   currentUser,
   leads = [],
   pipelines = [],
@@ -60,8 +45,14 @@ export function AddressSearch({
   onOpenReport,
   /** Notifies parent when search opens/closes so other map chrome can fade. */
   onOpenChange,
+  /** Render inside the Office sheet instead of floating on the map. */
+  embedded = false,
+  /** Closed state is an icon button that lives in the map tool bar. */
+  inActionBar = false,
+  /** When true, ignore toggles (e.g. Office is open and the bar is faded). */
+  faded = false,
 }) {
-  const [isOpen, setIsOpen] = useState(false)
+  const [isOpen, setIsOpen] = useState(embedded)
   const {
     query,
     setQuery,
@@ -72,7 +63,7 @@ export function AddressSearch({
   } = useMapboxGeocode()
   const inputRef = useRef(null)
   const containerRef = useRef(null)
-  const multiSelectAddToListMode = isMultiSelectActive && multiSelectParcelCount > 0
+  const openLayerRef = useRef(null)
 
   const addressLikeLive = useMemo(() => isAddressLikeQuery(query), [query])
 
@@ -89,30 +80,26 @@ export function AddressSearch({
     })
 
   const closeSearch = () => {
-    setIsOpen(false)
+    if (!embedded) setIsOpen(false)
     clearGeocode()
   }
 
-  const runAction = (fn) => (...args) => {
-    onCloseParcelPopup?.()
-    return fn?.(...args)
-  }
-
   useEffect(() => {
+    if (embedded) return
     onOpenChange?.(isOpen)
-  }, [isOpen, onOpenChange])
+  }, [embedded, isOpen, onOpenChange])
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || embedded) return
     const handlePointerDown = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
-        setIsOpen(false)
-        clearGeocode()
-      }
+      if (containerRef.current && containerRef.current.contains(e.target)) return
+      if (openLayerRef.current && openLayerRef.current.contains(e.target)) return
+      setIsOpen(false)
+      clearGeocode()
     }
     document.addEventListener('pointerdown', handlePointerDown, true)
     return () => document.removeEventListener('pointerdown', handlePointerDown, true)
-  }, [isOpen, clearGeocode])
+  }, [embedded, isOpen, clearGeocode])
 
   const handleSelectAddress = (result) => {
     const [lng, lat] = result.center || (result.geometry?.coordinates || [])
@@ -170,9 +157,15 @@ export function AddressSearch({
   }
 
   const handleToggle = () => {
+    if (faded) return
+    if (embedded) {
+      inputRef.current?.focus()
+      return
+    }
     if (isOpen) {
       closeSearch()
     } else {
+      onCloseParcelPopup?.()
       setIsOpen(true)
       setTimeout(() => {
         inputRef.current?.focus()
@@ -181,9 +174,11 @@ export function AddressSearch({
   }
 
   // Stretch from left chrome inset to the right edge of the right-side map buttons.
-  const openPillStyle = {
-    width: 'calc(100vw - var(--map-chrome-left) - var(--map-chrome-right))',
-  }
+  const openPillStyle = embedded
+    ? { width: '100%' }
+    : {
+        width: 'calc(100vw - var(--map-chrome-left) - var(--map-chrome-right))',
+      }
 
   const trimmed = query.trim()
   const showGeocodeError =
@@ -203,47 +198,62 @@ export function AddressSearch({
       showEmptyHint ||
       (trimmed.length > 0 && trimmed.length < 2))
 
-  return (
-    <div
-      ref={containerRef}
-      className={cn(MAP_CHROME_STACK_LEFT, isOpen && 'z-[1100]')}
-      data-search-open={isOpen ? '1' : '0'}
+  const searchButton = (
+    <button
+      type="button"
+      data-tour="address-search"
+      onClick={handleToggle}
+      className={cn(
+        inActionBar
+          ? cn(
+              MAP_CHROME_BTN,
+              'map-chrome-tool map-search-tool-btn',
+              isOpen ? 'is-search-active bg-blue-400' : 'bg-blue-600'
+            )
+          : 'map-search-closed-pill'
+      )}
+      title="Search leads or address"
+      aria-label="Search leads or address"
+      aria-expanded={isOpen}
+      tabIndex={faded ? -1 : undefined}
     >
-      {!isOpen ? (
-        <Button
-          data-tour="address-search"
-          onClick={() => {
-            onCloseParcelPopup?.()
-            handleToggle()
-          }}
-          size="icon"
-          variant="glass-outline"
-          className={MAP_CHROME_BTN}
-          title="Search leads or address"
-        >
+      <Search />
+      {!inActionBar && <span>Search</span>}
+    </button>
+  )
+
+  const openChrome = isOpen ? (
+    <div
+      ref={openLayerRef}
+      className={cn(
+        inActionBar
+          ? 'map-search-stack map-search-chrome map-search-open-layer z-[1100]'
+          : 'map-search-open-inline'
+      )}
+      data-search-open={inActionBar ? '1' : undefined}
+    >
+      <div
+        className="map-search-open-pill relative flex items-center touch-manipulation"
+        style={openPillStyle}
+        data-tour={embedded ? 'address-search' : undefined}
+      >
+        <div className="map-chrome-icon-slot flex-shrink-0">
           <Search />
-        </Button>
-      ) : (
-        <div
-          className="map-search-open-pill relative flex items-center rounded-md touch-manipulation"
-          style={openPillStyle}
-        >
-          <div className="map-chrome-icon-slot flex-shrink-0">
-            <Search />
-          </div>
-          <input
-            ref={inputRef}
-            type="text"
-            inputMode="search"
-            autoComplete="off"
-            placeholder="Search leads or address..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="map-search-open-pill__input flex-1 min-w-0 h-full bg-transparent outline-none border-none pr-2 text-sm"
-          />
-          {isSearching && (
-            <Loader2 className="map-search-open-pill__spinner mr-1 h-4 w-4 flex-shrink-0 animate-spin" />
-          )}
+        </div>
+        <input
+          ref={inputRef}
+          type="text"
+          inputMode="search"
+          autoComplete="off"
+          placeholder="Search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="map-search-open-pill__input flex-1 min-w-0 h-full bg-transparent outline-none border-none pr-2"
+        />
+        {isSearching && (
+          <Loader2 className="map-search-open-pill__spinner mr-1 h-4 w-4 flex-shrink-0 animate-spin" />
+        )}
+        {!embedded && (
           <button
             type="button"
             onClick={handleToggle}
@@ -253,103 +263,7 @@ export function AddressSearch({
           >
             <X />
           </button>
-        </div>
-      )}
-
-      <div
-        className={cn(
-          'map-chrome-slot relative flex shrink-0 items-center justify-center transition-opacity duration-150',
-          isOpen && 'opacity-0 pointer-events-none'
         )}
-        aria-hidden={isOpen || undefined}
-      >
-        {multiSelectAddToListMode && (
-          <Button
-            type="button"
-            size="icon"
-            variant="glass"
-            onClick={runAction(() => onCancelMultiSelect?.())}
-            className={cn(
-              MAP_CHROME_BTN,
-              'absolute left-full top-1/2 z-10 -translate-y-1/2 bg-red-600/90 hover:bg-red-700/95 border-red-400/60 text-white',
-              MAP_CHROME_BTN_OFFSET_LEFT
-            )}
-            title="Cancel multi-select and clear selection"
-            tabIndex={isOpen ? -1 : undefined}
-          >
-            <X strokeWidth={2.5} />
-          </Button>
-        )}
-        {multiSelectAddToListMode ? (
-          <Button
-            data-tour="multi-select"
-            onClick={runAction(() => onOpenListPanel())}
-            size="icon"
-            variant="glass"
-            className={cn(
-              MAP_CHROME_BTN,
-              'shrink-0 bg-blue-600/90 hover:bg-blue-700/95 border-blue-400/60 text-white'
-            )}
-            title={`Add ${multiSelectParcelCount} selected parcel${multiSelectParcelCount === 1 ? "" : "s"} to a list`}
-            tabIndex={isOpen ? -1 : undefined}
-          >
-            <Plus strokeWidth={2.5} />
-          </Button>
-        ) : (
-          <Button
-            data-tour="multi-select"
-            onClick={runAction(onToggleMultiSelect)}
-            size="icon"
-            variant={isMultiSelectActive ? "glass" : "glass-outline"}
-            className={cn(
-              MAP_CHROME_BTN,
-              'shrink-0',
-              isMultiSelectActive && "bg-green-600/80 hover:bg-green-700/90 border-green-400/50 text-white",
-              !currentUser && "opacity-50 cursor-not-allowed"
-            )}
-            disabled={!currentUser}
-            title={
-              !currentUser
-                ? "Sign in to use multi-select"
-                : isMultiSelectActive
-                  ? "Multi-select ON - Click to turn off"
-                  : "Multi-select OFF - Click to turn on"
-            }
-            tabIndex={isOpen ? -1 : undefined}
-          >
-            {isMultiSelectActive ? <CheckSquare /> : <Square />}
-          </Button>
-        )}
-      </div>
-
-      <div
-        className={cn(
-          'map-chrome-slot flex shrink-0 items-center justify-center transition-opacity duration-150',
-          isOpen && 'opacity-0 pointer-events-none'
-        )}
-        aria-hidden={isOpen || undefined}
-      >
-        <Button
-          data-tour="path-recording"
-          onClick={runAction(onTogglePathTracking)}
-          size="icon"
-          variant={isPathTrackingActive ? "glass" : "glass-outline"}
-          className={cn(
-            MAP_CHROME_BTN,
-            isPathTrackingActive &&
-              "path-tracking-active bg-red-600/80 hover:bg-red-700/90 border-red-400/50 text-white",
-            !currentUser && "opacity-50 cursor-not-allowed"
-          )}
-          disabled={!currentUser}
-          title={!currentUser
-            ? "Sign in to record paths"
-            : isPathTrackingActive
-              ? "Recording path - tap to stop & save"
-              : "Start recording path"}
-          tabIndex={isOpen ? -1 : undefined}
-        >
-          <Route />
-        </Button>
       </div>
 
       {showResultsPanel && (
@@ -429,6 +343,39 @@ export function AddressSearch({
           </div>
         </div>
       )}
+    </div>
+  ) : null
+
+  const portalTarget =
+    inActionBar && typeof document !== 'undefined'
+      ? document.querySelector('.map-tool-orbit') || document.body
+      : null
+
+  if (inActionBar) {
+    return (
+      <div
+        ref={containerRef}
+        className="map-search-in-bar"
+        data-search-open={isOpen ? '1' : '0'}
+      >
+        {searchButton}
+        {openChrome && portalTarget ? createPortal(openChrome, portalTarget) : openChrome}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      className={cn(
+        MAP_CHROME_STACK_LEFT,
+        'map-search-chrome',
+        embedded && 'map-search-chrome--embedded',
+        isOpen && 'z-[1100]'
+      )}
+      data-search-open={isOpen ? '1' : '0'}
+    >
+      {!isOpen ? searchButton : openChrome}
     </div>
   )
 }

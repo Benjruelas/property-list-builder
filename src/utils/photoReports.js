@@ -2,8 +2,8 @@
  * Photo report CRUD client.
  */
 
-import { getApiBase } from './apiBase'
-import { buildReportPublicUrl as buildReportPublicUrlFromToken } from './publicLinks'
+import { getApiBase, isNativeApp } from './apiBase'
+import { buildReportPublicUrl as buildReportPublicUrlFromToken, parseReportTokenFromPublicUrl } from './publicLinks'
 
 /** Date shown on lead-detail report rows, based on status. */
 export function getReportListDate(report) {
@@ -185,6 +185,31 @@ export async function sendPhotoReportEmail(getToken, payload) {
 
 export function buildReportPublicUrl(token) {
   return buildReportPublicUrlFromToken(token)
+}
+
+/** Rebuild a share URL on the public web origin (never capacitor:// or localhost). */
+export function resolveReportShareUrl({ publicUrl, token } = {}) {
+  const resolved = parseReportTokenFromPublicUrl(publicUrl) || String(token || '').trim()
+  return resolved ? buildReportPublicUrlFromToken(resolved) : ''
+}
+
+/** On native, view the client report in-app instead of SFSafari (production splash). */
+export function nativeReportViewToken(publicUrl) {
+  if (!isNativeApp()) return ''
+  return parseReportTokenFromPublicUrl(publicUrl)
+}
+
+/** Mint or reuse the permanent client share URL for a report. */
+export async function ensureReportShareLink(getToken, reportId, preferToken) {
+  if (!reportId) throw new Error('Report is missing')
+  const res = await sendPhotoReportEmail(getToken, {
+    reportId,
+    generateOnly: true,
+    token: preferToken || undefined,
+  })
+  const link = resolveReportShareUrl(res)
+  if (!link) throw new Error('Could not create report link')
+  return link
 }
 
 export async function fetchPublicReport(token) {

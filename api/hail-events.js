@@ -28,6 +28,7 @@ function getS3() {
 }
 
 async function getFromR2(key, maxAgeMs = CACHE_TTL_MS) {
+  if (!process.env.R2_BUCKET_NAME || !process.env.R2_ACCOUNT_ID) return null
   try {
     const res = await getS3().send(new GetObjectCommand({
       Bucket: process.env.R2_BUCKET_NAME,
@@ -40,7 +41,9 @@ async function getFromR2(key, maxAgeMs = CACHE_TTL_MS) {
     return Buffer.concat(chunks)
   } catch (e) {
     if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) return null
-    throw e
+    // Soft-fail cache reads so hail still works when R2 is briefly unavailable.
+    console.warn('hail R2 get failed', key, e.message)
+    return null
   }
 }
 
@@ -55,6 +58,9 @@ async function getJsonFromR2(key, maxAgeMs = CACHE_TTL_MS) {
 }
 
 function putToR2(key, body, contentType = 'application/json') {
+  if (!process.env.R2_BUCKET_NAME || !process.env.R2_ACCOUNT_ID) {
+    return Promise.resolve()
+  }
   return getS3().send(new PutObjectCommand({
     Bucket: process.env.R2_BUCKET_NAME,
     Key: key,
@@ -492,6 +498,12 @@ function buildHailResponse(latF, lngF, radius, startYear, cells, recentEvents) {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Access-Control-Allow-Origin', '*')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With')
+  if (req.method === 'OPTIONS') return res.status(200).end()
+  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+
   if (await enforceIpRateLimit(req, res, { name: 'hail-events', limit: 300, windowSec: 3600 })) return
 
   const { lat, lng, radius_miles, from_year } = req.query

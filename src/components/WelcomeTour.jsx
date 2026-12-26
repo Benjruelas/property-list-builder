@@ -10,7 +10,7 @@ import { getModalPortalContainer } from '@/utils/modalPortal'
 
 const MOBILE_MAX = 767
 
-/** Map chrome → parcel demo → compact bar L→R → Menu → overflow T→B → teams. */
+/** Map chrome → Office → parcel demo → Office actions → overflow → teams. */
 const DESKTOP_TOUR_ORDER = [
   'address-search',
   'multi-select',
@@ -18,6 +18,7 @@ const DESKTOP_TOUR_ORDER = [
   'recenter',
   'compass',
   'photo-mode',
+  'navigation',
   'parcel-intro',
   'parcel-action-details',
   'parcel-action-list',
@@ -27,8 +28,6 @@ const DESKTOP_TOUR_ORDER = [
   'tasks',
   'schedule',
   'activity',
-  'navigation',
-  'pipes',
   'deals',
   'quotes',
   'forms',
@@ -47,6 +46,7 @@ const MOBILE_TOUR_ORDER = [
   'recenter',
   'compass',
   'photo-mode',
+  'navigation',
   'parcel-intro',
   'parcel-action-details',
   'parcel-action-list',
@@ -55,9 +55,7 @@ const MOBILE_TOUR_ORDER = [
   'leads',
   'tasks',
   'schedule',
-  'navigation',
   'activity',
-  'pipes',
   'deals',
   'quotes',
   'forms',
@@ -75,7 +73,7 @@ const TOUR_STEPS_BY_ID = {
     title: 'Search',
     desc: 'Search leads or an address — open a lead, or jump the map to a property.',
     target: '[data-tour="address-search"]',
-    tooltipPrefer: 'right',
+    tooltipPrefer: 'left',
   },
   recenter: {
     id: 'recenter',
@@ -104,7 +102,7 @@ const TOUR_STEPS_BY_ID = {
     title: 'Multi-Select',
     desc: 'Tag a whole street at once — select parcels, then add them to a list.',
     target: '[data-tour="multi-select"]',
-    tooltipPrefer: 'right',
+    tooltipPrefer: 'left',
   },
   'path-recording': {
     id: 'path-recording',
@@ -112,7 +110,7 @@ const TOUR_STEPS_BY_ID = {
     desc: 'Tap to record your drive or walk, then stop to save the route.',
     target: '[data-tour="path-recording"]',
     featureId: 'paths',
-    tooltipPrefer: 'right',
+    tooltipPrefer: 'left',
   },
   'parcel-intro': {
     id: 'parcel-intro',
@@ -125,7 +123,7 @@ const TOUR_STEPS_BY_ID = {
   'parcel-action-details': {
     id: 'parcel-action-details',
     title: 'Details',
-    desc: 'Open the full property sheet — owner, skip trace, hail history, and more.',
+    desc: 'Open the full property sheet — owner details, hail history, and more.',
     target: '[data-tour="parcel-demo-details"]',
     parcelDemo: 'show',
     tooltipPrefer: 'above',
@@ -157,15 +155,6 @@ const TOUR_STEPS_BY_ID = {
     tooltipPrefer: 'above',
     featureId: 'photos',
   },
-  pipes: {
-    id: 'pipes',
-    title: 'Pipes',
-    desc: 'Track momentum visually — leads and deals sorted by stage, drag to move them forward.',
-    target: '[data-tour="action-bar-pipes"]',
-    mobileTarget: '[data-tour="menu-pipes"]',
-    menuRequired: true,
-    featureId: 'pipes',
-  },
   tasks: {
     id: 'tasks',
     title: 'Tasks',
@@ -184,12 +173,13 @@ const TOUR_STEPS_BY_ID = {
   },
   navigation: {
     id: 'navigation',
-    title: 'Menu',
-    desc: 'CRM, Documents, and Tools — anything not on the action bar lives here.',
+    title: 'Office',
+    desc: 'Leads, Tasks, Schedule, Documents, and Settings open from Office.',
     target: '[data-tour="action-bar-menu"]',
     mobileTarget: '[data-tour="action-bar-menu"]',
-    mobileTitle: 'Menu',
-    mobileDesc: 'Activity, CRM, Documents, Tools, and Settings — right from the bottom bar.',
+    mobileTitle: 'Office',
+    mobileDesc: 'Leads, Tasks, and the rest of the app open from Office.',
+    tooltipPrefer: 'left',
   },
   activity: {
     id: 'activity',
@@ -211,7 +201,7 @@ const TOUR_STEPS_BY_ID = {
   deals: {
     id: 'deals',
     title: 'Deals',
-    desc: 'Business with a lead lives here — open a deal to manage stage, finances, quotes, and tasks on your pipe.',
+    desc: 'Jobs live here — list or board by stage, drag deals forward, and open one for finances, quotes, and tasks.',
     target: '[data-tour="action-bar-deals"]',
     mobileTarget: '[data-tour="menu-deals"]',
     menuRequired: true,

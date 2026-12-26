@@ -4,7 +4,7 @@
  * Desktop (768+): direct access to core items; CRM / Documents / Tools via Menu.
  */
 
-/** @typedef {'pipes' | 'tasks' | 'schedule' | 'leads' | 'deals' | 'quotes' | 'forms' | 'reports' | 'lists' | 'activity' | 'paths' | 'outreach' | 'settings' | 'menu'} ActionBarItemId */
+/** @typedef {'tasks' | 'schedule' | 'leads' | 'deals' | 'quotes' | 'forms' | 'reports' | 'lists' | 'activity' | 'paths' | 'outreach' | 'settings' | 'menu'} ActionBarItemId */
 
 export const DESKTOP_MIN_WIDTH = 768
 
@@ -13,7 +13,6 @@ export const PRIMARY_BAR_ORDER = [
   'leads',
   'tasks',
   'schedule',
-  'pipes',
   'deals',
   'quotes',
   'forms',
@@ -33,7 +32,6 @@ export const DESKTOP_BAR_ORDER = [
 
 /** Desktop menu overflow — grouped in ActionBarMenu. */
 export const DESKTOP_MENU_OVERFLOW = [
-  'pipes',
   'deals',
   'quotes',
   'forms',

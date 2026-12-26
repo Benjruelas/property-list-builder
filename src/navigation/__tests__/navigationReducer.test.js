@@ -33,6 +33,7 @@ import {
   recipeClosePromotedLeadDetail,
   recipeOpenStandaloneLeadDetail,
   recipeOpenLeadDetailFromSchedule,
+  recipeOpenDealDetailFromSchedule,
   recipeOpenStandaloneDealDetail,
   recipeOpenDealFromLeadDetail,
   recipePushDealsClosed,
@@ -181,6 +182,18 @@ describe('navigationReducer', () => {
     const stack = recipeOpenLeadDetailFromSchedule([{ type: 'schedule' }], 'l1')
     expect(stack.map((f) => f.type)).toEqual(['schedule', 'leads.detail'])
     expect(stack[1].leadId).toBe('l1')
+    expect(stack[1].dockBesideTasks).toBe(true)
+
+    let state = replaceStack(createInitialState(), stack)
+    state = pop(state)
+    expect(state.navStack.map((f) => f.type)).toEqual(['schedule'])
+  })
+
+  it('recipeOpenDealDetailFromSchedule keeps schedule and opens primary deal detail', () => {
+    const stack = recipeOpenDealDetailFromSchedule([{ type: 'schedule' }], 'd1', 'p1')
+    expect(stack.map((f) => f.type)).toEqual(['schedule', 'deals.detail'])
+    expect(stack[1].dealId).toBe('d1')
+    expect(stack[1].pipelineId).toBe('p1')
     expect(stack[1].dockBesideTasks).toBe(true)
 
     let state = replaceStack(createInitialState(), stack)

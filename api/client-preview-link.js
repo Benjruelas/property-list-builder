@@ -3,14 +3,7 @@ import { getQuoteById } from './_lib/quoteStore.js'
 import { getPhotoReportById } from './_lib/reportStore.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
 import { mintQuotePreviewToken, mintReportPreviewToken } from './_lib/previewToken.js'
-import { buildQuotePublicUrl, buildReportPublicUrl } from './_lib/publicLinks.js'
-
-function resolveOrigin(req) {
-  const proto = req.headers['x-forwarded-proto'] || 'https'
-  const host = req.headers['x-forwarded-host'] || req.headers.host || ''
-  if (host) return `${proto}://${host}`
-  return req.headers.origin || 'https://localhost'
-}
+import { buildQuotePublicUrl, buildReportPublicUrl, resolvePublicAppOrigin } from './_lib/publicLinks.js'
 
 async function getOrCreateQuotePreviewUrl(user, quoteId, origin) {
   const { quote } = await getQuoteById(quoteId)
@@ -56,7 +49,7 @@ export default async function handler(req, res) {
     const id = String(body.id || '').trim()
     if (!type || !id) return res.status(400).json({ error: 'type and id are required' })
 
-    const origin = resolveOrigin(req)
+    const origin = resolvePublicAppOrigin(req)
     let result
     if (type === 'quote') {
       result = await getOrCreateQuotePreviewUrl(user, id, origin)

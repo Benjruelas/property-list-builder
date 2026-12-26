@@ -1,4 +1,4 @@
-import { Phone, Mail, Briefcase } from 'lucide-react'
+import { Briefcase } from 'lucide-react'
 import {
   displayLeadName,
   formatLeadAddress,
@@ -44,7 +44,6 @@ export function LeadRow({
   const lastContact = formatLastContacted(lastContactedAt(lead))
   const phones = getLeadPhones(lead)
   const emails = getLeadEmails(lead)
-  const hasContact = phones.length > 0 || emails.length > 0
   const viewer = currentUser || (currentUserId ? { uid: currentUserId } : null)
   const collaboratorHint = viewer ? !isLeadOwnedByCurrentUser(lead, viewer) : false
 
@@ -59,63 +58,53 @@ export function LeadRow({
       tabIndex={0}
       onKeyDown={(e) => e.key === 'Enter' && onClick?.(lead)}
     >
-      {/* Mobile — compact card */}
-      <div className="crm-lead-mobile md:hidden flex flex-col gap-2 min-w-0">
-        <div className="flex items-start gap-2.5 min-w-0">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <div className="text-[15px] font-semibold leading-snug truncate">{name}</div>
+      {/* Mobile — open list row */}
+      <div className="crm-lead-mobile md:hidden min-w-0">
+        <div className="crm-lead-mobile-main">
+          <div className="crm-lead-mobile-copy min-w-0">
+            <div className="crm-lead-name-row">
+              <div className="crm-lead-name">{name}</div>
               <LeadSharingIcon resource={lead} collaboratorHint={collaboratorHint} />
             </div>
-            <div className="text-xs text-white/55 truncate mt-0.5" title={address !== 'No address' ? address : undefined}>
+            <div className="crm-lead-meta-row">
+              <span className={cn('crm-lead-status-text', statusMeta.color)}>{statusMeta.label}</span>
+              <span className="crm-lead-meta-sep" aria-hidden>·</span>
+              <span className="crm-lead-when">{lastContact || 'Never contacted'}</span>
+              {dealCount > 0 && (
+                <span className="crm-lead-deals">
+                  <Briefcase className="h-3 w-3 opacity-60" />
+                  {dealCount}
+                </span>
+              )}
+            </div>
+            <div className="crm-lead-address" title={address !== 'No address' ? address : undefined}>
               {address}
             </div>
+            <div className="crm-lead-contact">
+              {phones[0] ? (
+                <span>
+                  {formatPhoneDisplay(phones[0])}
+                  {phones.length > 1 ? ` +${phones.length - 1}` : ''}
+                </span>
+              ) : emails[0] ? (
+                <span>
+                  {emails[0]}
+                  {emails.length > 1 ? ` +${emails.length - 1}` : ''}
+                </span>
+              ) : (
+                <span className="crm-lead-contact-empty">No contact info</span>
+              )}
+            </div>
           </div>
-          <LeadStatusBadge statusMeta={statusMeta} />
         </div>
-
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-white/50 min-w-0">
-          {phones[0] && (
-            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-              <Phone className="h-3 w-3 shrink-0 opacity-60" />
-              <span className="truncate">{formatPhoneDisplay(phones[0])}</span>
-              {phones.length > 1 && (
-                <span className="crm-contact-more-badge shrink-0">+{phones.length - 1}</span>
-              )}
-            </span>
-          )}
-          {emails[0] && (
-            <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
-              <Mail className="h-3 w-3 shrink-0 opacity-60" />
-              <span className="truncate">{emails[0]}</span>
-              {emails.length > 1 && (
-                <span className="crm-contact-more-badge shrink-0">+{emails.length - 1}</span>
-              )}
-            </span>
-          )}
-          {!hasContact && (
-            <span className="text-white/35">No contact info</span>
-          )}
-        </div>
-
         <EntityTagPills entity={lead} tagRegistry={tagRegistry} type="leads" />
-
-        <div className="flex items-center justify-between gap-2 text-[11px] text-white/42 pt-1.5 border-t border-white/[0.08]">
-          <span className="truncate">{lastContact || 'Never contacted'}</span>
-          {dealCount > 0 && (
-            <span className="inline-flex items-center gap-1 shrink-0 text-white/50">
-              <Briefcase className="h-3 w-3 opacity-60" />
-              {dealCount} deal{dealCount !== 1 ? 's' : ''}
-            </span>
-          )}
-        </div>
       </div>
 
       {/* Desktop — table columns */}
       <div className="hidden md:contents">
         <div className="crm-col-lead min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <div className="panel-item-title truncate">{name}</div>
+            <div className="panel-item-title crm-lead-name truncate">{name}</div>
             <LeadSharingIcon resource={lead} collaboratorHint={collaboratorHint} />
           </div>
         </div>

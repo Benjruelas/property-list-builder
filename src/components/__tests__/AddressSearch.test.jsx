@@ -207,7 +207,7 @@ describe('AddressSearch dual-purpose results', () => {
     expect(props.onOpenLead).toHaveBeenCalledWith(expect.objectContaining({ id: 'l1' }))
   })
 
-  it('notifies onOpenChange, stretches the pill, and fades sibling chrome while open', async () => {
+  it('notifies onOpenChange and stretches the pill while open', async () => {
     const onOpenChange = vi.fn()
     const { container } = await renderSearch({ onOpenChange })
     expect(onOpenChange).toHaveBeenCalledWith(false)
@@ -220,13 +220,6 @@ describe('AddressSearch dual-purpose results', () => {
     expect(pill).toBeTruthy()
     expect(pill.style.width).toContain('--map-chrome-left')
     expect(pill.style.width).toContain('--map-chrome-right')
-
-    const pathBtn = container.querySelector('[data-tour="path-recording"]')
-    expect(pathBtn).toBeTruthy()
-    // Fade is on the wrapper so Button's disabled:opacity-50 cannot keep it visible.
-    const pathSlot = pathBtn.parentElement
-    expect(pathSlot.className).toMatch(/opacity-0/)
-    expect(pathSlot.className).toMatch(/pointer-events-none/)
 
     await act(async () => {
       document.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))

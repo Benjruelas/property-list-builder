@@ -18,9 +18,8 @@ if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
   }
 } else if (process.env.REDIS_URL) {
   try {
-    const { createClient } = await import('redis')
-    kv = createClient({ url: process.env.REDIS_URL })
-    await kv.connect()
+    const { connectRedisClient } = await import('./_lib/redisClient.js')
+    kv = await connectRedisClient('cron-task-reminders')
     kvAvailable = true
   } catch {
     kvAvailable = false

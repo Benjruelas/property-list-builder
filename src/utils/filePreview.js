@@ -125,17 +125,6 @@ export async function saveBlobToDevice(blob, fileName, { contentType, onToast } 
     } catch (e) {
       if (e instanceof SavePhotoNativeError && e.code === 'permission_denied') {
         onToast?.('Enable Photos access in Settings to save images', 'error')
-        try {
-          const { App } = await import('@capacitor/app')
-          const { Capacitor } = await import('@capacitor/core')
-          if (Capacitor.getPlatform() === 'ios') {
-            await App.openUrl({ url: 'app-settings:' })
-          } else if (Capacitor.getPlatform() === 'android') {
-            await App.openUrl({ url: 'package:com.knockscout.app' })
-          }
-        } catch {
-          // Settings deep link is best-effort
-        }
         throw e
       }
       onToast?.(e?.message || 'Could not save to Photos', 'error')

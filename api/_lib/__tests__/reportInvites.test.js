@@ -7,6 +7,8 @@ import {
   hasPriorReportInvite,
   findActiveReportInviteByToken,
   findActiveLinkOnlyReportInvite,
+  deleteReportInvitesForReport,
+  isReportInviteExpired,
 } from '../reportInvites.js'
 
 describe('findReportInviteByToken', () => {
@@ -125,10 +127,10 @@ describe('active report invite lookup', () => {
     })).toBeNull()
   })
 
-  it('ignores expired invites', () => {
+  it('keeps pending invites active even when expiresAt is in the past', () => {
     const invites = [
       {
-        token: 'tok_expired',
+        token: 'tok_legacy_expiry',
         reportId: 'preport_1',
         ownerId: 'owner_1',
         recipientEmail: '',
@@ -138,9 +140,30 @@ describe('active report invite lookup', () => {
     ]
 
     expect(findActiveReportInviteByToken(invites, {
-      token: 'tok_expired',
+      token: 'tok_legacy_expiry',
       reportId: 'preport_1',
       ownerId: 'owner_1',
-    })).toBeNull()
+    })?.token).toBe('tok_legacy_expiry')
+    expect(isReportInviteExpired(invites[0])).toBe(false)
+  })
+})
+
+describe('deleteReportInvitesForReport', () => {
+  beforeEach(async () => {
+    await saveAllReportInvites([])
+  })
+
+  it('removes every invite for the deleted report', async () => {
+    await saveAllReportInvites([
+      { token: 'keep_other', reportId: 'preport_keep', status: 'pending' },
+      { token: 'drop_a', reportId: 'preport_gone', status: 'pending' },
+      { token: 'drop_b', reportId: 'preport_gone', status: 'pending' },
+    ])
+
+    expect(await deleteReportInvitesForReport('preport_gone')).toBe(2)
+    const leftover = await findReportInviteByToken('keep_other')
+    const removed = await findReportInviteByToken('drop_a')
+    expect(leftover.error).toBeNull()
+    expect(removed.error).toBe('not_found')
   })
 })

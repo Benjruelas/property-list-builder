@@ -1,5 +1,6 @@
 import { collectParcelIdCandidates, resolveParcelId } from './parcelPropertyMap'
 import { getApiBaseUrl } from './apiBase'
+import { isSkipTracingAvailable } from './skipTraceAvailability'
 
 /**
  * Skip tracing via Trestle IQ (Reverse Address API).
@@ -218,7 +219,7 @@ export const buildSkipTraceRequest = (parcelData, opts = {}) => {
     if (!state) missing.push('state')
     return {
       payload: null,
-      error: `Need a full mailing address to skip trace (missing ${missing.join(', ')}).`
+      error: `Need a full mailing address to look up contacts (missing ${missing.join(', ')}).`
     }
   }
 
@@ -249,6 +250,9 @@ export const buildSkipTraceRequest = (parcelData, opts = {}) => {
  * @returns {Promise<{ success: boolean, jobId: 'sync', async: false, status: 'completed', results: Array }>}
  */
 export const skipTraceParcels = async (parcels, getToken) => {
+  if (!isSkipTracingAvailable()) {
+    throw new Error('Contact lookup is no longer available on KnockScout.')
+  }
   try {
     const token = typeof getToken === 'function' ? await getToken() : null
     const response = await fetch(`${API_BASE_URL}/skip-trace`, {

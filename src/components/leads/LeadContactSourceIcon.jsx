@@ -7,8 +7,8 @@ export function LeadContactSourceIcon({ detail, className }) {
   return (
     <ScanSearch
       className={cn('lead-contact-source-icon shrink-0', className)}
-      aria-label="Skip traced"
-      title="Skip traced"
+      aria-label="Looked-up contact"
+      title="Looked-up contact"
     />
   )
 }

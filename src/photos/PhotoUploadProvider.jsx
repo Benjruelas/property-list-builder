@@ -31,6 +31,10 @@ export function PhotoUploadProvider({ getToken, children, onEntityUpdated }) {
   )
 
   const kickQueue = useCallback(() => photoUploadManager.start(), [])
+  const getCachedBlobs = useCallback(
+    (jobId) => photoUploadManager.getCachedBlobs(jobId),
+    [],
+  )
 
   const value = useMemo(() => ({
     enqueueCapture,
@@ -38,8 +42,9 @@ export function PhotoUploadProvider({ getToken, children, onEntityUpdated }) {
     reassignDraftJobs,
     getJobsForEntity,
     kickQueue,
+    getCachedBlobs,
     entityKey,
-  }), [enqueueCapture, retry, reassignDraftJobs, getJobsForEntity, kickQueue])
+  }), [enqueueCapture, retry, reassignDraftJobs, getJobsForEntity, kickQueue, getCachedBlobs])
 
   return (
     <PhotoUploadContext.Provider value={value}>

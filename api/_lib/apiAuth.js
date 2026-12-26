@@ -13,4 +13,14 @@ export async function requireAuth(req, res) {
   return user
 }
 
+/** Authenticate when a bearer token is present; never 401s for public routes. */
+export async function optionalAuth(req) {
+  try {
+    const { user } = await authenticate(req)
+    return user || null
+  } catch {
+    return null
+  }
+}
+
 export default requireAuth

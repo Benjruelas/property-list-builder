@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertCircle } from 'lucide-react'
+import { AlertCircle, Loader2, X } from 'lucide-react'
 import { fetchPublicReport } from '../../utils/photoReports'
 import { resolveApiUrl } from '@/utils/apiBase'
 import { PublicFormBrandBar } from '../forms/PublicFormBrand'
@@ -9,10 +9,11 @@ import { GoogleReviewsBlock } from '../shared/GoogleReviewsBlock'
 import { cn } from '@/lib/utils'
 import { PublicOwnerPreviewBackBar } from '../shared/PublicOwnerPreviewBackBar'
 import { shouldShowOwnerPreviewBack } from '@/utils/clientPreview'
-import { AppLoadingScreen } from '../AppLoadingScreen'
-import { APP_LOADING_MESSAGES } from '@/config/appLoadingMessages'
+import { preparePublicDocumentShell, restoreAppDocumentShell } from '@/utils/publicDocumentShell'
 import { FilePreviewOverlay } from '../ui/FilePreviewOverlay'
 import { LegalFooterLinks } from '../legal/LegalFooterLinks'
+
+const EMPTY_SECTIONS = []
 
 function resolvePhotoUrl(url) {
   return resolveApiUrl(url)
@@ -51,22 +52,58 @@ function buildPhotoIndexMap(sections = []) {
   return map
 }
 
-export function PublicReportPage({ token }) {
+function EmbeddedReportBar({ onClose, branding }) {
+  const company = String(branding?.businessName || '').trim()
+  const logo = branding?.logoBase64
+  return (
+    <div className="public-report-app-bar">
+      <button
+        type="button"
+        onClick={onClose}
+        className="public-report-app-bar__close"
+      >
+        <X className="h-4 w-4" aria-hidden />
+        Close
+      </button>
+      {logo || company ? (
+        <div className="public-report-app-bar__brand">
+          {logo ? <img src={logo} alt="" className="public-report-app-bar__logo" /> : null}
+          {company ? <span className="public-report-app-bar__name">{company}</span> : null}
+        </div>
+      ) : (
+        <img src="/emblem-blue.png" alt="" className="public-report-app-bar__mark" />
+      )}
+    </div>
+  )
+}
+
+export function PublicReportPage({ token, onClose }) {
+  const embedded = Boolean(onClose)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [data, setData] = useState(null)
   const [previewIndex, setPreviewIndex] = useState(null)
-  const showOwnerBack = shouldShowOwnerPreviewBack({ preview: data?.preview })
+  const showOwnerBack = !embedded && shouldShowOwnerPreviewBack({ preview: data?.preview })
 
-  const sections = data?.report?.sections || []
+  const sections = data?.report?.sections || EMPTY_SECTIONS
   const galleryItems = useMemo(() => buildGalleryItems(sections), [sections])
   const photoIndexMap = useMemo(() => buildPhotoIndexMap(sections), [sections])
 
   useEffect(() => {
+    if (embedded) {
+      restoreAppDocumentShell()
+      return () => restoreAppDocumentShell()
+    }
+    preparePublicDocumentShell()
+    return undefined
+  }, [embedded])
+
+  useEffect(() => {
+    if (!token) return undefined
     let cancelled = false
+    setLoading(true)
+    setError(null)
     ;(async () => {
-      setLoading(true)
-      setError(null)
       try {
         const d = await fetchPublicReport(token)
         if (!cancelled) setData(d)
@@ -79,12 +116,15 @@ export function PublicReportPage({ token }) {
     return () => { cancelled = true }
   }, [token])
 
-  const pageClass = cn('public-form-page flex flex-col h-[100dvh] overflow-hidden bg-gray-100 text-gray-900')
+  const pageClass = cn(
+    'public-form-page flex flex-col h-[100dvh] overflow-hidden bg-gray-100 text-gray-900',
+    embedded && 'public-form-page--embedded',
+  )
   const branding = data?.branding
   const report = data?.report
   const lead = data?.lead
 
-  const brandChrome = branding ? (
+  const brandChrome = embedded ? null : branding ? (
     <QuoteBrandHeader
       variant="public"
       className="quote-brand-header--page quote-brand-header--wide"
@@ -97,14 +137,27 @@ export function PublicReportPage({ token }) {
     <PublicFormBrandBar className="public-form-brand-bar--page" />
   )
 
-  if (loading) {
-    return <AppLoadingScreen active message={APP_LOADING_MESSAGES.report} />
+  const closeBar = embedded ? (
+    <EmbeddedReportBar onClose={onClose} branding={branding} />
+  ) : null
+
+  if (loading && !data) {
+    return (
+      <div className={pageClass}>
+        {closeBar}
+        <div className="flex flex-1 items-center justify-center" role="status" aria-live="polite">
+          <Loader2 className="h-6 w-6 animate-spin text-gray-400" aria-hidden />
+          <span className="sr-only">Loading report</span>
+        </div>
+      </div>
+    )
   }
 
   if (error && !data) {
     return (
       <div className={pageClass}>
-        <PublicFormBrandBar className="public-form-brand-bar--page" />
+        {closeBar}
+        {!embedded ? <PublicFormBrandBar className="public-form-brand-bar--page" /> : null}
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <AlertCircle className="h-10 w-10 text-red-500 mb-3" />
           <h1 className="text-lg font-semibold mb-2">Report unavailable</h1>
@@ -116,10 +169,14 @@ export function PublicReportPage({ token }) {
 
   return (
     <div className={pageClass}>
+      {closeBar}
       {showOwnerBack ? <PublicOwnerPreviewBackBar /> : null}
       {brandChrome}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 max-w-2xl mx-auto w-full">
-        {data?.preview && (
+      <div className={cn(
+        'flex-1 min-h-0 overflow-y-auto px-4 max-w-2xl mx-auto w-full',
+        embedded ? 'pt-3 pb-5' : 'py-6',
+      )}>
+        {!embedded && data?.preview && (
           <div
             className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950"
             role="status"
@@ -127,8 +184,8 @@ export function PublicReportPage({ token }) {
             Preview only — this is how your client will see the report.
           </div>
         )}
-        <header className="mb-6">
-          <h1 className="text-2xl font-bold text-gray-900">{report?.title || 'Photo Report'}</h1>
+        <header className={embedded ? 'mb-3' : 'mb-6'}>
+          <h1 className={cn('font-bold text-gray-900', embedded ? 'text-xl' : 'text-2xl')}>{report?.title || 'Photo Report'}</h1>
           {lead?.name && (
             <p className="text-sm text-gray-500 mt-1">Prepared for {lead.name}</p>
           )}
@@ -193,6 +250,7 @@ export function PublicReportPage({ token }) {
         open={previewIndex != null}
         initialIndex={previewIndex ?? 0}
         items={galleryItems}
+        readOnly
         onClose={() => setPreviewIndex(null)}
       />
     </div>

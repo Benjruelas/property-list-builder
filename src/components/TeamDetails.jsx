@@ -1,5 +1,19 @@
 import { useState, useRef } from 'react'
-import { UserPlus, Trash2, LogOut, Pencil, Shield, ArrowRightLeft, Mail, Settings, MoreVertical, SlidersHorizontal } from 'lucide-react'
+import {
+  UserPlus,
+  Trash2,
+  LogOut,
+  Pencil,
+  Shield,
+  ArrowRightLeft,
+  Mail,
+  Settings,
+  MoreVertical,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronRight,
+  Building2,
+} from 'lucide-react'
 import { PanelBackButton } from './ui/panel-header'
 import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from './ui/dialog'
@@ -30,11 +44,27 @@ import { CustomFieldsSettingsContent } from './settings/CustomFieldsSettingsSect
 
 const MEMBER_MENU_WIDTH = 200
 
-function TeamNestedSection({ title, children }) {
+function TeamNestedSection({ title, children, defaultOpen = false, icon: Icon }) {
+  const [open, setOpen] = useState(defaultOpen)
   return (
-    <div className="rounded-lg border border-white/10 bg-white/[0.02] mb-5">
-      <p className="px-3 py-2.5 text-sm font-medium border-b border-white/10 rounded-t-lg">{title}</p>
-      <div className="px-3 py-3 overflow-visible">{children}</div>
+    <div className="rounded-lg border border-white/10 bg-white/[0.02] mb-5 overflow-hidden">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="w-full flex items-center gap-2 px-3 py-2.5 text-sm font-medium text-left hover:bg-white/5 transition-colors"
+      >
+        {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden /> : null}
+        <span className="flex-1 min-w-0">{title}</span>
+        {open ? (
+          <ChevronDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+        ) : (
+          <ChevronRight className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+        )}
+      </button>
+      {open ? (
+        <div className="px-3 py-3 border-t border-white/10 overflow-visible">{children}</div>
+      ) : null}
     </div>
   )
 }
@@ -328,11 +358,7 @@ export function TeamDetails({
           </div>
 
           {isAdmin && (
-            <div className="mb-5 rounded-md border border-white/10 p-3 bg-black/10">
-              <div className="flex items-center gap-2 mb-2">
-                <Settings className="h-3.5 w-3.5 text-gray-400" />
-                <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Team settings</p>
-              </div>
+            <TeamNestedSection title="Team settings" icon={Settings}>
               <div className="space-y-3">
                 {renderSettingsSwitch(
                   team.allowExternalSharing === true,
@@ -347,27 +373,33 @@ export function TeamDetails({
                   'When off, non-admin members won\'t see dollar amounts in Pipes, deals, or quotes.'
                 )}
               </div>
-            </div>
+            </TeamNestedSection>
           )}
 
           {isAdmin && (
-            <TeamEmailBrandingSection
-              team={team}
-              getToken={getToken}
-              onSaved={refresh}
-              disabled={busy}
-            />
+            <TeamNestedSection title="Client emails" icon={Building2}>
+              <TeamEmailBrandingSection
+                team={team}
+                getToken={getToken}
+                onSaved={refresh}
+                disabled={busy}
+                embedded
+              />
+            </TeamNestedSection>
           )}
 
           {isAdmin && (
-            <GoogleBusinessProfileSection
-              getToken={getToken}
-              scope="team"
-              teamId={team.id}
-              canEdit
-              disabled={busy}
-              onChanged={refresh}
-            />
+            <TeamNestedSection title="Google Business Profile">
+              <GoogleBusinessProfileSection
+                getToken={getToken}
+                scope="team"
+                teamId={team.id}
+                canEdit
+                disabled={busy}
+                onChanged={refresh}
+                embedded
+              />
+            </TeamNestedSection>
           )}
 
           {teamMembership?.teamId === team.id && (
@@ -424,8 +456,7 @@ export function TeamDetails({
           )}
 
           {isAdmin && (
-            <div className="mb-5">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Invite member</p>
+            <TeamNestedSection title="Invite member" icon={UserPlus}>
               <div className="flex gap-2">
                 <Input type="email" value={addEmail} onChange={(e) => setAddEmail(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleInvite()} placeholder="user@example.com"
@@ -439,12 +470,11 @@ export function TeamDetails({
                 <p className="text-xs text-amber-500 mt-1">Seat limit reached.</p>
               )}
               <p className="text-xs text-gray-500 mt-2">Invites must be accepted before the user joins.</p>
-            </div>
+            </TeamNestedSection>
           )}
 
           {isAdmin && teamPendingInvites.length > 0 && (
-            <div className="mb-5">
-              <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Pending invites</p>
+            <TeamNestedSection title="Pending invites" icon={Mail} defaultOpen>
               <ul className="space-y-1">
                 {teamPendingInvites.map((inv) => (
                   <li key={inv.id} className="flex items-center gap-2 py-1.5 px-2 rounded-md bg-amber-500/10 text-sm text-amber-200">
@@ -453,11 +483,10 @@ export function TeamDetails({
                   </li>
                 ))}
               </ul>
-            </div>
+            </TeamNestedSection>
           )}
 
-          <div className="mb-5">
-            <p className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-2">Members</p>
+          <TeamNestedSection title="Members" defaultOpen>
             <ul className="space-y-1.5">
               {members.map((m) => {
                 const { isSelf, isTheCreator, memberRole } = getMemberMeta(m, team, currentUser)
@@ -499,7 +528,7 @@ export function TeamDetails({
                 )
               })}
             </ul>
-          </div>
+          </TeamNestedSection>
 
           {isAdmin && (
             <div className="pt-4 border-t border-white/10">

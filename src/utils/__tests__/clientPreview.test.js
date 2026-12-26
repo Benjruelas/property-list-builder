@@ -1,10 +1,23 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-// The `node` test environment does not expose Web Storage; provide a minimal
-// in-memory sessionStorage so storage-backed helpers can be exercised.
-if (typeof globalThis.sessionStorage === 'undefined') {
+vi.mock('../apiBase.js', () => ({
+  getApiBase: () => '/api',
+  isNativeApp: vi.fn(() => false),
+}))
+
+vi.mock('@capacitor/browser', () => ({
+  Browser: {
+    open: vi.fn(async () => {}),
+  },
+}))
+
+function ensureMemoryStorage(name) {
+  const current = globalThis[name]
+  if (current && typeof current.getItem === 'function' && typeof current.clear === 'function') {
+    return
+  }
   const store = new Map()
-  globalThis.sessionStorage = {
+  globalThis[name] = {
     getItem: (key) => (store.has(key) ? store.get(key) : null),
     setItem: (key, value) => { store.set(key, String(value)) },
     removeItem: (key) => { store.delete(key) },
@@ -12,15 +25,9 @@ if (typeof globalThis.sessionStorage === 'undefined') {
   }
 }
 
-if (typeof globalThis.localStorage === 'undefined') {
-  const store = new Map()
-  globalThis.localStorage = {
-    getItem: (key) => (store.has(key) ? store.get(key) : null),
-    setItem: (key, value) => { store.set(key, String(value)) },
-    removeItem: (key) => { store.delete(key) },
-    clear: () => { store.clear() },
-  }
-}
+// The `node` test environment may omit Web Storage or expose a stub without clear().
+ensureMemoryStorage('sessionStorage')
+ensureMemoryStorage('localStorage')
 
 import {
   CLIENT_PREVIEW_RETURN_KEY,
@@ -38,7 +45,11 @@ import {
   readPersistedNavStack,
   consumeNavRestoreFlag,
   clearClientPreviewHandoff,
+  inAppPreviewHrefFromPublicUrl,
+  NATIVE_CLIENT_PREVIEW,
 } from '../clientPreview'
+import { isNativeApp } from '../apiBase.js'
+import { Browser } from '@capacitor/browser'
 
 describe('fetchClientPreviewUrl', () => {
   beforeEach(() => {
@@ -95,24 +106,24 @@ describe('openClientPreviewUrl', () => {
     localStorage.clear()
   })
 
-  it('stores return url and opens a new tab when allowed', () => {
+  it('stores return url and opens a new tab when allowed', async () => {
     const open = vi.fn(() => ({}))
     vi.stubGlobal('window', {
       open,
       location: { pathname: '/app', search: '?panel=quotes', hash: '', href: 'https://app.test/app?panel=quotes' },
     })
     markClientPreviewOpened()
-    openClientPreviewUrl('https://app.test/r/abc')
+    await openClientPreviewUrl('https://app.test/r/abc')
     expect(sessionStorage.getItem(CLIENT_PREVIEW_RETURN_KEY)).toBe('/app?panel=quotes')
     expect(localStorage.getItem(CLIENT_PREVIEW_RETURN_KEY)).toBe('/app?panel=quotes')
     expect(open).toHaveBeenCalledWith('https://app.test/r/abc', '_blank', 'noopener,noreferrer')
     vi.unstubAllGlobals()
   })
 
-  it('returns false when popup is blocked', () => {
+  it('returns false when popup is blocked', async () => {
     const open = vi.fn(() => null)
     vi.stubGlobal('window', { open, location: { href: 'https://app.test/app' } })
-    expect(openClientPreviewUrl('https://app.test/q/abc')).toBe(false)
+    expect(await openClientPreviewUrl('https://app.test/q/abc')).toBe(false)
     vi.unstubAllGlobals()
   })
 })
@@ -136,10 +147,10 @@ describe('prepareClientPreviewTab', () => {
     vi.unstubAllGlobals()
   })
 
-  it('navigates a prepared tab when url is ready', () => {
+  it('navigates a prepared tab when url is ready', async () => {
     const previewWindow = { closed: false, location: { href: 'about:blank' } }
     vi.stubGlobal('window', { open: vi.fn(), location: { pathname: '/', search: '', hash: '' } })
-    expect(openClientPreviewUrl('https://app.test/r/abc', previewWindow)).toBe(true)
+    expect(await openClientPreviewUrl('https://app.test/r/abc', previewWindow)).toBe(true)
     expect(previewWindow.location.href).toBe('https://app.test/r/abc')
     vi.unstubAllGlobals()
   })
@@ -287,5 +298,64 @@ describe('nav stack persistence helpers', () => {
     expect(consumeNavRestoreFlag()).toBe(true)
     expect(sessionStorage.getItem(CLIENT_PREVIEW_RESTORE_FLAG)).toBeNull()
     expect(consumeNavRestoreFlag()).toBe(false)
+  })
+})
+
+describe('inAppPreviewHrefFromPublicUrl', () => {
+  it('maps short public paths to in-app query hrefs', () => {
+    expect(inAppPreviewHrefFromPublicUrl('https://app.test/r/H3nQw8zK2p')).toBe('?report=H3nQw8zK2p')
+    expect(inAppPreviewHrefFromPublicUrl('https://app.test/q/Ab3xK9mP2r')).toBe('?quote=Ab3xK9mP2r')
+    expect(inAppPreviewHrefFromPublicUrl('https://app.test/?form=form-token')).toBe('?form=form-token')
+  })
+
+  it('returns null for unrelated urls', () => {
+    expect(inAppPreviewHrefFromPublicUrl('https://app.test/settings')).toBeNull()
+    expect(inAppPreviewHrefFromPublicUrl('')).toBeNull()
+  })
+})
+
+describe('native client preview', () => {
+  beforeEach(() => {
+    sessionStorage.clear()
+    localStorage.clear()
+    vi.mocked(isNativeApp).mockReturnValue(true)
+  })
+
+  afterEach(() => {
+    vi.mocked(isNativeApp).mockReturnValue(false)
+    vi.unstubAllGlobals()
+  })
+
+  it('prepareClientPreviewTab does not open a popup', () => {
+    const open = vi.fn(() => null)
+    vi.stubGlobal('window', {
+      open,
+      location: { pathname: '/', search: '', hash: '' },
+    })
+    expect(prepareClientPreviewTab()).toBe(NATIVE_CLIENT_PREVIEW)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('openClientPreviewUrl uses the native in-app browser', async () => {
+    const assign = vi.fn()
+    const open = vi.fn()
+    vi.mocked(Browser.open).mockClear()
+    vi.stubGlobal('window', {
+      open,
+      location: { pathname: '/', search: '', hash: '', assign },
+    })
+    expect(await openClientPreviewUrl('https://knockscout.app/r/abc123', NATIVE_CLIENT_PREVIEW)).toBe(true)
+    expect(Browser.open).toHaveBeenCalledWith({
+      url: 'https://knockscout.app/r/abc123',
+      presentationStyle: 'fullscreen',
+    })
+    expect(assign).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  it('closeClientPreviewTab ignores the native handoff', () => {
+    const close = vi.fn()
+    closeClientPreviewTab({ ...NATIVE_CLIENT_PREVIEW, close })
+    expect(close).not.toHaveBeenCalled()
   })
 })

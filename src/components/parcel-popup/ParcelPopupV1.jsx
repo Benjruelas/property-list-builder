@@ -1,8 +1,9 @@
 import { createPortal } from 'react-dom'
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { X, ChevronUp, ListPlus, UserPlus, CheckCircle2, Loader2, Camera } from 'lucide-react'
 import { OwnerOccupiedBadge } from '@/components/OwnerOccupiedBadge'
 import { usePopupPosition } from './usePopupPosition'
+import { placeParcelPopup } from './placeParcelPopup'
 
 /**
  * V1: Floating Card
@@ -15,6 +16,7 @@ export function ParcelPopupV1({
 }) {
   const pos = usePopupPosition(mapRef, popupData?.lat, popupData?.lng)
   const cardRef = useRef(null)
+  const [box, setBox] = useState(null)
 
   // Dismiss the popup on any pointer-down outside the card. Map-parcel clicks
   // will still replace the popup (the map click handler runs after the outside
@@ -33,7 +35,10 @@ export function ParcelPopupV1({
             '.list-panel',
             '.parcel-popup-card',
             '.map-controls-stack',
+            '.map-tool-stack',
+            '.map-tool-orbit',
             '.map-search-stack',
+            '.map-office',
             '.tour-parcel-intro-stack',
             '.tour-demo-parcel-anchor',
             '.tour-tooltip',
@@ -50,19 +55,58 @@ export function ParcelPopupV1({
     return () => document.removeEventListener('pointerdown', handlePointerDown, true)
   }, [popupData, onClose])
 
+  useLayoutEffect(() => {
+    if (!popupData || !pos) {
+      setBox(null)
+      return undefined
+    }
+    const place = () => {
+      const layer = cardRef.current
+      if (!layer) return
+      const rect = layer.getBoundingClientRect()
+      const search = document.querySelector('.map-search-open-pill')?.getBoundingClientRect()
+      const next = placeParcelPopup({
+        anchorX: pos.x,
+        anchorY: pos.y,
+        width: rect.width,
+        height: rect.height,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        searchBottom: search?.bottom ?? 0,
+        blockers: [
+          document.querySelector('.map-tool-bar')?.getBoundingClientRect(),
+          document.querySelector('.map-tool-bar__select-flyout')?.getBoundingClientRect(),
+          document.querySelector('.map-office-btn')?.getBoundingClientRect(),
+        ],
+      })
+      setBox((prev) => (
+        prev && Math.abs(prev.left - next.left) < 0.5 && Math.abs(prev.top - next.top) < 0.5
+          ? prev
+          : next
+      ))
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [popupData, pos])
+
   if (!popupData || !pos) return null
 
   const card = (
     <div
       ref={cardRef}
-      className="fixed z-[10000] transition-all duration-300 ease-out"
-      style={{ left: pos.x, top: pos.y, transform: 'translate(-50%, calc(-100% - 40px))' }}
+      className="parcel-popup-layer fixed z-[10000]"
+      style={
+        box
+          ? { left: box.left, top: box.top }
+          : { left: pos.x, top: pos.y, transform: 'translate(-50%, calc(-100% - 40px))' }
+      }
     >
-      <div className="parcel-popup-card rounded-xl overflow-hidden min-w-[240px] max-w-[300px]">
-        <div className="px-3 pt-3 pb-2 flex items-start gap-2">
+      <div className="parcel-popup-card overflow-hidden min-w-[260px] max-w-[320px]">
+        <div className="parcel-popup-card__header flex items-start gap-2">
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1">
-              <h3 className="parcel-popup-card__title text-sm font-bold leading-tight truncate">
+              <h3 className="parcel-popup-card__title leading-tight">
                 {popupData.address}
               </h3>
               {popupData.hasSkipTraced && (
@@ -73,41 +117,41 @@ export function ParcelPopupV1({
               )}
             </div>
             {popupData.addressSubtitle && (
-              <p className="parcel-popup-card__muted text-xs truncate mt-0.5">{popupData.addressSubtitle}</p>
+              <p className="parcel-popup-card__muted truncate mt-1">{popupData.addressSubtitle}</p>
             )}
             {popupData.ownerName && (
-              <p className="parcel-popup-card__muted text-xs truncate mt-0.5">{popupData.ownerName}</p>
+              <p className="parcel-popup-card__muted truncate mt-0.5">{popupData.ownerName}</p>
             )}
             {popupData.marketValue && (
-              <p className="parcel-popup-card__muted text-xs truncate mt-0.5">{popupData.marketValue}</p>
+              <p className="parcel-popup-card__muted truncate mt-0.5">{popupData.marketValue}</p>
             )}
           </div>
           <button
             type="button"
             onClick={() => onClose?.()}
-            className="parcel-popup-card__close p-0.5 shrink-0 transition-colors"
+            className="parcel-popup-card__close shrink-0 transition-colors"
             aria-label="Close"
           >
-            <X size={14} />
+            <X size={18} />
           </button>
         </div>
 
-        <div className="px-3 flex flex-wrap gap-1.5">
+        <div className="parcel-popup-card__chips flex flex-wrap gap-1.5">
           {popupData.assessorDataLimited && (
-            <span className="parcel-popup-card__chip inline-flex items-center px-2 py-0.5 rounded-full text-[10px] opacity-80">
+            <span className="parcel-popup-card__chip inline-flex items-center opacity-80">
               Limited assessor data
             </span>
           )}
           <OwnerOccupiedBadge ownerOccupied={popupData.ownerOccupied} inParcelPopup />
           {popupData.age !== null && popupData.age !== undefined && (
-            <span className="parcel-popup-card__chip inline-flex items-center px-2 py-0.5 rounded-full text-[10px]">
+            <span className="parcel-popup-card__chip inline-flex items-center">
               {popupData.age} yrs
             </span>
           )}
         </div>
 
         <div
-          className="px-3 pt-2.5 pb-3 flex items-center gap-1"
+          className="parcel-popup-card__actions flex items-center gap-1.5"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -120,40 +164,44 @@ export function ParcelPopupV1({
               const open = onOpenDetails
               if (open) queueMicrotask(() => open())
             }}
-            className="parcel-popup-card__btn-secondary flex-1 flex items-center justify-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-medium transition-colors"
+            className="parcel-popup-card__btn-secondary parcel-popup-card__btn-icon transition-colors"
             title="More Details"
+            aria-label="Details"
           >
-            <ChevronUp size={12} />
-            <span>Details</span>
+            <ChevronUp size={16} />
           </button>
           <button
             type="button"
             data-tour="parcel-add-to-list"
             onClick={(e) => { e.stopPropagation(); onAddToList?.() }}
-            className="parcel-popup-card__btn-list p-2 rounded-lg transition-colors"
+            className="parcel-popup-card__btn-list transition-colors"
             title="Add to List"
+            aria-label="Add to List"
           >
-            <ListPlus size={13} />
+            <ListPlus size={16} />
           </button>
           {!isLead && (
             <button
               type="button"
               data-tour="parcel-convert-lead"
               onClick={(e) => { e.stopPropagation(); onConvertToLead?.() }}
-              className="parcel-popup-card__btn-pipeline p-2 rounded-lg transition-colors"
-              title="Add to Pipeline"
+              className="parcel-popup-card__btn-pipeline transition-colors"
+              title="Create Lead"
+              aria-label="Create Lead"
             >
-              <UserPlus size={13} />
+              <UserPlus size={16} />
             </button>
           )}
           {onOpenPhotos && (
             <button
               type="button"
+              data-tour="parcel-photos"
               onClick={(e) => { e.stopPropagation(); onOpenPhotos?.() }}
-              className="parcel-popup-card__btn-secondary p-2 rounded-lg transition-colors"
+              className="parcel-popup-card__btn-secondary parcel-popup-card__btn-icon transition-colors"
               title="Photos"
+              aria-label="Photos"
             >
-              <Camera size={13} />
+              <Camera size={16} />
             </button>
           )}
         </div>

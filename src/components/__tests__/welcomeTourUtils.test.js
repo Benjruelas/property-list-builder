@@ -5,6 +5,9 @@ import {
   resolveTourSelector,
   stepUsesActionBar,
   alignSideTooltipWithSpotlightTop,
+  shouldShowLocationOnboarding,
+  shouldShowNotificationOnboarding,
+  shouldShowWelcomeTour,
 } from '../welcomeTourUtils'
 import {
   DESKTOP_TOUR_ORDER,
@@ -13,6 +16,83 @@ import {
   buildVisibleSteps,
 } from '../WelcomeTour'
 import { DESKTOP_BAR_ORDER, DESKTOP_MENU_OVERFLOW } from '@/config/actionBarLayout'
+
+describe('onboarding sequence', () => {
+  const signedIn = { currentUser: { uid: 'u1' }, bootSplashVisible: false }
+
+  it('does not ask for location or notifications before sign-in', () => {
+    expect(shouldShowLocationOnboarding({
+      currentUser: null,
+      permissionsReady: false,
+      bootSplashVisible: false,
+    })).toBe(false)
+    expect(shouldShowNotificationOnboarding({
+      currentUser: null,
+      permissionsReady: true,
+      notificationsReady: false,
+      bootSplashVisible: false,
+    })).toBe(false)
+  })
+
+  it('asks for location after sign-in, then notifications, then the tour', () => {
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+    })).toBe(true)
+    expect(shouldShowNotificationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      notificationsReady: false,
+    })).toBe(false)
+    expect(shouldShowNotificationOnboarding({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: false,
+    })).toBe(true)
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: false,
+      tourCompleted: false,
+    })).toBe(false)
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: true,
+      tourCompleted: false,
+    })).toBe(true)
+  })
+
+  it('waits until the logo splash has dismissed after sign-in', () => {
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      bootSplashVisible: true,
+    })).toBe(false)
+    expect(shouldShowNotificationOnboarding({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: false,
+      bootSplashVisible: true,
+    })).toBe(false)
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: true,
+      tourCompleted: false,
+      bootSplashVisible: true,
+    })).toBe(false)
+  })
+
+  it('does not start the tour when it is already completed', () => {
+    expect(shouldShowWelcomeTour({
+      ...signedIn,
+      permissionsReady: true,
+      notificationsReady: true,
+      tourCompleted: true,
+    })).toBe(false)
+  })
+})
 
 describe('resolveTourSelector', () => {
   it('uses bar target when it is visible', () => {
@@ -77,8 +157,8 @@ describe('welcome tour order', () => {
     }
   })
 
-  it('walks map chrome top-left then top-right on desktop', () => {
-    const mapChrome = DESKTOP_TOUR_ORDER.slice(0, 6)
+  it('walks map chrome then Office after Photo Mode', () => {
+    const mapChrome = DESKTOP_TOUR_ORDER.slice(0, 7)
     expect(mapChrome).toEqual([
       'address-search',
       'multi-select',
@@ -86,32 +166,31 @@ describe('welcome tour order', () => {
       'recenter',
       'compass',
       'photo-mode',
+      'navigation',
     ])
+    expect(MOBILE_TOUR_ORDER.slice(0, 7)).toEqual(mapChrome)
   })
 
-  it('walks the compact desktop action bar left-to-right before Menu', () => {
-    const barStart = DESKTOP_TOUR_ORDER.indexOf('leads')
-    const menuIntro = DESKTOP_TOUR_ORDER.indexOf('navigation')
-    const bar = DESKTOP_TOUR_ORDER.slice(barStart, menuIntro + 1)
-    expect(bar).toEqual([
+  it('walks Office actions after the parcel demo', () => {
+    const officeStart = DESKTOP_TOUR_ORDER.indexOf('leads')
+    const office = DESKTOP_TOUR_ORDER.slice(officeStart, DESKTOP_TOUR_ORDER.indexOf('deals'))
+    expect(office).toEqual([
       'leads',
       'tasks',
       'schedule',
       'activity',
-      'navigation',
     ])
 
     const barIds = DESKTOP_BAR_ORDER.filter((id) => id !== 'menu')
-    expect(bar.slice(0, -1)).toEqual(barIds)
+    expect(office).toEqual(barIds)
   })
 
-  it('walks desktop menu overflow top-to-bottom after Menu intro', () => {
+  it('walks desktop menu overflow top-to-bottom after Office actions', () => {
     const overflow = DESKTOP_TOUR_ORDER.slice(
-      DESKTOP_TOUR_ORDER.indexOf('navigation') + 1,
+      DESKTOP_TOUR_ORDER.indexOf('deals'),
       DESKTOP_TOUR_ORDER.indexOf('settings-menu')
     )
     expect(overflow).toEqual([
-      'pipes',
       'deals',
       'quotes',
       'forms',
@@ -125,12 +204,11 @@ describe('welcome tour order', () => {
 
   it('walks the overflow menu top-to-bottom on mobile', () => {
     const menu = MOBILE_TOUR_ORDER.slice(
-      MOBILE_TOUR_ORDER.indexOf('navigation') + 1,
+      MOBILE_TOUR_ORDER.indexOf('activity'),
       MOBILE_TOUR_ORDER.indexOf('settings-menu')
     )
     expect(menu).toEqual([
       'activity',
-      'pipes',
       'deals',
       'quotes',
       'forms',
@@ -149,9 +227,9 @@ describe('welcome tour order', () => {
   })
 
   it('keeps spotlight preferences for map chrome and parcel actions', () => {
-    expect(TOUR_STEPS_BY_ID['address-search'].tooltipPrefer).toBe('right')
-    expect(TOUR_STEPS_BY_ID['multi-select'].tooltipPrefer).toBe('right')
-    expect(TOUR_STEPS_BY_ID['path-recording'].tooltipPrefer).toBe('right')
+    expect(TOUR_STEPS_BY_ID['address-search'].tooltipPrefer).toBe('left')
+    expect(TOUR_STEPS_BY_ID['multi-select'].tooltipPrefer).toBe('left')
+    expect(TOUR_STEPS_BY_ID['path-recording'].tooltipPrefer).toBe('left')
     expect(TOUR_STEPS_BY_ID.recenter.tooltipPrefer).toBe('left')
     expect(TOUR_STEPS_BY_ID.compass.tooltipPrefer).toBe('left')
     expect(TOUR_STEPS_BY_ID['photo-mode'].tooltipPrefer).toBe('left')
@@ -212,7 +290,7 @@ describe('welcome tour order', () => {
 
   it('resolves every desktop overflow step to a menu selector when bar is empty', () => {
     const overflowIds = DESKTOP_TOUR_ORDER.slice(
-      DESKTOP_TOUR_ORDER.indexOf('navigation') + 1,
+      DESKTOP_TOUR_ORDER.indexOf('deals'),
       DESKTOP_TOUR_ORDER.indexOf('teams')
     )
     for (const id of overflowIds) {
@@ -244,7 +322,6 @@ describe('welcome tour order', () => {
       'action-bar-activity',
       'action-bar-menu',
       // menu open for overflow
-      'menu-pipes',
       'menu-deals',
       'menu-quotes',
       'menu-forms',
@@ -273,7 +350,6 @@ describe('welcome tour order', () => {
       'action-bar-schedule',
       'action-bar-menu',
       'menu-notifications',
-      'menu-pipes',
       'menu-deals',
       'menu-quotes',
       'menu-forms',

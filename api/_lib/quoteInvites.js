@@ -20,9 +20,8 @@ if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
   }
 } else if (process.env.REDIS_URL) {
   try {
-    const { createClient } = await import('redis')
-    kv = createClient({ url: process.env.REDIS_URL })
-    await kv.connect()
+    const { connectRedisClient } = await import('./redisClient.js')
+    kv = await connectRedisClient('quote-invites')
     kvAvailable = true
   } catch {
     kvAvailable = false
@@ -45,8 +44,8 @@ export async function getAllQuoteInvites() {
 }
 
 export async function saveAllQuoteInvites(invites) {
-  const { pruneDeadInvites } = await import('./invitePrune.js')
-  const pruned = pruneDeadInvites(invites)
+  const { pruneDeadQuoteInvites } = await import('./invitePrune.js')
+  const pruned = pruneDeadQuoteInvites(invites)
   fallbackInvites = pruned
   if (!kvAvailable || !kv) return
   try {
@@ -60,9 +59,20 @@ export function generateToken() {
   return generatePublicInviteToken()
 }
 
-export function isInviteExpired(invite) {
-  if (!invite?.expiresAt) return false
-  return new Date(invite.expiresAt).getTime() <= Date.now()
+/** Quote share links stay valid until the quote (and invite) is deleted. */
+export function isInviteExpired(_invite) {
+  return false
+}
+
+/** Remove every invite for a quote so its public URL stops resolving. */
+export async function deleteQuoteInvitesForQuote(quoteId) {
+  const normalized = String(quoteId || '').trim()
+  if (!normalized) return 0
+  const all = await getAllQuoteInvites()
+  const next = all.filter((inv) => String(inv.quoteId || '') !== normalized)
+  const removed = all.length - next.length
+  if (removed > 0) await saveAllQuoteInvites(next)
+  return removed
 }
 
 export function isValidEmail(e) {
@@ -135,5 +145,36 @@ export function findActivePreviewQuoteInvite(allInvites, { quoteId, ownerId }) {
       !isInviteExpired(inv) &&
       String(inv.quoteId) === normalizedQuoteId &&
       String(inv.ownerId) === normalizedOwnerId
+  ) || null
+}
+
+export function findActiveQuoteInviteByToken(allInvites, { token, quoteId, ownerId }) {
+  const normalizedToken = String(token || '').trim()
+  const normalizedQuoteId = String(quoteId || '')
+  const normalizedOwnerId = String(ownerId || '')
+  if (!normalizedToken || normalizedToken.length < 8) return null
+  const invite = (allInvites || []).find(
+    (inv) =>
+      inv.token === normalizedToken &&
+      String(inv.quoteId) === normalizedQuoteId &&
+      String(inv.ownerId || '') === normalizedOwnerId &&
+      inv.status === 'pending' &&
+      !inv.preview &&
+      !isInviteExpired(inv)
+  )
+  return invite || null
+}
+
+export function findActiveLinkOnlyQuoteInvite(allInvites, { quoteId, ownerId }) {
+  const normalizedQuoteId = String(quoteId || '')
+  const normalizedOwnerId = String(ownerId || '')
+  return (allInvites || []).find(
+    (inv) =>
+      String(inv.quoteId) === normalizedQuoteId &&
+      String(inv.ownerId || '') === normalizedOwnerId &&
+      String(inv.recipientEmail || '').trim().toLowerCase() === '' &&
+      inv.status === 'pending' &&
+      !inv.preview &&
+      !isInviteExpired(inv)
   ) || null
 }

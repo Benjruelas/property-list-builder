@@ -3,13 +3,21 @@
  * On web this module reports unavailable so callers fall back to getUserMedia.
  */
 
+import { registerPlugin } from '@capacitor/core'
 import { isNativeApp } from '@/utils/apiBase'
+import { setNativeWebViewOpaque } from '@/photos/nativeCameraPermission'
+import { setNativeStatusBarHidden } from '@/utils/nativeShell'
+
+const AppCamera = registerPlugin('CameraPermission')
 
 export const NATIVE_CAMERA_BODY_CLASS = 'photo-native-camera-active'
 
 let CameraPreview = null
 let started = false
+let usedAppCamera = false
 let activeFacing = 'rear'
+/** Bumps on every start so a leftover stop/restore cannot black out a new feed. */
+let sessionGen = 0
 
 async function loadPlugin() {
   if (CameraPreview) return CameraPreview
@@ -27,10 +35,68 @@ export function isNativeCameraPreviewAvailable() {
   return isNativeApp()
 }
 
+export function setNativeCameraHolePunch(active) {
+  setNativeCameraChromeActive(active)
+}
+
 function setNativeCameraChromeActive(active) {
   if (typeof document === 'undefined') return
   document.documentElement.classList.toggle(NATIVE_CAMERA_BODY_CLASS, !!active)
   document.body?.classList.toggle(NATIVE_CAMERA_BODY_CLASS, !!active)
+  if (active) {
+    document.documentElement.style.colorScheme = 'normal'
+    document.documentElement.style.background = 'transparent'
+    if (document.body) {
+      document.body.style.colorScheme = 'normal'
+      document.body.style.background = 'transparent'
+    }
+  } else {
+    document.documentElement.style.colorScheme = ''
+    document.documentElement.style.background = ''
+    if (document.body) {
+      document.body.style.colorScheme = ''
+      document.body.style.background = ''
+    }
+  }
+  // index.html sets isolation:isolate inline on #modal-root — that forces an
+  // opaque WKWebView compositing layer. Toggle it in JS so hole-punch works
+  // even if stylesheet order races.
+  const modalRoot = document.getElementById('modal-root')
+  if (modalRoot) {
+    if (active) {
+      if (modalRoot.dataset.prevIsolation === undefined) {
+        modalRoot.dataset.prevIsolation = modalRoot.style.isolation || 'isolate'
+      }
+      modalRoot.style.isolation = 'auto'
+      modalRoot.style.background = 'transparent'
+    } else if (modalRoot.dataset.prevIsolation !== undefined) {
+      modalRoot.style.isolation = modalRoot.dataset.prevIsolation || 'isolate'
+      delete modalRoot.dataset.prevIsolation
+    }
+  }
+  void setNativeWebViewOpaque(!active)
+}
+
+const START_TIMEOUT_MS = 20000
+
+function withTimeout(promise, ms, code = 'camera/timeout') {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      const err = new Error('Camera start timed out.')
+      err.code = code
+      reject(err)
+    }, ms)
+    promise.then(
+      (value) => {
+        window.clearTimeout(timer)
+        resolve(value)
+      },
+      (err) => {
+        window.clearTimeout(timer)
+        reject(err)
+      },
+    )
+  })
 }
 
 /** Full-window size at start; iOS patch keeps the layer matched through rotate. */
@@ -52,66 +118,177 @@ function toDataUrl(base64) {
  * @returns {Promise<boolean>} true if native preview started
  */
 export async function startNativeCameraPreview(opts = {}) {
-  const plugin = await loadPlugin()
-  if (!plugin) return false
+  const gen = ++sessionGen
+  if (!isNativeApp()) return false
+  if (gen !== sessionGen) return false
 
   const position = opts.position === 'front' ? 'front' : 'rear'
   const { width, height } = previewCoverSize()
 
   if (started) {
     try {
-      await plugin.stop()
+      if (usedAppCamera) await AppCamera.stopPreview({ restoreOpaque: false })
+      else {
+        const prev = CameraPreview || (await loadPlugin())
+        if (prev) await prev.stop()
+      }
     } catch {
       /* already stopped */
     }
+    if (gen !== sessionGen) return false
     started = false
+    usedAppCamera = false
   }
 
   setNativeCameraChromeActive(true)
+  void setNativeStatusBarHidden(true)
 
   try {
-    await plugin.start({
-      position,
-      toBack: true,
-      disableAudio: true,
-      enableHighResolution: opts.enableHighResolution !== false,
-      enableZoom: true,
-      // Patched iOS plugin: fill container bounds + defer videoOrientation so
-      // rotation only reflows chrome without black letterboxing / session reset.
-      rotateWhenOrientationChanged: true,
-      lockAndroidOrientation: false,
-      x: 0,
-      y: 0,
-      width,
-      height,
-    })
+    await withTimeout(AppCamera.startPreview({ position }), START_TIMEOUT_MS)
+    if (gen !== sessionGen) {
+      try { await AppCamera.stopPreview({ restoreOpaque: false }) } catch { /* superseded */ }
+      return false
+    }
     started = true
+    usedAppCamera = true
     activeFacing = position
+    void setNativeWebViewOpaque(false)
+    window.setTimeout(() => {
+      if (gen === sessionGen && started) void setNativeWebViewOpaque(false)
+    }, 50)
+    return true
+  } catch {
+    usedAppCamera = false
+    /* Older binary — fall through to community CameraPreview. */
+  }
+
+  const plugin = await loadPlugin()
+  if (!plugin) {
+    if (gen === sessionGen) {
+      setNativeCameraChromeActive(false)
+      void setNativeStatusBarHidden(false)
+    }
+    return false
+  }
+
+  try {
+    await withTimeout(
+      plugin.start({
+        position,
+        toBack: true,
+        disableAudio: true,
+        enableHighResolution: opts.enableHighResolution !== false,
+        enableZoom: true,
+        // Patched iOS plugin: fill container bounds + defer videoOrientation so
+        // rotation only reflows chrome without black letterboxing / session reset.
+        rotateWhenOrientationChanged: true,
+        lockAndroidOrientation: false,
+        x: 0,
+        y: 0,
+        width,
+        height,
+      }),
+      START_TIMEOUT_MS,
+    )
+    if (gen !== sessionGen) {
+      try { await plugin.stop() } catch { /* superseded */ }
+      return false
+    }
+    started = true
+    usedAppCamera = false
+    activeFacing = position
+    void setNativeWebViewOpaque(false)
+    window.setTimeout(() => {
+      if (gen === sessionGen && started) void setNativeWebViewOpaque(false)
+    }, 50)
     return true
   } catch (err) {
-    setNativeCameraChromeActive(false)
-    started = false
+    if (gen === sessionGen) {
+      setNativeCameraChromeActive(false)
+      void setNativeStatusBarHidden(false)
+      started = false
+    }
+    // Best-effort stop if native started but the bridge never resolved.
+    if (gen === sessionGen) {
+      try {
+        await plugin.stop()
+      } catch {
+        /* ignore */
+      }
+    }
     throw err
   }
 }
 
 /**
  * Stop native preview and restore opaque WebView chrome.
+ * @param {{ restoreChrome?: boolean, deferNative?: boolean }} [opts]
+ *   restoreChrome:false when immediately restarting so the map does not flash.
+ *   deferNative:true restores chrome now and tears the session down after paint
+ *   so Done can show the map without waiting on AVCapture stopRunning.
  */
-export async function stopNativeCameraPreview() {
-  const plugin = CameraPreview || (await loadPlugin())
-  setNativeCameraChromeActive(false)
-  if (!plugin || !started) {
-    started = false
+export async function stopNativeCameraPreview(opts = {}) {
+  const restoreChrome = opts.restoreChrome !== false
+  const deferNative = !!opts.deferNative
+  const genAtCall = sessionGen
+
+  const stillCurrent = () => genAtCall === sessionGen
+
+  if (restoreChrome && stillCurrent()) {
+    setNativeCameraChromeActive(false)
+    void setNativeStatusBarHidden(false)
+  }
+
+  const runNativeStop = async () => {
+    const plugin = CameraPreview || (await loadPlugin())
+
+    // Never call native stop/restore after a newer start owns the session —
+    // plugin.stop() always paints the WebView black and will kill a live feed.
+    if (usedAppCamera && stillCurrent()) {
+      try {
+        await withTimeout(
+          AppCamera.stopPreview({ restoreOpaque: restoreChrome }),
+          5000,
+          'camera/stop-timeout',
+        )
+      } catch {
+        /* ignore */
+      }
+      if (stillCurrent()) {
+        usedAppCamera = false
+        started = false
+      }
+      return
+    }
+
+    if (plugin && stillCurrent()) {
+      try {
+        if (started) {
+          await withTimeout(plugin.stop(), 5000, 'camera/stop-timeout')
+        } else if (restoreChrome && typeof plugin.restoreOpaqueWebView === 'function') {
+          await withTimeout(plugin.restoreOpaqueWebView(), 3000, 'camera/restore-timeout')
+        } else if (restoreChrome) {
+          await withTimeout(plugin.stop(), 5000, 'camera/stop-timeout')
+        }
+      } catch {
+        /* ignore stop races / hangs */
+        if (restoreChrome && stillCurrent() && typeof plugin.restoreOpaqueWebView === 'function') {
+          try {
+            await plugin.restoreOpaqueWebView()
+          } catch {
+            /* ignore */
+          }
+        }
+      }
+    }
+    if (stillCurrent()) started = false
+  }
+
+  if (deferNative) {
+    window.setTimeout(() => { void runNativeStop() }, 0)
     return
   }
-  try {
-    await plugin.stop()
-  } catch {
-    /* ignore stop races */
-  } finally {
-    started = false
-  }
+  await runNativeStop()
 }
 
 export function isNativeCameraPreviewStarted() {
@@ -128,16 +305,27 @@ export function getNativeCameraFacing() {
  * @returns {Promise<string|null>} JPEG data URL
  */
 export async function captureNativeStill(opts = {}) {
-  const plugin = CameraPreview || (await loadPlugin())
-  if (!plugin || !started) return null
+  if (!started) return null
   const quality = Number.isFinite(opts.quality) ? opts.quality : 92
+  if (usedAppCamera) {
+    const result = await AppCamera.capture({ quality })
+    return toDataUrl(result?.value)
+  }
+  const plugin = CameraPreview || (await loadPlugin())
+  if (!plugin) return null
   const result = await plugin.capture({ quality })
   return toDataUrl(result?.value)
 }
 
 export async function flipNativeCamera() {
+  if (!started) return false
+  if (usedAppCamera) {
+    await AppCamera.flip()
+    activeFacing = activeFacing === 'rear' ? 'front' : 'rear'
+    return true
+  }
   const plugin = CameraPreview || (await loadPlugin())
-  if (!plugin || !started) return false
+  if (!plugin) return false
   await plugin.flip()
   activeFacing = activeFacing === 'rear' ? 'front' : 'rear'
   return true
@@ -147,10 +335,37 @@ export async function flipNativeCamera() {
  * @param {'off' | 'on' | 'auto' | 'torch'} mode
  */
 export async function setNativeFlashMode(mode) {
-  const plugin = CameraPreview || (await loadPlugin())
-  if (!plugin || !started) return false
+  if (!started) return false
   try {
+    if (usedAppCamera) {
+      await AppCamera.setFlashMode({ flashMode: mode })
+      return true
+    }
+    const plugin = CameraPreview || (await loadPlugin())
+    if (!plugin) return false
     await plugin.setFlashMode({ flashMode: mode })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Set optical/digital zoom factor (iOS patched setZoom; Android may no-op).
+ * @param {number} factor
+ */
+export async function setNativeZoom(factor) {
+  if (!started) return false
+  const value = Number(factor)
+  if (!Number.isFinite(value) || value < 1) return false
+  try {
+    if (usedAppCamera) {
+      await AppCamera.setZoom({ factor: value })
+      return true
+    }
+    const plugin = CameraPreview || (await loadPlugin())
+    if (!plugin) return false
+    await plugin.setZoom({ factor: value })
     return true
   } catch {
     return false
@@ -167,9 +382,15 @@ export async function resizeNativeCameraPreview() {
 /** Test helpers */
 export function __resetNativeCameraPreviewStateForTests() {
   started = false
+  usedAppCamera = false
   activeFacing = 'rear'
   CameraPreview = null
+  sessionGen = 0
   setNativeCameraChromeActive(false)
+}
+
+export function __getNativeCameraSessionGenForTests() {
+  return sessionGen
 }
 
 export function __setCameraPreviewPluginForTests(plugin) {

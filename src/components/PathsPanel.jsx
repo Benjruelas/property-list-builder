@@ -221,6 +221,12 @@ export function PathsPanel({
     setOpenMenuId(pathId)
   }
 
+  const handleSelectPath = (path) => {
+    if (renamingPathId === path.id) return
+    onCenterOnPath?.(path.id)
+    onClose?.() ?? onBack?.()
+  }
+
   const handleRenameSubmit = async (pathId) => {
     const trimmed = renameValue.trim()
     if (!trimmed) {
@@ -414,13 +420,11 @@ export function PathsPanel({
                       borderColor: pathColor,
                       backgroundColor: 'rgba(255, 255, 255, 0.08)',
                     } : undefined}
-                    onClick={() => {
-                      if (renamingPathId !== path.id && onCenterOnPath) onCenterOnPath(path.id)
-                    }}
+                    onClick={() => handleSelectPath(path)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()
-                        if (renamingPathId !== path.id && onCenterOnPath) onCenterOnPath(path.id)
+                        handleSelectPath(path)
                       }
                     }}
                   >

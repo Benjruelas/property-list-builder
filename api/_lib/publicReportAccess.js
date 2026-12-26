@@ -1,4 +1,4 @@
-import { findReportInviteByToken } from './reportInvites.js'
+import { findReportInviteByToken, deleteReportInvitesForReport } from './reportInvites.js'
 import { getPhotoReportById } from './reportStore.js'
 import { parseReportPreviewToken } from './previewToken.js'
 
@@ -25,7 +25,10 @@ export async function loadReportContext(token) {
 
   if (!error && invite) {
     const { report, index, all } = await getPhotoReportById(invite.reportId)
-    if (!report) return { error: 'Report not found', status: 404 }
+    if (!report) {
+      await deleteReportInvitesForReport(invite.reportId)
+      return { error: 'This report link is no longer valid', status: 410 }
+    }
     return { invite, report, index, all, error: null }
   }
 

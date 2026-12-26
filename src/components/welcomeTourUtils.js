@@ -32,6 +32,42 @@ export function stepUsesActionBar(step, isMobile, findTarget) {
  * and clip into the iOS status bar. Keep the tooltip top at or below the
  * spotlight top so the card lines up with the focus window.
  */
+/** Location/orientation card — only after sign-in, never on the login screen. */
+export function shouldShowLocationOnboarding({
+  currentUser,
+  permissionsReady,
+  bootSplashVisible,
+}) {
+  return Boolean(currentUser && !permissionsReady && !bootSplashVisible)
+}
+
+/** Notifications card — after location, before the welcome tour. */
+export function shouldShowNotificationOnboarding({
+  currentUser,
+  permissionsReady,
+  notificationsReady,
+  bootSplashVisible,
+}) {
+  return Boolean(currentUser && permissionsReady && !notificationsReady && !bootSplashVisible)
+}
+
+/** First-sign-in tour waits until splash + location + notifications are done. */
+export function shouldShowWelcomeTour({
+  currentUser,
+  permissionsReady,
+  notificationsReady,
+  tourCompleted,
+  bootSplashVisible,
+}) {
+  return Boolean(
+    currentUser
+    && permissionsReady
+    && notificationsReady
+    && !tourCompleted
+    && !bootSplashVisible
+  )
+}
+
 export function alignSideTooltipWithSpotlightTop({ top, spotlightTop, placedBeside }) {
   if (!placedBeside) return top
   if (!Number.isFinite(top) || !Number.isFinite(spotlightTop)) return top

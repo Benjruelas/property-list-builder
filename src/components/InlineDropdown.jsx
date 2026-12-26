@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 /**
  * Inline option picker — expands below trigger (no native select; safe inside transformed dialogs).
  *
- * @param {{ id: string, label?: string, title?: string }[]} options
+ * @param {{ id: string, label?: string, title?: string, color?: string }[]} options
  */
 export function InlineDropdown({
   value,
@@ -69,8 +69,19 @@ export function InlineDropdown({
             triggerClassName,
           )}
         >
-          <span className={cn('truncate min-w-0', !value && 'opacity-50')}>
-            {labelText}
+          <span className={cn('flex items-center gap-2 min-w-0', !value && 'opacity-50')}>
+            {selected?.color ? (
+              <span
+                className={cn(
+                  'inline-flex shrink-0 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border',
+                  selected.color,
+                )}
+              >
+                {labelText}
+              </span>
+            ) : (
+              <span className="truncate">{labelText}</span>
+            )}
           </span>
           <ChevronDown
             className={cn(
@@ -87,6 +98,7 @@ export function InlineDropdown({
             {list.map((opt) => {
               const optId = opt.id || ''
               const isSelected = value === optId
+              const text = optionLabel(opt)
               return (
                 <button
                   key={optId || '__empty__'}
@@ -103,7 +115,20 @@ export function InlineDropdown({
                   role="option"
                   aria-selected={isSelected}
                 >
-                  <span className="truncate">{optionLabel(opt)}</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    {opt.color ? (
+                      <span
+                        className={cn(
+                          'inline-flex shrink-0 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded border',
+                          opt.color,
+                        )}
+                      >
+                        {text}
+                      </span>
+                    ) : (
+                      <span className="truncate">{text}</span>
+                    )}
+                  </span>
                   {isSelected && <Check className="h-3.5 w-3.5 shrink-0" />}
                 </button>
               )

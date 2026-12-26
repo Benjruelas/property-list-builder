@@ -3,11 +3,14 @@ import {
   applyPinchScale,
   clampPan,
   clampScale,
+  formatZoomLabel,
   isZoomed,
   MAX_SCALE,
   MIN_SCALE,
   shouldAllowGallerySwipe,
+  stepZoomScale,
   touchDistance,
+  translateForPinch,
   wheelScaleDelta,
 } from '@/utils/zoomableImage'
 
@@ -67,6 +70,48 @@ describe('wheelScaleDelta', () => {
   it('zooms in on negative delta and out on positive delta', () => {
     expect(wheelScaleDelta(-1, 1)).toBeCloseTo(1.1)
     expect(wheelScaleDelta(1, 2)).toBeCloseTo(1.8)
+  })
+})
+
+describe('translateForPinch', () => {
+  it('keeps a point right of center under the fingers when zooming in', () => {
+    expect(translateForPinch({
+      startScale: 1,
+      nextScale: 2,
+      startTranslateX: 0,
+      startTranslateY: 0,
+      startOriginX: 50,
+      startOriginY: 0,
+    })).toEqual({ translateX: -50, translateY: 0 })
+  })
+
+  it('follows the pinch center as fingers move', () => {
+    const result = translateForPinch({
+      startScale: 1,
+      nextScale: 1,
+      startTranslateX: 0,
+      startTranslateY: 0,
+      startOriginX: 0,
+      startOriginY: 0,
+      currentOriginX: 20,
+      currentOriginY: -10,
+    })
+    expect(result).toEqual({ translateX: 20, translateY: -10 })
+  })
+})
+
+describe('stepZoomScale', () => {
+  it('steps in and out and clamps at the edges', () => {
+    expect(stepZoomScale(1, 1)).toBeCloseTo(1.25)
+    expect(stepZoomScale(1, -1)).toBe(MIN_SCALE)
+    expect(stepZoomScale(MAX_SCALE, 1)).toBe(MAX_SCALE)
+  })
+})
+
+describe('formatZoomLabel', () => {
+  it('formats whole and fractional zoom levels', () => {
+    expect(formatZoomLabel(1)).toBe('1×')
+    expect(formatZoomLabel(2.45)).toBe('2.5×')
   })
 })
 

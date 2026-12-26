@@ -1,8 +1,12 @@
 /**
  * Web Push subscription + local notification helpers.
+ * On Capacitor native, delegates to APNs/FCM via nativePush.js.
  */
 
-import { getApiBase } from './apiBase'
+import { getApiBase, isNativeApp } from './apiBase'
+import { beginNativePushPermissionRequest, subscribeToNativePush, unsubscribeNativePush } from './nativePush'
+
+export { beginNativePushPermissionRequest }
 
 const SW_SCRIPT_URL = '/sw.js'
 
@@ -42,7 +46,11 @@ export async function ensurePushServiceWorker() {
  * @param {() => Promise<string|null>} getToken
  * @returns {Promise<boolean>}
  */
-export async function subscribeToWebPush(getToken) {
+export async function subscribeToWebPush(getToken, pendingRequest) {
+  if (isNativeApp()) {
+    return subscribeToNativePush(getToken, pendingRequest)
+  }
+
   const vapid = import.meta.env.VITE_VAPID_PUBLIC_KEY
   if (!vapid || !('serviceWorker' in navigator) || !('PushManager' in window)) {
     return false
@@ -67,10 +75,20 @@ export async function subscribeToWebPush(getToken) {
   return res.ok
 }
 
+/** Alias used by Settings / NotificationPrompt / App. */
+export async function subscribeToPush(getToken) {
+  return subscribeToWebPush(getToken)
+}
+
 /**
  * @param {() => Promise<string|null>} getToken
  */
 export async function unsubscribeWebPush(getToken) {
+  if (isNativeApp()) {
+    await unsubscribeNativePush(getToken)
+    return
+  }
+
   const token = await getToken()
   if (!token) return
   try {
@@ -86,11 +104,31 @@ export async function unsubscribeWebPush(getToken) {
   }).catch(() => {})
 }
 
+export async function unsubscribeFromPush(getToken) {
+  return unsubscribeWebPush(getToken)
+}
+
 /**
- * Show a local notification (skip trace, deadlines) when permission granted.
+ * Whether this environment can request notification permission.
+ */
+export function canRequestPushPermission() {
+  if (isNativeApp()) return true
+  return typeof Notification !== 'undefined'
+}
+
+/**
+ * Show a local notification (e.g. task deadlines) when permission granted.
  */
 export async function showLocalNotification(title, options = {}) {
-  if (typeof window === 'undefined' || !('Notification' in window)) return
+  if (typeof window === 'undefined') return
+
+  if (isNativeApp()) {
+    // Native local notifications would need a separate plugin; skip when backgrounded.
+    // Foreground toasts already cover deadline UX in-app.
+    return
+  }
+
+  if (!('Notification' in window)) return
   if (Notification.permission !== 'granted') return
   try {
     const reg = await ensurePushServiceWorker()

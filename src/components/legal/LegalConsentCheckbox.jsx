@@ -31,8 +31,9 @@ function ConsentCopy({ variant }) {
   if (variant === 'quote') {
     return (
       <>
-        I accept this quote and the sender&apos;s terms above. My agreement is with the sender, not
-        KnockScout. See KnockScout&apos;s <PrivacyLink /> for how we process this response.
+        I accept this quote electronically and agree to the sender&apos;s terms above. My agreement
+        is with the sender, not KnockScout. KnockScout processes this response as described in the{' '}
+        <TermsLink /> and <PrivacyLink />.
       </>
     )
   }

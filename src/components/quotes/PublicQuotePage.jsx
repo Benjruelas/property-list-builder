@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from 'react'
-import { CheckCircle2, AlertCircle, CreditCard } from 'lucide-react'
+import { CheckCircle2, AlertCircle, CreditCard, X } from 'lucide-react'
 import { fetchPublicQuote, respondToPublicQuote, createQuoteCheckout } from '../../utils/quotes'
+import { useAuth } from '@/contexts/AuthContext'
 import { computeQuoteTotals, formatQuoteMoney } from '../../utils/quoteMath'
 import { PublicFormBrandBar } from '../forms/PublicFormBrand'
 import { PublicPdfDownload } from '../shared/PublicPdfDownload'
@@ -10,14 +11,40 @@ import { GoogleReviewsBlock } from '../shared/GoogleReviewsBlock'
 import { cn } from '@/lib/utils'
 import { PublicOwnerPreviewBackBar } from '../shared/PublicOwnerPreviewBackBar'
 import { shouldShowOwnerPreviewBack } from '@/utils/clientPreview'
-import { AppLoadingScreen } from '../AppLoadingScreen'
-import { APP_LOADING_MESSAGES } from '@/config/appLoadingMessages'
+import { preparePublicDocumentShell, restoreAppDocumentShell } from '@/utils/publicDocumentShell'
+import { PublicDocumentLoading } from '../shared/PublicDocumentLoading'
 import { LegalConsentCheckbox } from '../legal/LegalConsentCheckbox'
 import { LegalFooterLinks } from '../legal/LegalFooterLinks'
 import { buildLegalConsentPayload } from '../../legal/legalMeta'
 import { showToast } from '../ui/toast'
 
-export function PublicQuotePage({ token }) {
+function EmbeddedQuoteBar({ onClose, branding }) {
+  const company = String(branding?.businessName || '').trim()
+  const logo = branding?.logoBase64
+  return (
+    <div className="public-report-app-bar">
+      <button
+        type="button"
+        onClick={onClose}
+        className="public-report-app-bar__close"
+      >
+        <X className="h-4 w-4" aria-hidden />
+        Close
+      </button>
+      {logo || company ? (
+        <div className="public-report-app-bar__brand">
+          {logo ? <img src={logo} alt="" className="public-report-app-bar__logo" /> : null}
+          {company ? <span className="public-report-app-bar__name">{company}</span> : null}
+        </div>
+      ) : (
+        <img src="/emblem-blue.png" alt="" className="public-report-app-bar__mark" />
+      )}
+    </div>
+  )
+}
+
+export function PublicQuotePage({ token, onClose }) {
+  const { getToken } = useAuth()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [data, setData] = useState(null)
@@ -33,7 +60,7 @@ export function PublicQuotePage({ token }) {
     setLoading(true)
     setError(null)
     try {
-      const d = await fetchPublicQuote(token)
+      const d = await fetchPublicQuote(token, { getToken })
       setData(d)
       if (d.acceptedLineIds && d.optionalLineIds?.length) {
         setSelectedOptionalIds(d.acceptedLineIds.filter((id) => d.optionalLineIds.includes(id)))
@@ -46,6 +73,17 @@ export function PublicQuotePage({ token }) {
       setLoading(false)
     }
   }
+
+  const embedded = Boolean(onClose)
+
+  useEffect(() => {
+    if (embedded) {
+      restoreAppDocumentShell()
+      return () => restoreAppDocumentShell()
+    }
+    preparePublicDocumentShell()
+    return undefined
+  }, [embedded])
 
   useEffect(() => {
     reload()
@@ -63,14 +101,15 @@ export function PublicQuotePage({ token }) {
   }, [data, selectedOptionalIds])
 
   const isPreview = !!data?.preview
-  const showOwnerBack = shouldShowOwnerPreviewBack({ preview: isPreview })
+  const showOwnerBack = !embedded && shouldShowOwnerPreviewBack({ preview: isPreview })
+  const ownerOverlay = embedded
 
   const isRespondableStatus = useMemo(() => {
     if (!data) return false
     return !['accepted', 'declined', 'paid', 'change_requested'].includes(data.status)
   }, [data])
 
-  const canRespond = isRespondableStatus && !isPreview
+  const canRespond = isRespondableStatus && !isPreview && !ownerOverlay
 
   const showPayButton =
     data?.status === 'accepted' && data?.paymentEnabled && data?.status !== 'paid' && data?.stripeConfigured
@@ -116,12 +155,16 @@ export function PublicQuotePage({ token }) {
     }
   }
 
-  const pageClass = cn('public-form-page flex flex-col h-[100dvh] overflow-hidden bg-gray-100 text-gray-900')
+  const pageClass = cn(
+    'public-form-page flex flex-col h-[100dvh] overflow-hidden bg-gray-100 text-gray-900',
+    embedded && 'public-form-page--embedded',
+  )
   const displayTotal = liveTotals?.total ?? data?.total ?? 0
   const optionalIds = new Set(data?.optionalLineIds || [])
   const branding = data?.branding
+  const closeBar = embedded ? <EmbeddedQuoteBar onClose={onClose} branding={branding} /> : null
 
-  const brandChrome = branding ? (
+  const brandChrome = embedded ? null : branding ? (
     <QuoteBrandHeader
       variant="public"
       className="quote-brand-header--page"
@@ -135,13 +178,22 @@ export function PublicQuotePage({ token }) {
   )
 
   if (loading) {
-    return <AppLoadingScreen active message={APP_LOADING_MESSAGES.quote} />
+    if (embedded) {
+      return (
+        <div className={pageClass}>
+          {closeBar}
+          <PublicDocumentLoading />
+        </div>
+      )
+    }
+    return <PublicDocumentLoading />
   }
 
   if (error && !data) {
     return (
       <div className={pageClass}>
-        <PublicFormBrandBar className="public-form-brand-bar--page" />
+        {closeBar}
+        {embedded ? null : <PublicFormBrandBar className="public-form-brand-bar--page" />}
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
           <AlertCircle className="h-10 w-10 text-red-500 mb-3" />
           <h1 className="text-lg font-semibold mb-2">Quote unavailable</h1>
@@ -154,6 +206,7 @@ export function PublicQuotePage({ token }) {
   if (data?.status === 'paid' || paymentParam === 'success') {
     return (
       <div className={pageClass}>
+        {closeBar}
         {showOwnerBack ? <PublicOwnerPreviewBackBar /> : null}
         {brandChrome}
         <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
@@ -172,9 +225,18 @@ export function PublicQuotePage({ token }) {
 
   return (
     <div className={pageClass}>
+      {closeBar}
       {showOwnerBack ? <PublicOwnerPreviewBackBar /> : null}
       {brandChrome}
       <div className="flex-1 min-h-0 overflow-y-auto px-4 py-6 max-w-lg mx-auto w-full">
+        {ownerOverlay && (
+          <div
+            className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm text-blue-950"
+            role="status"
+          >
+            Client view — this is the same quote your recipient sees. Response buttons stay disabled here.
+          </div>
+        )}
         {isPreview && (
           <div
             className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-sm text-amber-950"
@@ -301,13 +363,13 @@ export function PublicQuotePage({ token }) {
             <textarea
               className={cn(
                 'w-full min-h-[80px] border border-gray-300 rounded-lg px-3 py-2 text-sm',
-                isPreview && 'bg-gray-50 text-gray-500 cursor-not-allowed'
+                (isPreview || ownerOverlay) && 'bg-gray-50 text-gray-500 cursor-not-allowed'
               )}
               placeholder="Optional message…"
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              readOnly={isPreview}
-              tabIndex={isPreview ? -1 : undefined}
+              readOnly={isPreview || ownerOverlay}
+              tabIndex={isPreview || ownerOverlay ? -1 : undefined}
             />
             {canRespond && (
               <LegalConsentCheckbox
@@ -315,12 +377,12 @@ export function PublicQuotePage({ token }) {
                 variant="quote"
                 checked={legalAccepted}
                 onChange={setLegalAccepted}
-                disabled={submitting || isPreview}
+                disabled={submitting || isPreview || ownerOverlay}
                 className="mb-1"
               />
             )}
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              <div className={cn('relative', isPreview && 'pointer-events-none')}>
+              <div className={cn('relative', (isPreview || ownerOverlay) && 'pointer-events-none')}>
                 <button
                   type="button"
                   disabled={submitting || !legalAccepted}
@@ -329,11 +391,11 @@ export function PublicQuotePage({ token }) {
                 >
                   Accept {formatQuoteMoney(displayTotal)}
                 </button>
-                {isPreview && (
+                {(isPreview || ownerOverlay) && (
                   <span className="absolute inset-0 rounded-lg bg-gray-500/45 pointer-events-none" aria-hidden />
                 )}
               </div>
-              <div className={cn('relative', isPreview && 'pointer-events-none')}>
+              <div className={cn('relative', (isPreview || ownerOverlay) && 'pointer-events-none')}>
                 <button
                   type="button"
                   disabled={submitting}
@@ -342,11 +404,11 @@ export function PublicQuotePage({ token }) {
                 >
                   Request changes
                 </button>
-                {isPreview && (
+                {(isPreview || ownerOverlay) && (
                   <span className="absolute inset-0 rounded-lg bg-gray-500/45 pointer-events-none" aria-hidden />
                 )}
               </div>
-              <div className={cn('relative', isPreview && 'pointer-events-none')}>
+              <div className={cn('relative', (isPreview || ownerOverlay) && 'pointer-events-none')}>
                 <button
                   type="button"
                   disabled={submitting}
@@ -355,7 +417,7 @@ export function PublicQuotePage({ token }) {
                 >
                   Decline
                 </button>
-                {isPreview && (
+                {(isPreview || ownerOverlay) && (
                   <span className="absolute inset-0 rounded-lg bg-gray-500/45 pointer-events-none" aria-hidden />
                 )}
               </div>
@@ -364,7 +426,7 @@ export function PublicQuotePage({ token }) {
         )}
 
         {showPayButton && (
-          <div className={cn('relative', isPreview && 'pointer-events-none')}>
+          <div className={cn('relative', (isPreview || ownerOverlay) && 'pointer-events-none')}>
             <button
               type="button"
               disabled={submitting}
@@ -374,7 +436,7 @@ export function PublicQuotePage({ token }) {
               <CreditCard className="h-5 w-5" />
               Pay {formatQuoteMoney(data.total ?? displayTotal)}
             </button>
-            {isPreview && (
+            {(isPreview || ownerOverlay) && (
               <span className="absolute inset-0 rounded-lg bg-gray-500/45 pointer-events-none" aria-hidden />
             )}
           </div>

@@ -2,10 +2,55 @@
  * Short public URLs for client-facing quote, report, and resource share links.
  */
 
+export const DEFAULT_PUBLIC_WEB_ORIGIN = 'https://knockscout.app'
+
+function readViteEnv(name) {
+  try {
+    return String(import.meta.env?.[name] || '').trim()
+  } catch {
+    return ''
+  }
+}
+
+/** True for https origins that a client can open in Safari (not Capacitor / localhost). */
+export function isUsablePublicOrigin(origin) {
+  try {
+    const url = new URL(String(origin || ''))
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+    const host = url.hostname.toLowerCase()
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function getPublicWebOrigin() {
+  const envOrigin = readViteEnv('VITE_APP_ORIGIN').replace(/\/$/, '')
+  if (isUsablePublicOrigin(envOrigin)) return envOrigin
+
+  const api = readViteEnv('VITE_API_URL')
+  if (api) {
+    try {
+      const apiUrl = new URL(api)
+      const derived = `${apiUrl.protocol}//${apiUrl.host}`
+      if (isUsablePublicOrigin(derived)) return derived
+    } catch {
+      /* ignore invalid VITE_API_URL */
+    }
+  }
+
+  if (typeof window !== 'undefined' && isUsablePublicOrigin(window.location.origin)) {
+    return window.location.origin
+  }
+
+  return DEFAULT_PUBLIC_WEB_ORIGIN
+}
+
 export function normalizePublicOrigin(origin) {
-  if (origin) return String(origin).replace(/\/$/, '')
-  if (typeof window !== 'undefined') return window.location.origin
-  return ''
+  const candidate = String(origin || '').replace(/\/$/, '')
+  if (isUsablePublicOrigin(candidate)) return candidate
+  return getPublicWebOrigin()
 }
 
 export function encodePublicLinkToken(token) {
@@ -25,6 +70,11 @@ export function buildReportPublicUrl(token, origin) {
 export function buildResourceSharePublicUrl(token, origin) {
   const base = normalizePublicOrigin(origin)
   return `${base}/s/${encodePublicLinkToken(token)}`
+}
+
+export function parseQuoteTokenFromPublicUrl(url) {
+  const match = String(url || '').match(/\/q\/([^/?#]+)/)
+  return match ? decodeURIComponent(match[1]) : ''
 }
 
 export function parseReportTokenFromPublicUrl(url) {

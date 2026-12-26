@@ -79,4 +79,44 @@ describe('buildLabelGeoJSON', () => {
     expect(after.features[1].properties._oo).toBe(1)
     expect(labelGeoJSONKey(after)).not.toBe(labelGeoJSONKey(before))
   })
+
+  it('omits house number and OO icon for lead parcels', () => {
+    const other = {
+      properties: {
+        lrid: 'abc-2',
+        parceladdr: '456 OAK ST',
+        centroidx: -97.2,
+        centroidy: 32.74,
+      },
+    }
+    const leadIds = new Set(['abc-1'])
+    const geo = buildLabelGeoJSON([feature, other], new Map(), leadIds)
+    expect(geo.features).toHaveLength(1)
+    expect(geo.features[0].properties._lrid).toBe('abc-2')
+    expect(geo.features[0].properties._label).toBe('456')
+  })
+
+  it('matches lead parcels by parcelid as well as lrid', () => {
+    const withParcelId = {
+      properties: {
+        lrid: 'lr-x',
+        parcelid: 'pid-9',
+        parceladdr: '789 ELM ST',
+        centroidx: -97.3,
+        centroidy: 32.75,
+      },
+    }
+    const geo = buildLabelGeoJSON([withParcelId], new Map(), new Set(['pid-9']))
+    expect(geo.features).toHaveLength(0)
+  })
+
+  it('omits labels whose centroid sits on a lead icon point', () => {
+    const geo = buildLabelGeoJSON(
+      [feature],
+      new Map(),
+      null,
+      [[-97.1, 32.73]],
+    )
+    expect(geo.features).toHaveLength(0)
+  })
 })

@@ -24,7 +24,7 @@ export function CustomFieldsEditor({
 
   return (
     <div className={cn('space-y-3', className)}>
-      <p className="text-xs font-medium text-white/50 uppercase tracking-wide">Custom fields</p>
+      <p className="lead-detail-section-title">Custom fields</p>
       {fields.map((field) => {
         const value = values?.[field.id] ?? ''
         const label = field.label || field.id

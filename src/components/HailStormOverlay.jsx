@@ -1,6 +1,14 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { Source, Layer, Marker as MapMarker, useMap } from 'react-map-gl/maplibre'
-import { ChevronLeft, ChevronRight, CloudRain, Home, Loader2, X } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Home,
+  Loader2,
+  X,
+} from 'lucide-react'
 import { formatEventTimeLocal, IEM_RADAR_TILE_MAXZOOM, radarDisplayName } from '../utils/nexradOverlay'
 
 /** Parcel + hail report pins while viewing storm radar. */
@@ -50,6 +58,61 @@ export function HailStormMapMarkers({ parcel, event, address }) {
 }
 
 const RADAR_LAYER_ID = 'hail-storm-radar-layer'
+const BASEMAP_LAYER_IDS = ['basemap-layer', 'carto-labels-layer']
+
+/**
+ * Light basemap polish while storm radar is up — keep streets/terrain readable.
+ */
+export function HailStormBasemapDim({ active }) {
+  const maps = useMap()
+  const mapRef = maps?.current
+
+  useEffect(() => {
+    const map = mapRef?.getMap?.() ?? mapRef
+    if (!map) return undefined
+
+    const apply = () => {
+      for (const id of BASEMAP_LAYER_IDS) {
+        if (!map.getLayer(id)) continue
+        try {
+          if (id === 'basemap-layer') {
+            map.setPaintProperty(id, 'raster-opacity', active ? 0.95 : 1)
+            map.setPaintProperty(id, 'raster-saturation', active ? -0.08 : 0)
+            map.setPaintProperty(id, 'raster-brightness-min', 0)
+            map.setPaintProperty(id, 'raster-brightness-max', active ? 0.98 : 1)
+            map.setPaintProperty(id, 'raster-contrast', 0)
+          } else {
+            map.setPaintProperty(id, 'raster-opacity', active ? 0.95 : 1)
+          }
+        } catch {
+          /* layer paint not ready */
+        }
+      }
+    }
+
+    apply()
+    map.on('styledata', apply)
+    return () => {
+      map.off('styledata', apply)
+      for (const id of BASEMAP_LAYER_IDS) {
+        if (!map.getLayer(id)) continue
+        try {
+          map.setPaintProperty(id, 'raster-opacity', 1)
+          if (id === 'basemap-layer') {
+            map.setPaintProperty(id, 'raster-saturation', 0)
+            map.setPaintProperty(id, 'raster-brightness-min', 0)
+            map.setPaintProperty(id, 'raster-brightness-max', 1)
+            map.setPaintProperty(id, 'raster-contrast', 0)
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }, [mapRef, active])
+
+  return null
+}
 
 export function HailStormOverlay({ tileUrl }) {
   const maps = useMap()
@@ -91,7 +154,15 @@ export function HailStormOverlay({ tileUrl }) {
       <Layer
         id={RADAR_LAYER_ID}
         type="raster"
-        paint={{ 'raster-opacity': 0.78, 'raster-fade-duration': 0 }}
+        paint={{
+          // More transparent storm colors so streets/terrain stay readable.
+          'raster-opacity': 0.55,
+          'raster-fade-duration': 0,
+          'raster-contrast': 0.05,
+          'raster-saturation': 0.12,
+          'raster-brightness-min': 0,
+          'raster-brightness-max': 1,
+        }}
       />
     </Source>
   )
@@ -134,6 +205,19 @@ function formatStormTitleDate(dateStr) {
   })
 }
 
+/** Compact date for the collapsed single-line summary. */
+function formatStormDateCompact(dateStr) {
+  if (!dateStr) return null
+  const [y, m, d] = String(dateStr).split('-').map(Number)
+  if (!y || !m || !d) return dateStr
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+
 function StormDetailField({ label, value, highlight }) {
   return (
     <div className="hail-storm-detail-field">
@@ -145,12 +229,27 @@ function StormDetailField({ label, value, highlight }) {
   )
 }
 
+function buildCollapsedSummary(event) {
+  const parts = []
+  const date = formatStormDateCompact(event?.date)
+  if (date) parts.push(date)
+  if (event?.hail_size_inches) parts.push(`${event.hail_size_inches}"`)
+  if (event?.distance_mi != null) parts.push(`${event.distance_mi} mi`)
+  return parts.join(' · ')
+}
+
 /** Storm map controls — docked above the mobile action bar. */
 export function HailStormDismissPill({
   event,
   onDismiss,
   timeline,
 }) {
+  const [infoCollapsed, setInfoCollapsed] = useState(false)
+
+  useEffect(() => {
+    setInfoCollapsed(false)
+  }, [event?.date, event?.lat, event?.lng, event?.time_utc])
+
   if (!event) return null
 
   const {
@@ -177,10 +276,11 @@ export function HailStormDismissPill({
   const reportIdx = frames.findIndex((f) => f.offsetHours === 0)
   const reportMarkerPct =
     reportIdx >= 0 && frameCount > 1 ? timelineProgress(reportIdx, frameCount) : null
+  const collapsedSummary = buildCollapsedSummary(event)
 
   return (
     <div className="hail-storm-panel-wrap" aria-label="Hail storm map controls">
-      <div className="hail-storm-panel">
+      <div className={`hail-storm-panel${infoCollapsed ? ' hail-storm-panel--collapsed' : ''}`}>
         <header className="hail-storm-panel-header">
           <button
             type="button"
@@ -191,31 +291,54 @@ export function HailStormDismissPill({
           >
             <X className="h-5 w-5" aria-hidden />
           </button>
-          <div className="hail-storm-panel-title-wrap">
-            <p className="hail-storm-panel-title">{formatStormTitleDate(event.date)}</p>
-            <p className="hail-storm-panel-subtitle">
-              {timeLabel ? `Report ${timeLabel}` : 'NEXRAD radar replay'}
-              {radarOk && siteLabel ? ` · ${siteLabel}` : ''}
+
+          {infoCollapsed ? (
+            <p className="hail-storm-collapsed-summary" title={collapsedSummary}>
+              {collapsedSummary || formatStormTitleDate(event.date)}
             </p>
-          </div>
-          <span className="hail-storm-panel-badge" aria-hidden>
-            <CloudRain className="h-5 w-5" />
-          </span>
+          ) : (
+            <div className="hail-storm-panel-title-wrap">
+              <p className="hail-storm-panel-title">{formatStormTitleDate(event.date)}</p>
+              <p className="hail-storm-panel-subtitle">
+                {timeLabel ? `Report ${timeLabel}` : 'NEXRAD radar replay'}
+                {radarOk && siteLabel ? ` · ${siteLabel}` : ''}
+              </p>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="hail-storm-collapse-btn"
+            onClick={() => setInfoCollapsed((v) => !v)}
+            aria-expanded={!infoCollapsed}
+            aria-controls="hail-storm-info-body"
+            title={infoCollapsed ? 'Expand storm details' : 'Collapse storm details'}
+            aria-label={infoCollapsed ? 'Expand storm details' : 'Collapse storm details'}
+          >
+            {infoCollapsed ? (
+              <ChevronUp className="h-5 w-5" aria-hidden />
+            ) : (
+              <ChevronDown className="h-5 w-5" aria-hidden />
+            )}
+          </button>
         </header>
 
-        <div className="hail-storm-details hail-storm-details--row">
-          <StormDetailField
-            label="Distance"
-            value={event.distance_mi != null ? `${event.distance_mi} mi` : null}
-          />
-          <StormDetailField
-            label="Hail Size"
-            value={event.hail_size_inches ? `${event.hail_size_inches}"` : null}
-            highlight
-          />
-        </div>
-
-        {radarOk ? <StormRadarLegend /> : null}
+        {!infoCollapsed ? (
+          <div id="hail-storm-info-body" className="hail-storm-info-body">
+            <div className="hail-storm-details hail-storm-details--row">
+              <StormDetailField
+                label="Distance"
+                value={event.distance_mi != null ? `${event.distance_mi} mi` : null}
+              />
+              <StormDetailField
+                label="Hail Size"
+                value={event.hail_size_inches ? `${event.hail_size_inches}"` : null}
+                highlight
+              />
+            </div>
+            {radarOk ? <StormRadarLegend /> : null}
+          </div>
+        ) : null}
 
         {radarOk && canStep ? (
           <div className="hail-storm-panel-radar">

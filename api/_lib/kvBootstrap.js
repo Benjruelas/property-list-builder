@@ -6,13 +6,6 @@
 let kv = null
 let kvAvailable = false
 
-function attachRedisSafety(client) {
-  client.on('error', (err) => {
-    console.warn('[kv] Redis error:', err?.message || err)
-    kvAvailable = false
-  })
-}
-
 if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
   try {
     const kvModule = await import('@vercel/kv')
@@ -24,19 +17,11 @@ if (process.env.KV_REST_API_URL && process.env.KV_REST_API_TOKEN) {
   }
 } else if (process.env.REDIS_URL) {
   try {
-    const { createClient } = await import('redis')
-    kv = createClient({
-      url: process.env.REDIS_URL,
-      socket: {
-        connectTimeout: 8000,
-        reconnectStrategy: (retries) => {
-          if (retries > 5) return new Error('Redis reconnect limit')
-          return Math.min(retries * 300, 3000)
-        },
-      },
+    const { connectRedisClient } = await import('./redisClient.js')
+    kv = await connectRedisClient('kv')
+    kv.on('error', () => {
+      kvAvailable = false
     })
-    attachRedisSafety(kv)
-    await kv.connect()
     kvAvailable = true
   } catch (e) {
     console.warn('[kv] Redis connect failed:', e?.message || e)

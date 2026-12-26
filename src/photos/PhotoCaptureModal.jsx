@@ -1,14 +1,34 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { createPortal } from 'react-dom'
-import { Loader2, ChevronLeft, RotateCw, Zap, ZapOff, Image as ImageIcon, Camera } from 'lucide-react'
-import { sumPhotoBytes, LEAD_STORAGE_LIMIT_BYTES, DEAL_STORAGE_LIMIT_BYTES, getCurrentPosition } from '@/photos/photosClient'
+import { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react'
+import { createPortal, flushSync } from 'react-dom'
+import { Loader2, ChevronLeft, RotateCw, Zap, ZapOff, Image as ImageIcon, Camera, Check } from 'lucide-react'
+import {
+  sumPhotoBytes,
+  LEAD_STORAGE_LIMIT_BYTES,
+  DEAL_STORAGE_LIMIT_BYTES,
+  getCurrentPosition,
+  deletePhoto,
+  fetchPhotoPreviewBlob,
+  invalidatePhotoBlobCache,
+  savePhotoCaption,
+} from '@/photos/photosClient'
 import { usePhotoUpload, useEntityUploadJobs } from './PhotoUploadProvider'
+import { updatePhotoInList } from './annotationSave'
+import { stripClientPhotoFields } from '@/utils/photoDisplay'
+import { bindSessionItemsToPhotos, sessionPhotoFromItem } from './bindSessionPhotos'
+
+const PhotoAnnotator = lazy(() =>
+  import('../components/photos/PhotoAnnotator').then((m) => ({ default: m.PhotoAnnotator })),
+)
+const DealPhotoAnnotator = lazy(() =>
+  import('../components/photos/DealPhotoAnnotator').then((m) => ({ default: m.DealPhotoAnnotator })),
+)
 import { draftSessionId, entityKey } from './entityRef'
 import { getBlobs } from './photoStoreIdb'
+import { isBlobLike, isPreviewUrl } from './previewLoadResult'
 import { VISIBILITY } from '@/utils/access'
 import { getTeamForMembership } from '@/utils/profile'
 import { showToast } from '../components/ui/toast'
-import { createLead, findLeadByParcelId, formatLeadAddress, loadLocalLeads } from '@/utils/leads'
+import { createLead, displayLeadName, findLeadByParcelId, formatLeadAddress, loadLocalLeads } from '@/utils/leads'
 import { FilePreviewOverlay } from '../components/ui/FilePreviewOverlay'
 import { cn } from '@/lib/utils'
 import { getModalPortalContainer } from '@/utils/modalPortal'
@@ -21,8 +41,20 @@ import {
   captureNativeStill,
   flipNativeCamera,
   setNativeFlashMode,
-  isNativeCameraPreviewStarted,
+  setNativeZoom,
+  setNativeCameraHolePunch,
 } from './nativeCameraPreview'
+import {
+  beginNativeCameraPermissionRequest,
+  resolveNativeCameraPermission,
+} from './nativeCameraPermission'
+import {
+  beginNativePhotoLibraryPermissionRequest,
+  isNativePhotoLibraryAvailable,
+  listNativePhotoLibrary,
+  loadNativePhotoLibraryAsset,
+  resolveNativePhotoLibraryPermission,
+} from './nativePhotoLibrary'
 
 function canUseWebCamera() {
   return typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
@@ -149,8 +181,9 @@ async function captureStillFromTrack(stream) {
   }
 }
 
-const ZOOM_PRESETS = [0.5, 1, 3]
-const MAX_ZOOM = 5
+const ZOOM_PRESETS = [0.5, 1, 2, 4]
+const MAX_ZOOM = 6
+const ZOOM_BUTTON_FACTOR = 1.25
 
 function touchDistance(t1, t2) {
   const dx = t1.clientX - t2.clientX
@@ -191,6 +224,9 @@ async function applyTrackZoom(stream, zoom) {
 function displayScaleForZoom(zoomFactor) {
   return Math.max(1, zoomFactor)
 }
+
+/** Two-blade shutter close + open. Keep in sync with `.photo-mode-lens` CSS. */
+export const LENS_CLOSE_MS = 320
 
 function nearestPresetLabel(zoomFactor) {
   let best = ZOOM_PRESETS[1]
@@ -237,6 +273,16 @@ function clearWebCameraCoverSize() {
   document.documentElement.style.removeProperty(PHOTO_CAMERA_COVER_VAR)
 }
 
+/** Hide photo-mode chrome in this click so the map can paint before React/native teardown. */
+function hidePhotoModeDom() {
+  if (typeof document === 'undefined') return
+  document.querySelectorAll(
+    '.photo-mode-overlay, .photo-add-popover-layer, .photo-viewer-overlay, .file-preview-overlay',
+  ).forEach((el) => {
+    el.style.display = 'none'
+  })
+}
+
 function PhotoCaptureModalInner({
   open,
   entityType = 'lead',
@@ -255,8 +301,10 @@ function PhotoCaptureModalInner({
   existingLeads = [],
   /** Skip the Upload/Camera chooser and jump straight into the camera (Quick Photo Mode). */
   autoOpenCamera = false,
+  /** Permission request started from the same tap that opened Photo Mode. */
+  cameraPermissionPromise = null,
 }) {
-  const { enqueueCapture, reassignDraftJobs } = usePhotoUpload()
+  const { enqueueCapture, reassignDraftJobs, getCachedBlobs } = usePhotoUpload()
   const videoRef = useRef(null)
   const streamRef = useRef(null)
   const libraryInputRef = useRef(null)
@@ -267,24 +315,40 @@ function PhotoCaptureModalInner({
   const galleryLongPressRef = useRef(null)
   const pinchRef = useRef({ active: false, startDist: 0, startZoom: 1 })
   const zoomFactorRef = useRef(1)
+  const viewportRef = useRef(null)
   const useNativePreviewRef = useRef(false)
   const flashEnabledRef = useRef(false)
   const startCameraRef = useRef(null)
+  const startGenRef = useRef(0)
+  const cameraReadyRef = useRef(false)
+  const cameraStartingRef = useRef(false)
+  const exitingRef = useRef(false)
 
   const [mode, setMode] = useState('chooser')
+  const [exiting, setExiting] = useState(false)
   const [sessionItems, setSessionItems] = useState([])
   const [flash, setFlash] = useState(false)
+  const [lensClose, setLensClose] = useState(false)
+  const lensCloseTimerRef = useRef(null)
   const [promotingLead, setPromotingLead] = useState(false)
   const [cameraReady, setCameraReady] = useState(false)
   const [useCamera, setUseCamera] = useState(false)
   const [useNativePreview, setUseNativePreview] = useState(false)
   const [cameraStarting, setCameraStarting] = useState(false)
   const [viewerIndex, setViewerIndex] = useState(null)
+  const [annotating, setAnnotating] = useState(null)
+  const knownPhotoIdsRef = useRef(new Set())
   const [facingMode, setFacingMode] = useState('environment')
   const [flashEnabled, setFlashEnabled] = useState(false)
   const [zoomFactor, setZoomFactor] = useState(1)
   const [pinching, setPinching] = useState(false)
   const [trackZoomRange, setTrackZoomRange] = useState(null)
+  const [libraryLoading, setLibraryLoading] = useState(false)
+  const [libraryItems, setLibraryItems] = useState([])
+  const [librarySelected, setLibrarySelected] = useState(() => new Set())
+  const [libraryError, setLibraryError] = useState(null)
+  const [libraryAdding, setLibraryAdding] = useState(false)
+  const libraryGenRef = useRef(0)
 
   const minZoom = trackZoomRange?.min ?? 1
   const maxZoom = Math.max(MAX_ZOOM, trackZoomRange?.max ?? MAX_ZOOM)
@@ -303,10 +367,10 @@ function PhotoCaptureModalInner({
 
   const setZoom = useCallback((next, range = trackZoomRange) => {
     if (useNativePreviewRef.current) {
-      // Native pinch zoom is handled by the camera-preview plugin (enableZoom).
       const clamped = clampZoom(next, 1, MAX_ZOOM)
       zoomFactorRef.current = clamped
       setZoomFactor(clamped)
+      void setNativeZoom(clamped)
       return
     }
     const lo = range?.min ?? 1
@@ -351,6 +415,7 @@ function PhotoCaptureModalInner({
 
   const activeTeam = getTeamForMembership(teams, teamMembership) || teams?.[0] || null
 
+  if (entity?.id) savedLeadRef.current = entity
   const resolvedEntity = savedLeadRef.current?.id ? savedLeadRef.current : entity
   const isLead = entityType === 'lead'
   const isDraft = isLead && !resolvedEntity?.id
@@ -381,28 +446,45 @@ function PhotoCaptureModalInner({
     [entityUploadJobs],
   )
 
-  const stopCamera = useCallback(() => {
+  const stopCamera = useCallback((opts = {}) => {
+    startGenRef.current += 1
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop())
       streamRef.current = null
     }
     if (videoRef.current) videoRef.current.srcObject = null
-    if (useNativePreviewRef.current || isNativeCameraPreviewStarted()) {
-      void stopNativeCameraPreview()
-    }
+    // Always clear hole-punch + restore opaque WebView — do not gate on refs.
+    // A failed/partial start can leave the shell transparent with #root hidden.
+    setNativeCameraHolePunch(false)
+    void stopNativeCameraPreview({
+      restoreChrome: true,
+      deferNative: !!opts.deferNative,
+    })
     useNativePreviewRef.current = false
+    cameraReadyRef.current = false
+    cameraStartingRef.current = false
+    if (lensCloseTimerRef.current) {
+      window.clearTimeout(lensCloseTimerRef.current)
+      lensCloseTimerRef.current = null
+    }
+    clearWebCameraCoverSize()
+    // Skip React camera-state updates when the overlay is already leaving —
+    // those commits paint a black "not ready" frame before unmount.
+    if (opts.silent || exitingRef.current) return
     setUseNativePreview(false)
     setCameraReady(false)
     setCameraStarting(false)
     setUseCamera(false)
-    clearWebCameraCoverSize()
+    setLensClose(false)
   }, [])
 
   const showLibraryFallback = useCallback((message) => {
     setUseCamera(false)
+    cameraStartingRef.current = false
     setCameraStarting(false)
     setUseNativePreview(false)
     useNativePreviewRef.current = false
+    setNativeCameraHolePunch(false)
     clearWebCameraCoverSize()
     if (!cameraFallbackNotifiedRef.current) {
       cameraFallbackNotifiedRef.current = true
@@ -436,18 +518,41 @@ function PhotoCaptureModalInner({
     if (range) void applyTrackZoom(stream, 1)
     setUseNativePreview(false)
     useNativePreviewRef.current = false
+    cameraReadyRef.current = true
+    cameraStartingRef.current = false
     setCameraReady(true)
     setCameraStarting(false)
     photoLog('capture.camera', 'Web camera ready', { trackZoom: range })
   }, [showLibraryFallback])
 
-  const startCamera = useCallback(async (facing = facingMode) => {
+  const startCamera = useCallback(async (facing = facingMode, options = {}) => {
     if (!canUseCamera()) {
       showLibraryFallback('Camera not supported here — use Upload photos instead')
       return
     }
-    stopCamera()
+
+    // Kick off the iOS permission sheet in this call stack when possible.
+    // Awaiting anything before requestAccess can suppress the system prompt.
+    const permissionPromise = options.alreadyGranted
+      ? Promise.resolve('granted')
+      : (options.permissionPromise
+        || (isNativeCameraPreviewAvailable()
+          ? beginNativeCameraPermissionRequest()
+          : null))
+
+    // Soft-reset only. Do NOT call stopCamera() here — that fire-and-forgets
+    // plugin.stop()/restoreOpaqueWebView, which finishes after Allow and paints
+    // the WebView black over the live feed.
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop())
+      streamRef.current = null
+    }
+    if (videoRef.current) videoRef.current.srcObject = null
+    const gen = ++startGenRef.current
+    cameraReadyRef.current = false
+    setCameraReady(false)
     setUseCamera(true)
+    cameraStartingRef.current = true
     setCameraStarting(true)
     photoLog('capture.camera', 'Requesting camera', {
       facing,
@@ -457,34 +562,83 @@ function PhotoCaptureModalInner({
     try {
       if (isNativeCameraPreviewAvailable()) {
         try {
+          if (options.alreadyGranted) {
+            flushSync(() => {
+              setUseNativePreview(true)
+              useNativePreviewRef.current = true
+            })
+            setNativeCameraHolePunch(true)
+          }
+
+          const permission = options.alreadyGranted
+            ? { ok: true, status: 'granted' }
+            : await resolveNativeCameraPermission(permissionPromise)
+          if (gen !== startGenRef.current) return
+          if (!permission.ok) {
+            setUseNativePreview(false)
+            useNativePreviewRef.current = false
+            setNativeCameraHolePunch(false)
+            setCameraStarting(false)
+            cameraStartingRef.current = false
+            if (permission.openedSettings) {
+              showLibraryFallback('Turn on Camera for KnockScout in Settings, then return here')
+            } else {
+              showLibraryFallback('Camera permission denied — use Upload photos instead')
+            }
+            return
+          }
+
+          // Hole-punch after Allow — keep the spinner until the native session
+          // is actually running so we do not flash an empty black stage.
+          flushSync(() => {
+            setUseNativePreview(true)
+            useNativePreviewRef.current = true
+          })
+          setNativeCameraHolePunch(true)
+
           const ok = await startNativeCameraPreview({
             position: facingToNativePosition(facing),
             enableHighResolution: true,
           })
+          if (gen !== startGenRef.current) {
+            // A newer start owns the preview — do not stop it or clear hole-punch.
+            return
+          }
           if (ok) {
-            setUseNativePreview(true)
-            useNativePreviewRef.current = true
             setTrackZoomRange(null)
             zoomFactorRef.current = 1
             setZoomFactor(1)
-            setCameraReady(true)
+            cameraReadyRef.current = true
+            cameraStartingRef.current = false
             setCameraStarting(false)
+            setCameraReady(true)
             if (flashEnabledRef.current) {
               void setNativeFlashMode('on')
             }
             photoLog('capture.camera', 'Native camera preview ready')
             return
           }
+          setUseNativePreview(false)
+          useNativePreviewRef.current = false
+          setNativeCameraHolePunch(false)
         } catch (nativeErr) {
-          photoLogWarn('capture.camera', 'Native preview failed — falling back to web', {
+          if (gen !== startGenRef.current) return
+          photoLogWarn('capture.camera', 'Native preview failed', {
             message: String(nativeErr?.message || nativeErr),
           })
-          await stopNativeCameraPreview()
+          setUseNativePreview(false)
+          useNativePreviewRef.current = false
+          await stopNativeCameraPreview({ restoreChrome: true })
         }
+        if (gen !== startGenRef.current) return
+        // Native shell: do not fall back to getUserMedia (unreliable in WKWebView).
+        showLibraryFallback('Camera unavailable — use Upload photos instead')
+        return
       }
 
       await startWebCamera(facing)
     } catch (err) {
+      if (gen !== startGenRef.current) return
       if (isCameraNotFoundError(err)) {
         showLibraryFallback('No camera on this device — use Upload photos instead')
       } else if (isCameraPermissionError(err)) {
@@ -494,26 +648,35 @@ function PhotoCaptureModalInner({
         showLibraryFallback('Camera unavailable — use Upload photos instead')
       }
     }
-  }, [facingMode, showLibraryFallback, startWebCamera, stopCamera])
+  }, [facingMode, showLibraryFallback, startWebCamera])
 
   startCameraRef.current = startCamera
 
+  // Close / unmount only. Do not depend on entity.id — promoting a draft
+  // used to remount this effect, call stopCamera(), and put the Allow button back.
   useEffect(() => {
-    if (!open) {
-      stopCamera()
-      setMode('chooser')
-      setSessionItems([])
-      draftIdRef.current = null
-      savedLeadRef.current = null
-      cameraFallbackNotifiedRef.current = false
-      promotingLeadRef.current = false
-      setFacingMode('environment')
-      setFlashEnabled(false)
-      setZoomFactor(1)
-      setTrackZoomRange(null)
-      zoomFactorRef.current = 1
-      return undefined
-    }
+    if (open) return undefined
+    stopCamera()
+    setMode('chooser')
+    setSessionItems([])
+    draftIdRef.current = null
+    savedLeadRef.current = null
+    cameraFallbackNotifiedRef.current = false
+    promotingLeadRef.current = false
+    setAnnotating(null)
+    setFacingMode('environment')
+    setFlashEnabled(false)
+    setZoomFactor(1)
+    setTrackZoomRange(null)
+    zoomFactorRef.current = 1
+    return undefined
+  }, [open, stopCamera])
+
+  useEffect(() => () => { stopCamera({ silent: true, deferNative: true }) }, [stopCamera])
+
+  useEffect(() => {
+    if (!open) return undefined
+    knownPhotoIdsRef.current = new Set((entity?.photos || []).map((p) => p.id).filter(Boolean))
     photoLog('capture.open', 'Photo capture modal opened', {
       entityType,
       entityId: entity?.id || 'draft',
@@ -526,17 +689,18 @@ function PhotoCaptureModalInner({
       photoLogWarn('capture.camera', 'Insecure context — camera blocked on mobile LAN. Use: npm run dev:mobile')
     }
 
-    if (autoOpenCamera) {
-      setMode('camera')
-      void startCameraRef.current?.('environment')
-    }
+    if (!autoOpenCamera) return undefined
 
-    return () => {
-      stopCamera()
-    }
-  }, [open, entityType, entity?.id, isLead, stopCamera, autoOpenCamera])
+    setMode('camera')
+    void startCameraRef.current?.('environment', {
+      permissionPromise: cameraPermissionPromise || undefined,
+    })
+    return undefined
+  }, [open, autoOpenCamera, cameraPermissionPromise])
 
-  // Stop camera when the native app backgrounds.
+  // Stop camera when the native app backgrounds — but NOT while starting
+  // (the first-run permission sheet briefly marks the app inactive and would
+  // otherwise cancel the in-flight start, leaving a stuck loading state).
   useEffect(() => {
     if (!open || !isNativeCameraPreviewAvailable()) return undefined
     let remove = null
@@ -546,9 +710,16 @@ function PhotoCaptureModalInner({
         const { App } = await import('@capacitor/app')
         if (cancelled) return
         remove = await App.addListener('appStateChange', ({ isActive }) => {
-          if (!isActive && (useNativePreviewRef.current || streamRef.current)) {
+          if (
+            !isActive
+            && cameraReadyRef.current
+            && !cameraStartingRef.current
+            && (useNativePreviewRef.current || streamRef.current)
+          ) {
             stopCamera()
-            setMode('chooser')
+            // Map Photo Mode: stay closed from camera UI (no Upload/Camera popup).
+            // Lead/deal add: return to the chooser when the app backgrounds.
+            if (!autoOpenCamera) setMode('chooser')
           }
         })
       } catch {
@@ -559,7 +730,7 @@ function PhotoCaptureModalInner({
       cancelled = true
       remove?.remove?.()
     }
-  }, [open, stopCamera])
+  }, [open, stopCamera, autoOpenCamera])
 
   // Keep the web <video> playing across iOS Safari orientation changes.
   // Do not touch layout size here — cover size is locked for the session.
@@ -589,6 +760,19 @@ function PhotoCaptureModalInner({
     setFlash(kind)
     window.setTimeout(() => setFlash(false), kind === 'black' ? 120 : 300)
   }
+
+  const playLensClose = useCallback(() => {
+    if (lensCloseTimerRef.current) window.clearTimeout(lensCloseTimerRef.current)
+    setLensClose(false)
+    // Retrigger CSS animation if the user double-taps shutter.
+    requestAnimationFrame(() => {
+      setLensClose(true)
+      lensCloseTimerRef.current = window.setTimeout(() => {
+        setLensClose(false)
+        lensCloseTimerRef.current = null
+      }, LENS_CLOSE_MS)
+    })
+  }, [])
 
   const buildMetadata = useCallback(async () => {
     const pos = await getCurrentPosition()
@@ -720,9 +904,18 @@ function PhotoCaptureModalInner({
       const metadata = await buildMetadata()
       photoLog('capture.add', 'Enqueueing capture', { entityKey: entityKey(ref) })
       const job = await enqueueCapture(source, ref, metadata, photos)
-      const blobs = await getBlobs(job.jobId)
-      const previewUrl = blobs?.thumb ? URL.createObjectURL(blobs.thumb) : null
-      setSessionItems((prev) => [{ jobId: job.jobId, previewUrl, createdAt: Date.now() }, ...prev])
+      const cached = getCachedBlobs?.(job.jobId)
+      const stored = await getBlobs(job.jobId)
+      const thumb = cached?.thumb || stored?.thumb
+      const full = cached?.full || stored?.full
+      const previewSource = isBlobLike(thumb) ? thumb : isBlobLike(full) ? full : null
+      const previewUrl = previewSource ? URL.createObjectURL(previewSource) : null
+      setSessionItems((prev) => [{
+        jobId: job.jobId,
+        previewUrl,
+        sessionBlob: isBlobLike(full) ? full : isBlobLike(thumb) ? thumb : null,
+        createdAt: Date.now(),
+      }, ...prev])
       if (withFlash) triggerFlash(flashKind)
       if (leadId) {
         onPhotosAdded?.()
@@ -732,7 +925,7 @@ function PhotoCaptureModalInner({
       photoLogError('capture.add', 'Capture failed', e)
       showToast(e.message || 'Could not add photo', 'error')
     }
-  }, [storageFull, resolveCaptureRef, buildMetadata, enqueueCapture, onPhotosAdded, getToken])
+  }, [storageFull, resolveCaptureRef, buildMetadata, enqueueCapture, getCachedBlobs, onPhotosAdded, getToken])
 
   const captureFromVideo = useCallback(async () => {
     const still = await captureStillFromTrack(streamRef.current)
@@ -740,9 +933,13 @@ function PhotoCaptureModalInner({
     return captureCoverFrame(videoRef.current, displayScaleForZoom(zoomFactorRef.current))
   }, [])
 
-  const handleViewportTouchStart = (e) => {
-    if (useNativePreviewRef.current) return
-    if (e.touches.length === 2) {
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!open || mode !== 'camera' || !cameraReady || !el) return undefined
+
+    const onStart = (e) => {
+      if (e.touches.length < 2) return
+      e.preventDefault()
       pinchRef.current = {
         active: true,
         startDist: touchDistance(e.touches[0], e.touches[1]),
@@ -750,29 +947,38 @@ function PhotoCaptureModalInner({
       }
       setPinching(true)
     }
-  }
-
-  const handleViewportTouchMove = (e) => {
-    if (useNativePreviewRef.current) return
-    if (!pinchRef.current.active || e.touches.length !== 2) return
-    e.preventDefault()
-    const dist = touchDistance(e.touches[0], e.touches[1])
-    if (!pinchRef.current.startDist) return
-    const ratio = dist / pinchRef.current.startDist
-    setZoom(pinchRef.current.startZoom * ratio)
-  }
-
-  const handleViewportTouchEnd = (e) => {
-    if (useNativePreviewRef.current) return
-    if (e.touches.length < 2) {
+    const onMove = (e) => {
+      if (!pinchRef.current.active || e.touches.length < 2) return
+      e.preventDefault()
+      const dist = touchDistance(e.touches[0], e.touches[1])
+      if (!pinchRef.current.startDist) return
+      setZoom(pinchRef.current.startZoom * (dist / pinchRef.current.startDist))
+    }
+    const onEnd = (e) => {
+      if (e.touches.length >= 2) return
       pinchRef.current.active = false
       setPinching(false)
     }
-  }
+
+    el.addEventListener('touchstart', onStart, { passive: false })
+    el.addEventListener('touchmove', onMove, { passive: false })
+    el.addEventListener('touchend', onEnd, { passive: false })
+    el.addEventListener('touchcancel', onEnd)
+    return () => {
+      el.removeEventListener('touchstart', onStart)
+      el.removeEventListener('touchmove', onMove)
+      el.removeEventListener('touchend', onEnd)
+      el.removeEventListener('touchcancel', onEnd)
+    }
+  }, [open, mode, cameraReady, setZoom])
 
   const handlePresetZoom = (preset) => {
     if (useNativePreview) {
-      // Native optical/digital zoom is pinch-driven via the plugin.
+      // Wide (.5x) needs ultra-wide; native preview opens the wide camera only.
+      if (preset < 1) {
+        setZoom(1)
+        return
+      }
       setZoom(preset)
       return
     }
@@ -786,21 +992,81 @@ function PhotoCaptureModalInner({
   const handleCapture = async () => {
     if (promotingLead) return
     try {
+      playLensClose()
       if (useNativePreviewRef.current) {
         const dataUrl = await captureNativeStill({ quality: 92 })
         if (!dataUrl) return
-        // System shutter + blackout already ran; light black flash is optional polish only.
         await addCapture(dataUrl, { withFlash: false })
         return
       }
       const dataUrl = await captureFromVideo()
       if (!dataUrl) return
-      await addCapture(dataUrl, { withFlash: true, flashKind: 'white' })
+      await addCapture(dataUrl, { withFlash: false })
     } catch (e) {
       photoLogError('capture.shutter', 'Shutter failed', e)
       showToast(e.message || 'Could not take photo', 'error')
     }
   }
+
+  const resetLibraryState = useCallback(() => {
+    libraryGenRef.current += 1
+    setLibraryLoading(false)
+    setLibraryItems([])
+    setLibrarySelected(new Set())
+    setLibraryError(null)
+    setLibraryAdding(false)
+  }, [])
+
+  const startLibrary = useCallback(async (options = {}) => {
+    const gen = ++libraryGenRef.current
+    setLibraryLoading(true)
+    setLibraryItems([])
+    setLibrarySelected(new Set())
+    setLibraryError(null)
+
+    if (!isNativePhotoLibraryAvailable()) {
+      // Web / Android: our shell + file input (no native PHPicker).
+      if (gen !== libraryGenRef.current) return
+      setLibraryLoading(false)
+      return
+    }
+
+    const permission = options.alreadyGranted
+      ? { ok: true, status: 'granted' }
+      : await resolveNativePhotoLibraryPermission(options.permissionPromise || null)
+    if (gen !== libraryGenRef.current) return
+
+    if (!permission.ok) {
+      setLibraryLoading(false)
+      setLibraryError(
+        permission.openedSettings
+          ? 'Turn on Photos for KnockScout in Settings, then return here'
+          : 'Photos permission denied — enable access in Settings to upload',
+      )
+      showToast(
+        permission.openedSettings
+          ? 'Turn on Photos for KnockScout in Settings, then return here'
+          : 'Photos permission denied',
+        'info',
+      )
+      return
+    }
+
+    try {
+      const { items } = await listNativePhotoLibrary({ limit: 100 })
+      if (gen !== libraryGenRef.current) return
+      setLibraryItems(items)
+      if (items.length === 0) {
+        setLibraryError('No photos found in your library')
+      }
+    } catch (err) {
+      if (gen !== libraryGenRef.current) return
+      photoLogError('capture.library', 'Failed to list library', err)
+      setLibraryError('Could not load photos')
+    } finally {
+      if (gen === libraryGenRef.current) setLibraryLoading(false)
+    }
+  }, [])
 
   const handleFilePick = async (e) => {
     const files = Array.from(e.target.files || [])
@@ -814,28 +1080,93 @@ function PhotoCaptureModalInner({
       files.length === 1 ? '1 photo uploading' : `${files.length} photos uploading`,
       'success',
     )
-    handleDone()
   }
 
   const handleDone = () => {
+    if (exitingRef.current) return
+    exitingRef.current = true
     photoLog('capture.done', 'Closing capture modal', { sessionCount: sessionItems.length })
-    stopCamera()
-    onClose?.()
+    hidePhotoModeDom()
+    setNativeCameraHolePunch(false)
+    flushSync(() => {
+      setViewerIndex(null)
+      setExiting(true)
+      onClose?.()
+    })
+    stopCamera({ silent: true, deferNative: true })
+    resetLibraryState()
   }
 
-  const handleBackToChooser = () => {
+  /** Leave the camera. Map Photo Mode closes to the map; lead/deal add returns to Upload/Camera. */
+  const handleBackFromCamera = () => {
+    if (autoOpenCamera) {
+      handleDone()
+      return
+    }
     stopCamera()
     cameraFallbackNotifiedRef.current = false
     setMode('chooser')
   }
 
+  const handleBackFromLibrary = () => {
+    resetLibraryState()
+    setMode('chooser')
+  }
+
+  const toggleLibrarySelect = (id) => {
+    setLibrarySelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const handleAddLibrarySelection = async () => {
+    if (libraryAdding || librarySelected.size === 0 || storageFull) return
+    setLibraryAdding(true)
+    try {
+      const ids = Array.from(librarySelected)
+      let added = 0
+      for (const id of ids) {
+        const dataUrl = await loadNativePhotoLibraryAsset(id)
+        if (!dataUrl) continue
+        await addCapture(dataUrl)
+        added += 1
+      }
+      if (added > 0) {
+        showToast(
+          added === 1 ? '1 photo uploading' : `${added} photos uploading`,
+          'success',
+        )
+        setLibrarySelected(new Set())
+      } else {
+        showToast('Could not load selected photos', 'error')
+      }
+    } catch (err) {
+      photoLogError('capture.library', 'Add from library failed', err)
+      showToast(err?.message || 'Could not add photos', 'error')
+    } finally {
+      setLibraryAdding(false)
+    }
+  }
+
   const handleChooseUpload = () => {
-    libraryInputRef.current?.click()
+    // Mirror camera: start permission in this click turn, then open our UI.
+    const permissionPromise = isNativePhotoLibraryAvailable()
+      ? beginNativePhotoLibraryPermissionRequest()
+      : null
+    setMode('library')
+    startLibrary({ permissionPromise })
   }
 
   const handleChooseCamera = () => {
+    // Start the permission bridge call in this click turn before any awaits.
+    const permissionPromise = isNativeCameraPreviewAvailable()
+      ? beginNativeCameraPermissionRequest()
+      : null
     setMode('camera')
-    startCamera('environment')
+    startCamera('environment', { permissionPromise })
   }
 
   const handleFlipCamera = async () => {
@@ -846,6 +1177,7 @@ function PhotoCaptureModalInner({
     if (useNativePreviewRef.current) {
       try {
         await flipNativeCamera()
+        void setNativeZoom(1)
         return
       } catch (err) {
         photoLogWarn('capture.camera', 'Native flip failed — restarting', {
@@ -864,22 +1196,139 @@ function PhotoCaptureModalInner({
     }
   }
 
-  const sessionPreviewItems = useMemo(
-    () => sessionItems.map((item, i) => ({
-      id: item.jobId,
-      name: `Photo ${sessionItems.length - i}`,
-      contentType: 'image/jpeg',
-      loadBlob: async () => {
-        const blobs = await getBlobs(item.jobId)
-        return blobs?.full || blobs?.thumb
-      },
-    })),
-    [sessionItems],
+  const livePhotos = entity?.photos || resolvedEntity?.photos || []
+  const boundSessionItems = useMemo(
+    () => bindSessionItemsToPhotos(sessionItems, livePhotos, entityUploadJobs, {
+      knownPhotoIds: knownPhotoIdsRef.current,
+    }),
+    [sessionItems, livePhotos, entityUploadJobs],
   )
 
-  const openLibrary = () => libraryInputRef.current?.click()
+  useEffect(() => {
+    setSessionItems((prev) => {
+      const next = bindSessionItemsToPhotos(prev, livePhotos, entityUploadJobs, {
+        knownPhotoIds: knownPhotoIdsRef.current,
+      })
+      const changed = next.some((item, i) => (
+        item.photoId !== prev[i]?.photoId || item.uploadedPhoto?.key !== prev[i]?.uploadedPhoto?.key
+      ))
+      return changed ? next : prev
+    })
+  }, [livePhotos, entityUploadJobs])
+
+  const sessionPreviewItems = useMemo(
+    () => {
+      const author = currentUser?.displayName || currentUser?.email?.split('@')[0] || ''
+      const title = displayLeadName(resolvedEntity || entity)
+      return boundSessionItems.map((item) => {
+        const photo = sessionPhotoFromItem(item, author)
+        return {
+          id: photo.id || item.jobId,
+          name: title,
+          contentType: 'image/jpeg',
+          cacheVersion: photo.annotatedKey || photo.key || item.jobId,
+          photo,
+          loadBlob: async () => {
+            if (isBlobLike(item.sessionBlob)) return item.sessionBlob
+            const cached = getCachedBlobs?.(item.jobId)
+            if (isBlobLike(cached?.full)) return cached.full
+            if (isBlobLike(cached?.thumb)) return cached.thumb
+            const stored = await getBlobs(item.jobId)
+            if (isBlobLike(stored?.full)) return stored.full
+            if (isBlobLike(stored?.thumb)) return stored.thumb
+            if (isPreviewUrl(item.previewUrl)) return item.previewUrl
+            if (photo?.key) {
+              return fetchPhotoPreviewBlob(getToken, photo, photo.updatedAt || photo.createdAt || '')
+            }
+            return stored
+          },
+        }
+      })
+    },
+    [boundSessionItems, currentUser, resolvedEntity, entity, getCachedBlobs, getToken],
+  )
+
+  const handleSessionAnnotate = useCallback((photo) => {
+    if (!photo?.key || photo._annotationSaving) return
+    setAnnotating(photo)
+  }, [])
+
+  const handleSessionDelete = useCallback(async (photo) => {
+    if (!photo?.id || !photo?.key || !entityRef) return
+    setViewerIndex((idx) => {
+      const remaining = boundSessionItems.filter((item) => (
+        item.photoId !== photo.id && item.jobId !== photo.id
+      ))
+      if (remaining.length === 0) return null
+      return Math.min(idx ?? 0, remaining.length - 1)
+    })
+    setSessionItems((prev) => prev.filter((item) => item.photoId !== photo.id && item.jobId !== photo.id))
+    invalidatePhotoBlobCache(photo)
+    const current = entity || resolvedEntity
+    if (current?.id) {
+      const prevPhotoCount = typeof current.photoCount === 'number'
+        ? current.photoCount
+        : (current.photos || []).length
+      onEntityUpdate?.({
+        ...current,
+        photos: (current.photos || []).filter((p) => p.id !== photo.id),
+        photoCount: Math.max(0, prevPhotoCount - 1),
+        updatedAt: new Date().toISOString(),
+      })
+    }
+    try {
+      const result = await deletePhoto(getToken, entityRef, photo.id)
+      if (result.notFound) return
+      const updated = entityType === 'deal' ? result.deal : result.lead
+      if (updated) onEntityUpdate?.(updated)
+    } catch {
+      showToast('Could not delete photo', 'error')
+    }
+  }, [boundSessionItems, entity, resolvedEntity, entityRef, entityType, getToken, onEntityUpdate])
+
+  const handleSessionCaptionSave = useCallback(async (photo, caption) => {
+    if (!photo?.id || !photo?.key || !entityRef) return
+    const current = entity || resolvedEntity
+    if (current?.id) {
+      const existing = (current.photos || []).find((p) => p.id === photo.id) || photo
+      onEntityUpdate?.({
+        ...current,
+        photos: updatePhotoInList(current.photos || [], photo.id, { ...existing, caption }),
+      })
+    }
+    try {
+      const result = await savePhotoCaption(getToken, entityRef, photo.id, caption)
+      const updated = entityType === 'deal' ? result.deal : result.lead
+      if (updated) onEntityUpdate?.(updated)
+    } catch {
+      showToast('Could not save description', 'error')
+    }
+  }, [entity, resolvedEntity, entityRef, entityType, getToken, onEntityUpdate])
+
+  const handleAnnotatorSave = useCallback((updatedEntity, { complete = true } = {}) => {
+    const payload = complete
+      ? {
+          ...updatedEntity,
+          photos: (updatedEntity.photos || []).map((p) => stripClientPhotoFields(p)),
+        }
+      : updatedEntity
+    onEntityUpdate?.(payload)
+    if (!complete) setAnnotating(null)
+  }, [onEntityUpdate])
+
+  const openLibrary = () => {
+    // Upload / library pick is only for lead/deal add — not map Photo Mode.
+    if (autoOpenCamera) return
+    const permissionPromise = isNativePhotoLibraryAvailable()
+      ? beginNativePhotoLibraryPermissionRequest()
+      : null
+    stopCamera()
+    setMode('library')
+    startLibrary({ permissionPromise })
+  }
 
   const handleGalleryPointerDown = () => {
+    if (autoOpenCamera) return
     galleryLongPressRef.current = window.setTimeout(() => {
       galleryLongPressRef.current = null
       openLibrary()
@@ -899,7 +1348,7 @@ function PhotoCaptureModalInner({
   }
   const lastThumb = sessionItems[0]?.previewUrl ?? null
 
-  if (!open || !entity || !entityRef) return null
+  if (!open || !entity || !entityRef || exiting) return null
 
   return createPortal(
     <>
@@ -912,7 +1361,7 @@ function PhotoCaptureModalInner({
         onChange={handleFilePick}
       />
 
-      {mode === 'chooser' && (
+      {mode === 'chooser' && !autoOpenCamera && (
         <div className="photo-add-popover-layer">
           <button
             type="button"
@@ -943,6 +1392,154 @@ function PhotoCaptureModalInner({
         </div>
       )}
 
+      {mode === 'library' && (
+        <div
+          className="photo-mode-overlay photo-mode-overlay--library"
+          role="dialog"
+          aria-label="Upload photos"
+        >
+          <div className="photo-mode-library-header">
+            <button
+              type="button"
+              className="photo-mode-icon-btn"
+              onClick={handleBackFromLibrary}
+              aria-label="Back"
+            >
+              <ChevronLeft className="h-5 w-5" />
+            </button>
+            <span className="photo-mode-library-title">Upload</span>
+            <button
+              type="button"
+              className="photo-mode-done-btn photo-mode-done-btn--header"
+              onClick={handleDone}
+            >
+              Done
+            </button>
+          </div>
+
+          <div className="photo-mode-library-body">
+            {libraryLoading ? (
+              <div className="photo-mode-library-status">
+                <Loader2 className="h-8 w-8 animate-spin opacity-60" />
+                <p>Loading photos…</p>
+              </div>
+            ) : libraryError && libraryItems.length === 0 ? (
+              <div className="photo-mode-library-status">
+                <ImageIcon className="h-10 w-10 opacity-40 mb-2" />
+                <p>{libraryError}</p>
+                {!isNativePhotoLibraryAvailable() ? (
+                  <button
+                    type="button"
+                    className="photo-mode-btn photo-mode-btn--primary mt-4"
+                    onClick={() => libraryInputRef.current?.click()}
+                    disabled={storageFull || promotingLead}
+                  >
+                    Browse photos
+                  </button>
+                ) : null}
+              </div>
+            ) : !isNativePhotoLibraryAvailable() ? (
+              <div className="photo-mode-library-status">
+                <ImageIcon className="h-10 w-10 opacity-40 mb-2" />
+                <p>Choose photos from your device</p>
+                <button
+                  type="button"
+                  className="photo-mode-btn photo-mode-btn--primary mt-4"
+                  onClick={() => libraryInputRef.current?.click()}
+                  disabled={storageFull || promotingLead}
+                >
+                  Browse photos
+                </button>
+              </div>
+            ) : (
+              <div className="photo-mode-library-grid" role="listbox" aria-label="Photo library" aria-multiselectable>
+                {libraryItems.map((item) => {
+                  const selected = librarySelected.has(item.id)
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={cn(
+                        'photo-mode-library-cell',
+                        selected && 'photo-mode-library-cell--selected',
+                      )}
+                      onClick={() => toggleLibrarySelect(item.id)}
+                      disabled={storageFull || libraryAdding}
+                    >
+                      <img src={item.thumbDataUrl} alt="" className="photo-mode-library-thumb" />
+                      {selected ? (
+                        <span className="photo-mode-library-check" aria-hidden>
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                      ) : null}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="photo-mode-library-footer">
+            {sessionItems.length > 0 ? (
+              <button
+                type="button"
+                className="photo-mode-gallery-btn"
+                onClick={() => setViewerIndex(0)}
+                aria-label="View session photos"
+              >
+                {lastThumb ? (
+                  <img src={lastThumb} alt="" className="photo-mode-gallery-thumb" />
+                ) : (
+                  <ImageIcon className="h-6 w-6" />
+                )}
+                {sessionItems.length > 1 && (
+                  <span className="photo-mode-gallery-count">{sessionItems.length}</span>
+                )}
+              </button>
+            ) : (
+              <span className="photo-mode-library-footer-spacer" aria-hidden />
+            )}
+            <div className="photo-mode-library-footer-actions">
+              {activeUploadCount > 0 && (
+                <div className="photo-mode-upload-badge" role="status">
+                  {activeUploadCount} uploading
+                </div>
+              )}
+              {isNativePhotoLibraryAvailable() ? (
+                <button
+                  type="button"
+                  className="photo-mode-btn photo-mode-btn--primary"
+                  onClick={handleAddLibrarySelection}
+                  disabled={
+                    storageFull
+                    || promotingLead
+                    || libraryAdding
+                    || librarySelected.size === 0
+                  }
+                >
+                  {libraryAdding
+                    ? 'Adding…'
+                    : librarySelected.size > 0
+                      ? `Add ${librarySelected.size}`
+                      : 'Select photos'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="photo-mode-btn photo-mode-btn--primary"
+                  onClick={() => libraryInputRef.current?.click()}
+                  disabled={storageFull || promotingLead}
+                >
+                  Browse photos
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {mode === 'camera' && (
         <div
           className={cn(
@@ -953,14 +1550,11 @@ function PhotoCaptureModalInner({
           aria-label="Photo mode"
         >
           <div
+            ref={viewportRef}
             className={cn(
               'photo-mode-viewport photo-mode-viewport--immersive',
-              useCamera && cameraReady && !useNativePreview && 'photo-mode-viewport--pinchable',
+              useCamera && cameraReady && 'photo-mode-viewport--pinchable',
             )}
-            onTouchStart={handleViewportTouchStart}
-            onTouchMove={handleViewportTouchMove}
-            onTouchEnd={handleViewportTouchEnd}
-            onTouchCancel={handleViewportTouchEnd}
           >
             {flash === 'white' && (
               <div className="photo-mode-flash photo-mode-flash--white absolute inset-0 z-20 pointer-events-none" />
@@ -968,6 +1562,13 @@ function PhotoCaptureModalInner({
             {flash === 'black' && (
               <div className="photo-mode-flash photo-mode-flash--black absolute inset-0 z-20 pointer-events-none" />
             )}
+            <div
+              className={cn('photo-mode-lens', lensClose && 'is-closing')}
+              aria-hidden
+            >
+              <span className="photo-mode-lens-blade photo-mode-lens-blade--top" />
+              <span className="photo-mode-lens-blade photo-mode-lens-blade--bottom" />
+            </div>
             {useCamera && !useNativePreview && (
               <div className="photo-mode-video-stage" aria-hidden="true">
                 <video
@@ -988,7 +1589,7 @@ function PhotoCaptureModalInner({
                 />
               </div>
             )}
-            {cameraStarting && (
+            {cameraStarting && !useNativePreview && (
               <div className="photo-mode-camera-loading">
                 <Loader2 className="h-8 w-8 animate-spin opacity-60" />
               </div>
@@ -996,15 +1597,19 @@ function PhotoCaptureModalInner({
             {!useCamera && !cameraStarting && (
               <div className="photo-mode-upload-zone">
                 <ImageIcon className="h-10 w-10 opacity-40 mb-3" />
-                <p className="text-sm opacity-70 mb-4">No camera — use Upload photos instead</p>
-                <button type="button" className="photo-mode-btn" onClick={handleBackToChooser}>
-                  Back to options
+                <p className="text-sm opacity-70 mb-4">
+                  {autoOpenCamera
+                    ? 'Camera unavailable'
+                    : 'No camera — use Upload photos instead'}
+                </p>
+                <button type="button" className="photo-mode-btn" onClick={handleBackFromCamera}>
+                  {autoOpenCamera ? 'Close' : 'Back to options'}
                 </button>
               </div>
             )}
 
             <div className="photo-mode-top-bar">
-              <button type="button" className="photo-mode-icon-btn" onClick={handleBackToChooser} aria-label="Back">
+              <button type="button" className="photo-mode-icon-btn" onClick={handleBackFromCamera} aria-label="Back">
                 <ChevronLeft className="h-5 w-5" />
               </button>
               <div className="photo-mode-top-bar-right">
@@ -1028,23 +1633,41 @@ function PhotoCaptureModalInner({
               </div>
             </div>
 
-            {useCamera && cameraReady && !useNativePreview && (
+            {useCamera && cameraReady && (
               <div className="photo-mode-zoom-bar">
-                {ZOOM_PRESETS.filter((level) => level !== 0.5 || wideZoomAvailable).map((level) => (
+                <button
+                  type="button"
+                  className="photo-mode-zoom-btn photo-mode-zoom-btn--step"
+                  onClick={() => setZoom(zoomFactorRef.current / ZOOM_BUTTON_FACTOR)}
+                  disabled={zoomFactor <= (useNativePreview ? 1 : minZoom) + 0.01}
+                  aria-label="Zoom out"
+                >
+                  −
+                </button>
+                {ZOOM_PRESETS.filter((level) => {
+                  if (level === 0.5) return !useNativePreview && wideZoomAvailable
+                  return true
+                }).map((level) => (
                   <button
                     key={level}
                     type="button"
                     className={cn('photo-mode-zoom-btn', activePreset === String(level) && 'photo-mode-zoom-btn--active')}
                     onClick={() => handlePresetZoom(level)}
+                    aria-label={`Zoom ${level === 0.5 ? '.5' : level}x`}
+                    aria-pressed={activePreset === String(level)}
                   >
                     {level === 0.5 ? '.5x' : `${level}x`}
                   </button>
                 ))}
-              </div>
-            )}
-            {useCamera && cameraReady && useNativePreview && (
-              <div className="photo-mode-zoom-bar photo-mode-zoom-bar--hint" aria-hidden="true">
-                <span className="photo-mode-zoom-hint">Pinch to zoom</span>
+                <button
+                  type="button"
+                  className="photo-mode-zoom-btn photo-mode-zoom-btn--step"
+                  onClick={() => setZoom(zoomFactorRef.current * ZOOM_BUTTON_FACTOR)}
+                  disabled={zoomFactor >= maxZoom - 0.01}
+                  aria-label="Zoom in"
+                >
+                  +
+                </button>
               </div>
             )}
 
@@ -1056,8 +1679,12 @@ function PhotoCaptureModalInner({
                 onPointerDown={handleGalleryPointerDown}
                 onPointerUp={handleGalleryPointerUp}
                 onPointerLeave={handleGalleryPointerUp}
-                disabled={storageFull || promotingLead}
-                aria-label={sessionItems.length ? 'View captured photos (hold for library)' : 'Choose from library'}
+                disabled={storageFull || promotingLead || (autoOpenCamera && sessionItems.length === 0)}
+                aria-label={
+                  sessionItems.length
+                    ? (autoOpenCamera ? 'View captured photos' : 'View captured photos (hold for library)')
+                    : (autoOpenCamera ? 'No photos yet' : 'Choose from library')
+                }
               >
                 {lastThumb ? (
                   <img src={lastThumb} alt="" className="photo-mode-gallery-thumb" />
@@ -1083,9 +1710,9 @@ function PhotoCaptureModalInner({
                 <button
                   type="button"
                   className="photo-mode-shutter photo-mode-shutter--camera photo-mode-shutter--disabled"
-                  onClick={openLibrary}
-                  disabled={storageFull}
-                  aria-label="Choose from library"
+                  onClick={autoOpenCamera ? undefined : openLibrary}
+                  disabled={storageFull || autoOpenCamera}
+                  aria-label={autoOpenCamera ? 'Camera unavailable' : 'Choose from library'}
                 >
                   <ImageIcon className="h-7 w-7" />
                 </button>
@@ -1095,9 +1722,8 @@ function PhotoCaptureModalInner({
                 type="button"
                 className="photo-mode-done-btn"
                 onClick={handleDone}
-                disabled={promotingLead}
               >
-                {promotingLead ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Done'}
+                Done
               </button>
             </div>
 
@@ -1110,7 +1736,43 @@ function PhotoCaptureModalInner({
         </div>
       )}
 
-      <FilePreviewOverlay open={viewerIndex != null} onClose={() => setViewerIndex(null)} items={sessionPreviewItems} initialIndex={viewerIndex ?? 0} />
+      <FilePreviewOverlay
+        open={viewerIndex != null && !annotating}
+        onClose={() => setViewerIndex(null)}
+        items={sessionPreviewItems}
+        initialIndex={viewerIndex ?? 0}
+        authorFallback={currentUser?.displayName || currentUser?.email?.split('@')[0] || ''}
+        onAnnotate={handleSessionAnnotate}
+        onDelete={handleSessionDelete}
+        onCaptionSave={handleSessionCaptionSave}
+      />
+
+      {annotating && (entity || resolvedEntity)?.id ? (
+        <Suspense fallback={null}>
+          {entityType === 'deal' ? (
+            <DealPhotoAnnotator
+              key={annotating.id}
+              open
+              deal={entity || resolvedEntity}
+              pipelineId={pipelineId}
+              photo={annotating}
+              getToken={getToken}
+              onClose={() => setAnnotating(null)}
+              onSaved={handleAnnotatorSave}
+            />
+          ) : (
+            <PhotoAnnotator
+              key={annotating.id}
+              open
+              lead={entity || resolvedEntity}
+              photo={annotating}
+              getToken={getToken}
+              onClose={() => setAnnotating(null)}
+              onSaved={handleAnnotatorSave}
+            />
+          )}
+        </Suspense>
+      ) : null}
     </>,
     getModalPortalContainer(),
   )

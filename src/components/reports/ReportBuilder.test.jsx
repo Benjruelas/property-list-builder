@@ -26,6 +26,8 @@ vi.mock('@/utils/photoReports', () => ({
   createReportTemplate: vi.fn(),
   updateReportTemplate: vi.fn(),
   fetchPhotoReports: vi.fn(),
+  ensureReportShareLink: vi.fn(),
+  nativeReportViewToken: vi.fn(() => ''),
 }))
 
 vi.mock('@/utils/leadActivity', () => ({ logLeadReportEvent: vi.fn() }))

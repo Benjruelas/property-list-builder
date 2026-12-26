@@ -28,18 +28,18 @@ export function SkipTracedListPanel({
     <Dialog open={isOpen} modal={false} onOpenChange={ignoreRadixMapPanelDismiss}>
       <DialogContent className="map-panel list-panel fullscreen-panel" showCloseButton={false} hideOverlay suppressBackdrop>
         <DialogHeader className={PANEL_LIST_HEADER_CLASS} style={PANEL_LIST_HEADER_STYLE}>
-          <PanelHeader onBack={onClose} title="Skiptraced Parcels" />
+          <PanelHeader onBack={onClose} title="Parcels with contacts" />
           <DialogDescription className="sr-only">
-            List of all parcels and lists that have been skip traced.
+            List of parcels and lists that have looked-up contact info.
           </DialogDescription>
         </DialogHeader>
 
         <div className="px-6 py-4 overflow-y-auto scrollbar-hide flex-1" style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}>
           {(!skipTracedList || (skipTracedList.parcels.length === 0 && skipTracedList.listItems.length === 0)) ? (
-            <p className="text-center py-8 text-sm opacity-80">No skip traced parcels yet.</p>
+            <p className="text-center py-8 text-sm opacity-80">No parcels with contacts yet.</p>
           ) : (
             <div className="space-y-4">
-              {/* Individual skip traced parcels */}
+              {/* Individual parcels with contacts */}
               {skipTracedList.parcels.length > 0 && (
                 <div className="space-y-2">
                   <h3 className="text-sm font-semibold flex items-center gap-2 pb-2 border-b border-white/20">
@@ -87,12 +87,12 @@ export function SkipTracedListPanel({
                 </div>
               )}
               
-              {/* Skip traced lists (expandable) */}
+              {/* Lists with looked-up contacts (expandable) */}
               {skipTracedList.listItems.length > 0 && (
                 <div className="space-y-2">
                   <h3 className="text-sm font-semibold flex items-center gap-2 pb-2 border-b border-white/20">
                     <Phone className="h-4 w-4" />
-                    Skip Traced Lists ({skipTracedList.listItems.length})
+                    Lists ({skipTracedList.listItems.length})
                   </h3>
                   <div className="space-y-1">
                     {skipTracedList.listItems.map((listItem) => {

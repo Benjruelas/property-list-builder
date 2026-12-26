@@ -14,11 +14,9 @@ import {
   Bell,
 } from 'lucide-react'
 import { QuoteIcon } from './icons/QuoteIcon'
-import { PipeIcon } from './PipeIcon'
 import { prefetchPanel } from '@/utils/panelChunks'
 
 const MENU_PREFETCH_KEY = {
-  pipes: 'dealPipeline',
   tasks: 'tasks',
   schedule: 'schedule',
   leads: 'leads',
@@ -39,7 +37,6 @@ function MenuSectionLabel({ children }) {
 }
 
 const CRM_MENU = [
-  { id: 'pipes', label: 'Pipes', Icon: PipeIcon, tour: 'menu-pipes' },
   { id: 'tasks', label: 'Tasks', Icon: ListTodo, tour: 'menu-tasks' },
   { id: 'schedule', label: 'Schedule', Icon: Calendar, tour: 'menu-schedule' },
   { id: 'leads', label: 'Leads', Icon: UserSearch, tour: 'menu-leads' },
@@ -115,7 +112,6 @@ export function ActionBarMenu({
   if (!show || !anchor) return null
 
   const handlers = {
-    pipes: onOpenPipes,
     tasks: onOpenTasks,
     schedule: onOpenSchedule,
     leads: onOpenLeads,

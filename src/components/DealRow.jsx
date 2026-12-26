@@ -66,6 +66,7 @@ export function DealRow({
   canSeeDealAmounts = true,
   tagRegistry,
   dealStatuses = [],
+  nextAction = null,
   className,
 }) {
   const stageName = getColumnName(deal.status, columns)
@@ -76,6 +77,7 @@ export function DealRow({
     ? formatLeadAddress(lead)
     : formatLeadAddress(deal.leadAddress || '')
   const hasLead = !!(leadName || leadAddress)
+  const actionLabel = nextAction || 'Send quote'
 
   return (
     <div
@@ -117,7 +119,7 @@ export function DealRow({
         <EntityTagPills entity={deal} tagRegistry={tagRegistry} type="deals" />
 
         <div className="flex items-center justify-between gap-2 text-[11px] text-white/42 pt-1.5 border-t border-white/[0.08]">
-          <span className="inline-flex items-center gap-1 truncate">
+          <span className="inline-flex items-center gap-1 truncate min-w-0">
             {timeStr ? (
               <>
                 <Clock className="h-3 w-3 shrink-0 opacity-60" />
@@ -127,6 +129,11 @@ export function DealRow({
               '—'
             )}
           </span>
+          <span className="truncate text-white/55 shrink-0 max-w-[45%]" title={actionLabel}>
+            {actionLabel}
+          </span>
+        </div>
+        <div className="flex justify-end">
           <DealProfitBadge deal={deal} canSeeDealAmounts={canSeeDealAmounts} />
         </div>
       </div>
@@ -135,6 +142,7 @@ export function DealRow({
       <div className="hidden md:contents">
         <div className="crm-col-deal min-w-0">
           <div className="panel-item-title truncate">{deal.title || 'Untitled deal'}</div>
+          <div className="text-[11px] text-white/45 truncate mt-0.5">{actionLabel}</div>
         </div>
 
         <div className="crm-col-tags min-w-0">
@@ -202,12 +210,14 @@ export function PipelineDealCard({
   onDragStart,
   onDragEnd,
   draggable = false,
+  nextAction = null,
   className,
 }) {
   const title = (deal.title || '').trim() || 'Untitled deal'
   const { leadName, leadAddress, hasLead } = resolveDealLead(deal, leads)
   const timeStr = formatTimeInState(deal)
   const hasProfit = canSeeDealAmounts && dealHasFinancials(deal)
+  const actionLabel = nextAction || 'Send quote'
 
   return (
     <div
@@ -247,23 +257,23 @@ export function PipelineDealCard({
 
         <EntityTagPills entity={deal} tagRegistry={tagRegistry} type="deals" className="mt-1.5" />
 
-        {(timeStr || hasProfit) && (
-          <div className="flex items-center justify-between gap-2 panel-item-meta text-[color:var(--map-panel-text-secondary)] pt-1.5 mt-1.5 border-t border-white/[0.08]">
-            <span className="inline-flex items-center gap-1 truncate min-w-0">
-              {timeStr ? (
-                <>
-                  <Clock className="h-3.5 w-3.5 shrink-0 opacity-60" />
-                  <span className="truncate" title="Time in this stage">{timeStr}</span>
-                </>
-              ) : (
-                <span className="opacity-40">—</span>
-              )}
-            </span>
-            {hasProfit ? (
-              <DealProfitBadge deal={deal} className="panel-item-value shrink-0" canSeeDealAmounts={canSeeDealAmounts} />
-            ) : null}
-          </div>
-        )}
+        <div className="flex items-center justify-between gap-2 panel-item-meta text-[color:var(--map-panel-text-secondary)] pt-1.5 mt-1.5 border-t border-white/[0.08]">
+          <span className="inline-flex items-center gap-1 truncate min-w-0">
+            {timeStr ? (
+              <>
+                <Clock className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                <span className="truncate" title="Time in this stage">{timeStr}</span>
+              </>
+            ) : (
+              <span className="opacity-40 truncate" title={actionLabel}>{actionLabel}</span>
+            )}
+          </span>
+          {hasProfit ? (
+            <DealProfitBadge deal={deal} className="panel-item-value shrink-0" canSeeDealAmounts={canSeeDealAmounts} />
+          ) : (
+            <span className="truncate text-[11px] opacity-55 shrink-0 max-w-[40%]" title={actionLabel}>{actionLabel}</span>
+          )}
+        </div>
       </div>
 
       <div className="flex shrink-0 self-start pt-0.5">
@@ -305,6 +315,7 @@ export function PipelineLeadCard({
   onDragStart,
   onDragEnd,
   draggable = false,
+  meta = null,
   className,
 }) {
   const name = displayLeadName(lead)
@@ -331,6 +342,11 @@ export function PipelineLeadCard({
         <div className="panel-item-body opacity-55 truncate mt-0.5" title={address}>
           {address}
         </div>
+        {meta ? (
+          <div className="panel-item-meta text-[11px] opacity-45 truncate mt-1.5 pt-1.5 border-t border-white/[0.08]">
+            {meta}
+          </div>
+        ) : null}
       </div>
     </button>
   )

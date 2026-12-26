@@ -48,6 +48,22 @@ describe('PhotoCaptureModal', () => {
     expect(document.querySelector('.photo-add-popover')).not.toBeNull()
   })
 
+  it('shows Upload/Camera only when adding photos without autoOpenCamera', () => {
+    mountCaptureModal({ id: 'lead_1', photos: [] })
+    expect(document.querySelector('.photo-add-popover')).not.toBeNull()
+    expect(document.body.textContent).toMatch(/Upload/)
+    expect(document.body.textContent).toMatch(/Camera/)
+  })
+
+  it('does not show Upload/Camera when map Photo Mode auto-opens the camera', async () => {
+    mountCaptureModal({ id: 'lead_1', photos: [] }, { autoOpenCamera: true })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(document.querySelector('.photo-add-popover')).toBeNull()
+  })
+
   it('does not mount deal capture without a deal id', () => {
     mountCaptureModal({ title: 'Roof job' }, { entityType: 'deal', pipelineId: 'pipe_1' })
     expect(document.querySelector('.photo-add-popover')).toBeNull()

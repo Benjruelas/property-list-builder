@@ -58,6 +58,7 @@ import { SendResourceShareDialog } from './share/SendResourceShareDialog'
 import { LeadOwnerChip } from './leads/LeadOwnerChip'
 import { isLeadOwnedByCurrentUser } from '@/utils/leadOwner'
 import { findDealsForLead } from '@/utils/deals'
+import { EntityStatusPicker } from './EntityStatusPicker'
 import { formatTimeInState } from '@/utils/dealPipeline'
 import { LeadTasksSection } from './LeadTasksSection'
 import { DealProfitBadge } from './DealLineItemsSection'
@@ -146,7 +147,7 @@ function LeadContactRow({ icon: Icon, label, value, onClick, multiline = false, 
           <LeadContactSourceIcon detail={detail} className="h-3 w-3 opacity-70" />
         </div>
         <div
-          className={cn('text-sm text-white/90', multiline ? 'whitespace-normal leading-snug' : 'truncate')}
+          className={cn('lead-detail-contact-value', multiline ? 'whitespace-normal leading-snug' : 'truncate')}
           title={value}
         >
           {value}
@@ -221,6 +222,7 @@ export function LeadDetails({
   currentUser = null,
   canAccessPhotos = true,
   canAccessReports = true,
+  onQuickCamera = null,
   onCreatePhotoReport,
   onOpenPhotoReport,
   canAccessForms = true,
@@ -232,6 +234,7 @@ export function LeadDetails({
   tagRegistry = { leads: [], deals: [], paths: [], lists: [] },
   onRefreshTags,
   leadStatuses = [],
+  dealStatuses = [],
   leadCustomFields = [],
 }) {
   const [notes, setNotes] = useState('')
@@ -618,6 +621,7 @@ export function LeadDetails({
 
   const name = displayLeadName(lead)
   const addressDetails = getLeadAddressDetails(lead)
+  const primaryAddressDetail = addressDetails.find((d) => d.value?.trim()) || null
   const mappableAddresses = addressDetails.filter(addressDetailHasMap)
   const directionsAddresses = addressDetails.filter(addressDetailHasCoords)
   const phones = getLeadPhones(lead)
@@ -647,10 +651,15 @@ export function LeadDetails({
     })
     if (!ok) return
     try {
-      await deleteLead(getToken, lead.id)
+      const result = await deleteLead(getToken, lead.id)
       if (lead.parcelId) deleteAllLeadTasks(lead.parcelId)
       for (const photo of lead.photos || []) invalidatePhotoBlobCache(photo)
-      showToast('Lead deleted', 'success')
+      showToast(
+        result?.queued
+          ? 'Lead deleted — syncing when online'
+          : 'Lead deleted',
+        result?.queued ? 'info' : 'success',
+      )
       onLeadDeleted?.(lead.id)
       onClose?.()
     } catch (e) {
@@ -816,7 +825,7 @@ export function LeadDetails({
         fromStatus: lead.status || 'new',
         leadStatuses,
       })
-      onLeadUpdate?.(saved)
+      onLeadUpdate?.(saved, { localOnly: true })
     } catch (e) {
       showToast(e.message || 'Could not update status', 'error')
     } finally {
@@ -853,39 +862,14 @@ export function LeadDetails({
         instantDismiss={instantDismiss}
       >
         <DialogHeader
-          className="px-5 pt-5 pb-4 border-b border-white/10 flex-shrink-0 text-left"
+          className="lead-detail-header px-5 pt-5 pb-2 flex-shrink-0 text-left"
           style={{ paddingTop: 'calc(1.25rem + env(safe-area-inset-top, 0px))' }}
         >
           <DialogDescription className="sr-only">Lead details</DialogDescription>
           <div className="map-panel-header-toolbar">
             <div className="map-panel-header-title-wrap flex min-w-0 items-center gap-3">
               <PanelBackButton onClick={onClose} />
-              <div className="min-w-0 flex-1">
-                <DialogTitle className="text-xl font-semibold truncate leading-tight">{name}</DialogTitle>
-                <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                  <span
-                    className={cn(
-                      'inline-flex text-[10px] px-2 py-0.5 rounded-md border uppercase tracking-wide font-medium',
-                      statusMeta.color
-                    )}
-                  >
-                    {statusMeta.label}
-                  </span>
-                  <VisibilityBadge
-                    resource={lead}
-                    className="normal-case tracking-normal text-[11px]"
-                    collaboratorHint={!isLeadOwnedByCurrentUser(lead, {
-                      uid: currentUser?.uid || currentUserId,
-                    })}
-                  />
-                  <LeadOwnerChip
-                    lead={lead}
-                    teams={teams}
-                    currentUser={currentUser}
-                    currentUserId={currentUserId}
-                  />
-                </div>
-              </div>
+              <DialogTitle className="sr-only">{name}</DialogTitle>
             </div>
             <div className="map-panel-header-actions gap-1">
               <PanelCreateButton
@@ -911,8 +895,41 @@ export function LeadDetails({
           className="lead-detail-body flex-1 overflow-y-auto scrollbar-hide min-h-0"
           style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
         >
-          <div className="px-5 py-4 border-b border-white/[0.08]">
-            <div className="lead-detail-actions-row">
+          <div className="lead-detail-hero">
+            <p className="lead-detail-kicker">Lead</p>
+            <h2 className="lead-detail-name">{name}</h2>
+            {primaryAddressDetail ? (
+              <p className="lead-detail-address">
+                {formatAddressDetailDisplay(primaryAddressDetail)}
+              </p>
+            ) : null}
+            <div className="lead-detail-hero-meta">
+              <span
+                className={cn(
+                  'lead-detail-status-pill inline-flex text-[11px] px-2.5 py-1 rounded-full border uppercase tracking-wide font-semibold',
+                  statusMeta.color,
+                )}
+              >
+                {statusMeta.label || effectiveStatus}
+              </span>
+              <VisibilityBadge
+                resource={lead}
+                className="normal-case tracking-normal text-[11px]"
+                collaboratorHint={!isLeadOwnedByCurrentUser(lead, {
+                  uid: currentUser?.uid || currentUserId,
+                })}
+              />
+              <LeadOwnerChip
+                lead={lead}
+                teams={teams}
+                currentUser={currentUser}
+                currentUserId={currentUserId}
+              />
+            </div>
+          </div>
+
+          <div className="lead-detail-actions-wrap px-5 py-3">
+            <div className="lead-detail-actions-row lead-detail-action-bar">
               <LeadContactActionTile
                 icon={Phone}
                 label="Call"
@@ -961,6 +978,16 @@ export function LeadDetails({
                 onPickerOpenChange={handleContactPickerOpenChange}
                 disabledLabel="No location"
               />
+              <button
+                type="button"
+                className="lead-detail-action-tile disabled:opacity-40"
+                title="Camera"
+                disabled={!canAccessPhotos || photosReadOnly || !onQuickCamera || !lead?.id}
+                onClick={() => onQuickCamera?.(lead)}
+              >
+                <Camera className="lead-detail-action-icon shrink-0" aria-hidden />
+                <span className="lead-detail-action-label">Camera</span>
+              </button>
             </div>
           </div>
 
@@ -1040,28 +1067,15 @@ export function LeadDetails({
               )}
 
               <section className="lead-detail-section">
-                <LeadDetailSectionTitle>Status</LeadDetailSectionTitle>
-                <div className="flex flex-wrap gap-1.5">
-                  {leadStatuses.filter((s) => s.id !== 'converted' || linkedDeals.length > 0).map((s) => {
-                    const active = effectiveStatus === s.id
-                    return (
-                      <button
-                        key={s.id}
-                        type="button"
-                        disabled={statusBusy}
-                        onClick={() => handleStatusChange(s.id)}
-                        className={cn(
-                          'lead-detail-status-btn crm-row-status-badge inline-flex items-center justify-center rounded-md border uppercase tracking-wide font-medium',
-                          s.color,
-                          active ? 'lead-detail-status-btn--active' : 'lead-detail-status-btn--inactive',
-                        )}
-                        aria-pressed={active}
-                      >
-                        {s.label}
-                      </button>
-                    )
-                  })}
-                </div>
+                <EntityStatusPicker
+                  label="Status"
+                  value={effectiveStatus}
+                  options={leadStatuses
+                    .filter((s) => s.id !== 'converted' || linkedDeals.length > 0)
+                    .map((s) => ({ id: s.id, label: s.label, color: s.color }))}
+                  onChange={handleStatusChange}
+                  disabled={statusBusy || !onLeadUpdate}
+                />
               </section>
 
               <section className="lead-detail-section">
@@ -1326,7 +1340,7 @@ export function LeadDetails({
                         <li
                           key={entry.id}
                           data-activity-item
-                          className="flex items-start gap-2.5 px-3 py-2.5 rounded-lg border border-white/10 bg-white/[0.04]"
+                          className="lead-detail-activity-item flex items-start gap-2.5 py-2.5"
                         >
                           <Icon className="h-3.5 w-3.5 mt-0.5 opacity-50 shrink-0" />
                           <div className="min-w-0 flex-1">
@@ -1433,7 +1447,7 @@ export function LeadDetails({
           Task
         </OptionsMenuItem>
         {canCreateDeal && (
-          <OptionsMenuItem onClick={() => { closeCreateMenu(); onCreateDeal(lead) }}>
+          <OptionsMenuItem onClick={() => { closeCreateMenu(); onCreateDeal({ leadId: lead.id }) }}>
             <Briefcase className="h-4 w-4 shrink-0" />
             Deal
           </OptionsMenuItem>

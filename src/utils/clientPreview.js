@@ -6,8 +6,29 @@ export const CLIENT_PREVIEW_RETURN_KEY = 'clientPreviewReturnUrl'
 export const CLIENT_PREVIEW_NAV_KEY = 'clientPreviewNavStack'
 export const CLIENT_PREVIEW_RESTORE_FLAG = 'clientPreviewRestorePending'
 
-import { getApiBase } from './apiBase'
+import { getApiBase, isNativeApp } from './apiBase'
 import { getPublicRouteFromWindow, parsePublicRoute } from './publicLinks'
+
+/** Same-window handoff used on Capacitor — WKWebView blocks window.open. */
+export const NATIVE_CLIENT_PREVIEW = { nativeInApp: true, closed: false }
+
+/**
+ * Relative query href that loads the public quote/report/form page inside the
+ * current Capacitor WebView (stays on index.html — no SPA path rewrite).
+ */
+export function inAppPreviewHrefFromPublicUrl(publicUrl) {
+  try {
+    const url = new URL(String(publicUrl || ''), 'https://localhost')
+    const parsed = parsePublicRoute(url.pathname, url.search)
+    if (!parsed?.token) return null
+    if (parsed.type === 'report') return `?report=${encodeURIComponent(parsed.token)}`
+    if (parsed.type === 'quote') return `?quote=${encodeURIComponent(parsed.token)}`
+    if (parsed.type === 'form') return `?form=${encodeURIComponent(parsed.token)}`
+  } catch {
+    return null
+  }
+  return null
+}
 
 const PREVIEW_HANDOFF_KEYS = [
   CLIENT_PREVIEW_RETURN_KEY,
@@ -225,15 +246,27 @@ export async function fetchClientPreviewUrl(getToken, { type, id }) {
   return data.publicUrl
 }
 
+function isNativePreviewHandoff(previewWindow) {
+  return Boolean(previewWindow?.nativeInApp) || isNativeApp()
+}
+
+async function openNativeInAppBrowser(publicUrl) {
+  const { Browser } = await import('@capacitor/browser')
+  await Browser.open({ url: publicUrl, presentationStyle: 'fullscreen' })
+}
+
 /** Open a blank tab synchronously during the user click (before any await). */
 export function prepareClientPreviewTab() {
   if (typeof window === 'undefined') return null
+  // Capacitor WKWebView cannot open popups — Browser plugin opens the real URL later.
+  if (isNativeApp()) return NATIVE_CLIENT_PREVIEW
   markClientPreviewOpened()
   // Do not pass noopener — the opener must navigate this tab after async work.
   return window.open('about:blank', '_blank')
 }
 
 export function closeClientPreviewTab(previewWindow) {
+  if (previewWindow?.nativeInApp) return
   try {
     previewWindow?.close()
   } catch {
@@ -241,8 +274,16 @@ export function closeClientPreviewTab(previewWindow) {
   }
 }
 
-export function openClientPreviewUrl(publicUrl, previewWindow = null) {
+export async function openClientPreviewUrl(publicUrl, previewWindow = null) {
   if (!publicUrl || typeof window === 'undefined') return false
+  if (isNativePreviewHandoff(previewWindow)) {
+    try {
+      await openNativeInAppBrowser(publicUrl)
+      return true
+    } catch {
+      return false
+    }
+  }
   markClientPreviewOpened()
   if (previewWindow && !previewWindow.closed) {
     try {

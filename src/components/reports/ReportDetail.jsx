@@ -5,7 +5,9 @@ import { handleChildPanelDismiss } from '../ui/panelDialogUtils'
 import { PanelHeader } from '../ui/panel-header'
 import { displayLeadName, formatLeadAddress } from '@/utils/leads'
 import { QuoteBrandHeader } from '../quotes/QuoteBrandHeader'
-import { fetchClientPreviewUrl, prepareClientPreviewTab, closeClientPreviewTab, openClientPreviewUrl } from '@/utils/clientPreview'
+import { prepareClientPreviewTab, closeClientPreviewTab, openClientPreviewUrl } from '@/utils/clientPreview'
+import { ensureReportShareLink, nativeReportViewToken } from '@/utils/photoReports'
+import { NativePublicReportOverlay } from './NativePublicReportOverlay'
 import { showToast } from '../ui/toast'
 import { showConfirm } from '../ui/confirm-dialog'
 import {
@@ -59,6 +61,7 @@ export function ReportDetail({
   const { getToken: authGetToken, currentUser } = useAuth()
   const resolveToken = getToken || authGetToken
   const [previewLoading, setPreviewLoading] = useState(false)
+  const [nativeViewToken, setNativeViewToken] = useState(null)
   const teamMembers = useMemo(() => getAllTeamMembers(teams), [teams])
 
   const team = getTeamForMembership(teams, teamMembership)
@@ -146,8 +149,14 @@ export function ReportDetail({
     }
     setPreviewLoading(true)
     try {
-      const url = await fetchClientPreviewUrl(resolveToken, { type: 'report', id: report.id })
-      if (!openClientPreviewUrl(url, previewWindow)) {
+      const url = await ensureReportShareLink(resolveToken, report.id, report.publicToken)
+      const overlayToken = nativeReportViewToken(url)
+      if (overlayToken) {
+        closeClientPreviewTab(previewWindow)
+        setNativeViewToken(overlayToken)
+        return
+      }
+      if (!await openClientPreviewUrl(url, previewWindow)) {
         closeClientPreviewTab(previewWindow)
         showToast('Could not open client preview tab', 'error')
       }
@@ -176,6 +185,7 @@ export function ReportDetail({
         modal={false}
         onOpenChange={(o) => handleChildPanelDismiss(o, onClose, {
           wasOpen: open,
+          hasNestedOverlay: Boolean(nativeViewToken),
         })}
       >
         <DialogContent
@@ -264,6 +274,10 @@ export function ReportDetail({
           </div>
         </DialogContent>
       </Dialog>
+      <NativePublicReportOverlay
+        token={nativeViewToken}
+        onClose={() => setNativeViewToken(null)}
+      />
     </>
   )
 }

@@ -2,16 +2,14 @@ import { Resend } from 'resend'
 import { requireAuth } from './_lib/apiAuth.js'
 import {
   generateReportToken,
-  REPORT_INVITE_EXPIRY_DAYS,
   getAllReportInvites,
   saveAllReportInvites,
   isValidReportEmail,
   supersedePendingReportInvites,
-  hasPriorReportInvite,
   findActiveReportInviteByToken,
   findActiveLinkOnlyReportInvite,
 } from './_lib/reportInvites.js'
-import { buildReportPublicUrl } from './_lib/publicLinks.js'
+import { buildReportPublicUrl, resolvePublicAppOrigin } from './_lib/publicLinks.js'
 import { getPhotoReportById, updatePhotoReportAtIndex } from './_lib/reportStore.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
 import {
@@ -47,13 +45,6 @@ function normalizeEmailList(raw) {
     out.push(email)
   }
   return out
-}
-
-function resolveOrigin(req) {
-  const proto = req.headers['x-forwarded-proto'] || 'https'
-  const host = req.headers['x-forwarded-host'] || req.headers.host || ''
-  if (host) return `${proto}://${host}`
-  return req.headers.origin || 'https://localhost'
 }
 
 function findReusableReportInvite(allInvites, { report, ownerId, preferToken }) {
@@ -139,7 +130,7 @@ export default async function handler(req, res) {
     }
 
     const now = new Date()
-    const appOrigin = resolveOrigin(req)
+    const appOrigin = resolvePublicAppOrigin(req)
     const allInvites = await getAllReportInvites()
     const linkOnly = generateOnly && !trimmedRecipient
     const inviteOwnerId = report.ownerId || user.uid
@@ -178,12 +169,11 @@ export default async function handler(req, res) {
         publicUrl,
         token,
         inviteId: reusable.id,
-        expiresAt: reusable.expiresAt,
+        expiresAt: null,
         reused: true,
       })
     }
 
-    const expiresAt = new Date(now.getTime() + REPORT_INVITE_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString()
     const token = reusable?.token || generateReportToken()
     const publicUrl = buildReportPublicUrl(appOrigin, token)
     const safeMessage = String(message || '').slice(0, 4000)
@@ -191,17 +181,13 @@ export default async function handler(req, res) {
       .replace(/\{\{ReportLink\}\}/g, publicUrl)
     const reportTitle = String(report.title || 'Photo Report').trim()
 
-    const isResend = hasPriorReportInvite(allInvites, {
-      reportId: report.id,
-      recipientEmail: trimmedRecipient,
-    })
-
     const invite = reusable
       ? {
           ...reusable,
           recipientEmail: trimmedRecipient,
           message: safeMessage,
           updatedAt: now.toISOString(),
+          expiresAt: null,
           ...senderSnapshot,
         }
       : {
@@ -213,7 +199,7 @@ export default async function handler(req, res) {
           message: safeMessage,
           status: 'pending',
           createdAt: now.toISOString(),
-          expiresAt,
+          expiresAt: null,
           ...senderSnapshot,
         }
 
@@ -283,10 +269,9 @@ export default async function handler(req, res) {
 
     const innerHtml = `
       <p>${escapeHtml(senderLabel)} has sent you a photo report${reportTitle ? `: <strong>${escapeHtml(reportTitle)}</strong>` : ''} for ${escapeHtml(propertyLabel)}.</p>
-      ${isResend ? '<p><strong>This is a new link.</strong> Any previous link for this report is no longer valid.</p>' : ''}
       ${safeMessage ? `<p>${escapeHtml(safeMessage).replace(/\n/g, '<br/>')}</p>` : ''}
       <p><a href="${escapeHtml(publicUrl)}" style="display:inline-block;padding:10px 18px;background:#2563eb;color:#fff;text-decoration:none;border-radius:6px;">View photo report</a></p>
-      <p style="color:#666;font-size:13px;">This link is for ${escapeHtml(trimmedRecipient)} and expires in ${REPORT_INVITE_EXPIRY_DAYS} days.</p>
+      <p style="color:#666;font-size:13px;">This link is for ${escapeHtml(trimmedRecipient)} and stays valid until the report is deleted.</p>
     `
     const htmlBody = buildBrandedEmailHtml({ branding, bodyHtml: innerHtml })
 

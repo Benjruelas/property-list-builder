@@ -3,6 +3,7 @@ import { mintReportPreviewToken } from '../previewToken.js'
 
 vi.mock('../reportInvites.js', () => ({
   findReportInviteByToken: vi.fn(),
+  deleteReportInvitesForReport: vi.fn(),
 }))
 
 vi.mock('../reportStore.js', () => ({
@@ -10,7 +11,7 @@ vi.mock('../reportStore.js', () => ({
   getAllPhotoReports: vi.fn(),
 }))
 
-import { findReportInviteByToken } from '../reportInvites.js'
+import { findReportInviteByToken, deleteReportInvitesForReport } from '../reportInvites.js'
 import { getPhotoReportById, getAllPhotoReports } from '../reportStore.js'
 import { loadReportContext } from '../publicReportAccess.js'
 
@@ -43,6 +44,21 @@ describe('loadReportContext', () => {
 
     expect(ctx.error).toBe('Report link not found')
     expect(ctx.status).toBe(404)
+  })
+
+  it('deletes leftover invites when the report no longer exists', async () => {
+    findReportInviteByToken.mockResolvedValue({
+      invite: { token: 'tok_orphaned_report', reportId: 'preport_gone' },
+      index: 0,
+      error: null,
+    })
+    getPhotoReportById.mockResolvedValue({ report: null, index: -1, all: [] })
+
+    const ctx = await loadReportContext('tok_orphaned_report')
+
+    expect(ctx.status).toBe(410)
+    expect(ctx.error).toBe('This report link is no longer valid')
+    expect(deleteReportInvitesForReport).toHaveBeenCalledWith('preport_gone')
   })
 
   it('does NOT fall back to a raw report.publicToken (expiry bypass removed)', async () => {

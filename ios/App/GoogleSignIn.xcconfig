@@ -1,0 +1,11 @@
+// Google Sign-In (iOS) — REQUIRED before Google sign-in works in the app.
+//
+// 1. Google Cloud Console → APIs & Services → Credentials
+// 2. Create OAuth client → Application type: iOS
+// 3. Bundle ID: com.knockscout.app
+// 4. Paste the iOS client ID below, and the reversed client ID as the URL scheme
+//    (e.g. client 123-abc.apps.googleusercontent.com
+//     → scheme com.googleusercontent.apps.123-abc)
+
+GOOGLE_IOS_CLIENT_ID = 495820121012-u3fo5j92q4rm1j4shccuri6omm1squlf.apps.googleusercontent.com
+GOOGLE_IOS_URL_SCHEME = com.googleusercontent.apps.495820121012-u3fo5j92q4rm1j4shccuri6omm1squlf

@@ -217,7 +217,7 @@ function ParcelExpandedIconActions({
             'h-10 w-10 shrink-0 rounded-xl flex items-center justify-center border',
             hasSkipTraced ? 'parcel-dropdown-status-success text-green-700' : 'parcel-dropdown-status-pending text-yellow-700'
           )}
-          title={hasSkipTraced ? 'Contact found' : 'Skip tracing…'}
+          title={hasSkipTraced ? 'Contact found' : 'Looking up…'}
         >
           {hasSkipTraced ? <CheckCircle2 className="h-4 w-4" /> : <Loader2 className="h-4 w-4 animate-spin" />}
         </div>

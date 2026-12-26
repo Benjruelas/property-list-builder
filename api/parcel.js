@@ -2,21 +2,33 @@
  * LandRecords parcel attribute lookup (WFS by lrid, then WMS GetFeatureInfo).
  * Vector tiles are a reduced MVT (`parcels`): address + values, no owner.
  * GET WFS with cql_filter looks like SQL to Cloudflare WAF, so we POST Filter XML.
+ *
+ * Suburban vertex centroids often land in the street (Burleson). WMS
+ * GetFeatureInfo samples that exact pixel and returns empty — fall back to a
+ * small WFS BBOX and pick the nearest/matching parcel.
  */
 
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
 import { landRecordsFetch } from './_lib/landRecordsAuth.js'
-import { pickParcelFeature, propertiesMatchRequestedLrid } from './_lib/parcelLookup.js'
+import {
+  pickParcelFeature,
+  pickNearestParcelFeature,
+  propertiesMatchRequestedLrid,
+  normalizeParcelLookupLrid,
+} from './_lib/parcelLookup.js'
 import {
   wfsGetFeatureByLridXml,
+  wfsGetFeatureByBboxXml,
   parseGeoJsonFeatureProperties,
   parseGeoJsonFeatures,
 } from './_lib/parcelWfs.js'
 
 const WMS_BASE = 'https://api.landrecords.us/pro/wms'
 const WFS_BASE = 'https://api.landrecords.us/pro/wfs'
-const BBOX_DELTA = 0.00015
-const LRID_RE = /^[\w-]+$/
+const WMS_BBOX_DELTA = 0.00015
+/** ~50m — enough to reach house lots from a street-center miss. */
+const WFS_NEARBY_DELTA = 0.00045
+const WFS_NEARBY_COUNT = 40
 
 async function readJson(res) {
   const text = await res.text()
@@ -29,10 +41,10 @@ async function readJson(res) {
 }
 
 async function fetchWmsFeaturesByPoint(lat, lng, apiKey) {
-  const minLat = lat - BBOX_DELTA
-  const maxLat = lat + BBOX_DELTA
-  const minLon = lng - BBOX_DELTA
-  const maxLon = lng + BBOX_DELTA
+  const minLat = lat - WMS_BBOX_DELTA
+  const maxLat = lat + WMS_BBOX_DELTA
+  const minLon = lng - WMS_BBOX_DELTA
+  const maxLon = lng + WMS_BBOX_DELTA
   const url = new URL(WMS_BASE)
   url.searchParams.set('service', 'WMS')
   url.searchParams.set('version', '1.3.0')
@@ -79,6 +91,41 @@ async function fetchWfsByLrid(lrid, apiKey) {
   return { status: get.status, properties, via: 'get' }
 }
 
+async function fetchWfsNearby(lat, lng, apiKey) {
+  const south = lat - WFS_NEARBY_DELTA
+  const north = lat + WFS_NEARBY_DELTA
+  const west = lng - WFS_NEARBY_DELTA
+  const east = lng + WFS_NEARBY_DELTA
+  const post = await landRecordsFetch(WFS_BASE, {
+    apiKey,
+    method: 'POST',
+    body: wfsGetFeatureByBboxXml({
+      south,
+      west,
+      north,
+      east,
+      count: WFS_NEARBY_COUNT,
+    }),
+    contentType: 'application/xml',
+  })
+  if (post.ok) {
+    const features = parseGeoJsonFeatures(await readJson(post))
+    if (features.length) return { status: post.status, features }
+  }
+
+  const url = new URL(WFS_BASE)
+  url.searchParams.set('service', 'WFS')
+  url.searchParams.set('version', '2.0.0')
+  url.searchParams.set('request', 'GetFeature')
+  url.searchParams.set('typeNames', 'pro:parcel_us')
+  url.searchParams.set('bbox', `${west},${south},${east},${north},EPSG:4326`)
+  url.searchParams.set('outputFormat', 'application/json')
+  url.searchParams.set('count', String(WFS_NEARBY_COUNT))
+  const get = await landRecordsFetch(url.toString(), { apiKey })
+  const features = get.ok ? parseGeoJsonFeatures(await readJson(get)) : []
+  return { status: get.status, features }
+}
+
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Origin', '*')
@@ -95,7 +142,10 @@ export default async function handler(req, res) {
 
   const lat = parseFloat(req.query.lat)
   const lng = parseFloat(req.query.lng)
-  const lrid = typeof req.query.lrid === 'string' ? req.query.lrid.trim() : ''
+  const rawLrid = typeof req.query.lrid === 'string' ? req.query.lrid.trim() : ''
+  // Tax parcelids must not be treated as WFS lrids — that returns empty and
+  // blocks WMS point lookup via strict id matching.
+  const lrid = normalizeParcelLookupLrid(rawLrid)
 
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
     return res.status(400).json({ error: 'lat and lng are required' })
@@ -112,7 +162,7 @@ export default async function handler(req, res) {
     let wfsStatus = ''
     let wmsStatus = ''
 
-    if (lrid && LRID_RE.test(lrid)) {
+    if (lrid) {
       const wfs = await fetchWfsByLrid(lrid, apiKey)
       wfsStatus = String(wfs.status || '')
       if (wfs.properties) {
@@ -129,6 +179,20 @@ export default async function handler(req, res) {
       source = 'wms'
     }
 
+    // Street-gap / outside-polygon centroids: WMS pixel is empty. Sweep nearby
+    // parcels via WFS BBOX and pick the matching lrid or nearest small lot.
+    if (!properties) {
+      const nearby = await fetchWfsNearby(lat, lng, apiKey)
+      if (nearby.status) {
+        wfsStatus = wfsStatus || String(nearby.status)
+      }
+      const hit = pickNearestParcelFeature(nearby.features, { lat, lng, lrid })
+      if (hit?.properties) {
+        properties = hit.properties
+        source = 'wfs-nearby'
+      }
+    }
+
     if (properties && !propertiesMatchRequestedLrid(properties, lrid)) {
       properties = null
     }
@@ -137,11 +201,12 @@ export default async function handler(req, res) {
     if (wmsStatus) res.setHeader('X-Parcel-Wms', wmsStatus)
 
     if (!properties) {
-      res.setHeader('Cache-Control', 'private, max-age=60')
+      // Do not cache empty misses — SW/browser would keep clicks stuck on tile-only data.
+      res.setHeader('Cache-Control', 'private, no-store')
       return res.status(200).json({ properties: null, source: 'none' })
     }
 
-    res.setHeader('Cache-Control', 'private, max-age=300')
+    res.setHeader('Cache-Control', 'private, max-age=120')
     return res.status(200).json({ properties, source })
   } catch (e) {
     console.error('parcel lookup error:', e.message)

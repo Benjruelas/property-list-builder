@@ -74,7 +74,14 @@ export async function verifyFirebaseTokenRest(idToken) {
     const data = await r.json()
     const user = data.users && data.users[0]
     if (!user) return null
-    return { uid: user.localId, email: (user.email || '').toLowerCase() }
+    const createdAtMs = Number(user.createdAt)
+    return {
+      uid: user.localId,
+      email: (user.email || '').toLowerCase(),
+      createdAt: Number.isFinite(createdAtMs) && createdAtMs > 0
+        ? new Date(createdAtMs).toISOString()
+        : null,
+    }
   } catch (e) {
     console.error('Token verify REST error', e.message)
     return null
@@ -128,8 +135,17 @@ async function verifyToken(idToken) {
   }
 
   if (flags.AUTH_CACHE() && localUser) {
-    writeCache(key, { uid: localUser.uid, email: localUser.email }, localUser.exp)
-    return { uid: localUser.uid, email: localUser.email }
+    // Local JWT has no account createdAt; enrich once per cache entry for billing grandfathering.
+    let createdAt = null
+    try {
+      const restUser = await verifyFirebaseTokenRest(idToken)
+      if (restUser?.uid === localUser.uid) createdAt = restUser.createdAt || null
+    } catch {
+      // ignore — billing falls back without createdAt
+    }
+    const user = { uid: localUser.uid, email: localUser.email, createdAt }
+    writeCache(key, user, localUser.exp)
+    return user
   }
 
   const restUser = await verifyFirebaseTokenRest(idToken)

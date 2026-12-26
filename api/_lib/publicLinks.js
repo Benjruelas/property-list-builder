@@ -21,8 +21,44 @@ export function generatePublicInviteToken(length = DEFAULT_INVITE_TOKEN_LENGTH) 
   return out
 }
 
+export const DEFAULT_PUBLIC_WEB_ORIGIN = 'https://knockscout.app'
+
+export function isUsablePublicOrigin(origin) {
+  try {
+    const url = new URL(String(origin || ''))
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+    const host = url.hostname.toLowerCase()
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host.endsWith('.local')) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
 export function normalizePublicOrigin(origin) {
-  return String(origin || '').replace(/\/$/, '') || 'https://localhost'
+  const candidate = String(origin || '').replace(/\/$/, '')
+  if (isUsablePublicOrigin(candidate)) return candidate
+  return DEFAULT_PUBLIC_WEB_ORIGIN
+}
+
+/** Canonical web origin for share/preview links (never Capacitor or localhost). */
+export function resolvePublicAppOrigin(req) {
+  const configured = String(process.env.APP_ORIGIN || process.env.VITE_APP_ORIGIN || '').replace(/\/$/, '')
+  if (isUsablePublicOrigin(configured)) return configured
+
+  const proto = req?.headers?.['x-forwarded-proto'] || 'https'
+  const host = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '')
+    .split(',')[0]
+    .trim()
+  if (host) {
+    const fromHost = `${proto}://${host}`.replace(/\/$/, '')
+    if (isUsablePublicOrigin(fromHost)) return fromHost
+  }
+
+  const headerOrigin = String(req?.headers?.origin || '').replace(/\/$/, '')
+  if (isUsablePublicOrigin(headerOrigin)) return headerOrigin
+
+  return DEFAULT_PUBLIC_WEB_ORIGIN
 }
 
 export function encodePublicLinkToken(token) {

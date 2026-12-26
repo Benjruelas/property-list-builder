@@ -35,7 +35,7 @@ describe('feedCoalesce helpers', () => {
       label: 'Ben',
       leadName: 'Acme Roofing',
       count: 5,
-    })).toBe('Ben created lead Acme Roofing')
+    })).toBe('Ben created lead · Acme Roofing')
   })
 
   it('summarizes a bulk lead import', () => {
@@ -61,14 +61,23 @@ describe('feedCoalesce helpers', () => {
       label: 'Ben',
       listName: 'Prospects',
       count: 5,
-    })).toBe('Ben added 5 parcels to "Prospects"')
+    })).toBe('Ben added 5 parcels · Prospects')
 
     expect(buildNotificationContent('pipelineDealStage', {
       count: 3,
       pipelineTitle: 'Roofing',
     })).toEqual({
-      title: 'Deals moved',
-      body: '3 deals moved in Roofing',
+      title: '3 deals moved',
+      body: 'Roofing',
+    })
+
+    expect(buildNotificationContent('pipelineDealStage', {
+      count: 1,
+      pipelineTitle: 'Roofing',
+      body: '123 Main St → Won · Roofing',
+    })).toEqual({
+      title: 'Deal moved',
+      body: '123 Main St → Won · Roofing',
     })
   })
 

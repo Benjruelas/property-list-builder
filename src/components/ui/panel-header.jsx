@@ -5,7 +5,7 @@ import { DialogTitle } from './dialog'
 import { cn } from '@/lib/utils'
 
 /** Shared list-panel header chrome (Lists panel is the reference). */
-export const PANEL_LIST_HEADER_CLASS = 'panel-list-header border-b border-white/20 text-left'
+export const PANEL_LIST_HEADER_CLASS = 'panel-list-header text-left'
 export const PANEL_LIST_HEADER_STYLE = {
   paddingTop: 'calc(calc(1.5rem * var(--ui-touch-scale)) + env(safe-area-inset-top, 0px))',
   paddingLeft: 'calc(1.5rem * var(--ui-touch-scale))',

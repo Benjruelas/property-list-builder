@@ -304,6 +304,24 @@ export async function saveAnnotations(getToken, entityRef, {
   return res.json()
 }
 
+export async function savePhotoCaption(getToken, entityRef, photoId, caption) {
+  const headers = await authHeaders(getToken)
+  const res = await fetch(`${getApiBase()}/photos`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({
+      photoId,
+      caption: String(caption || '').slice(0, 2000),
+      ...apiBodyFromRef(entityRef),
+    }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(err.error || 'Save failed')
+  }
+  return res.json()
+}
+
 export async function deletePhoto(getToken, entityRef, photoId) {
   photoLog('client.delete', 'DELETE photo', { ...apiBodyFromRef(entityRef), photoId })
   const headers = await authHeaders(getToken)
@@ -330,13 +348,24 @@ export function assertPhotoStorage(entityType, existingPhotos, addingBytes) {
   }
 }
 
+/**
+ * Optional capture GPS for photo metadata.
+ * Never prompts — shutter must not trigger "localhost would like to use your
+ * location" in the Capacitor WebView. Returns null unless location is already
+ * granted; callers fall back to the lead/parcel coordinates.
+ */
 export async function getCurrentPosition() {
-  if (typeof navigator === 'undefined' || !navigator.geolocation) return null
-  return new Promise((resolve) => {
-    navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => resolve(null),
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
-    )
-  })
+  try {
+    const { checkLocationPermission, getCurrentPositionWithFallback, LOCATION_PERMISSION } =
+      await import('@/utils/geolocation')
+    const state = await checkLocationPermission()
+    if (state !== LOCATION_PERMISSION.GRANTED) return null
+    const position = await getCurrentPositionWithFallback()
+    const lat = position?.coords?.latitude
+    const lng = position?.coords?.longitude
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null
+    return { lat, lng }
+  } catch {
+    return null
+  }
 }

@@ -15,10 +15,13 @@ import {
   createReportTemplate,
   updateReportTemplate,
   fetchPhotoReports,
+  ensureReportShareLink,
+  nativeReportViewToken,
 } from '@/utils/photoReports'
+import { NativePublicReportOverlay } from './NativePublicReportOverlay'
 import { logLeadReportEvent } from '@/utils/leadActivity'
 import { fetchPhotoThumbnailBlob } from '@/photos/photosClient'
-import { fetchClientPreviewUrl, prepareClientPreviewTab, closeClientPreviewTab, openClientPreviewUrl } from '@/utils/clientPreview'
+import { prepareClientPreviewTab, closeClientPreviewTab, openClientPreviewUrl } from '@/utils/clientPreview'
 import { cn } from '@/lib/utils'
 import { dedupePhotosById } from '@/utils/photoDisplay'
 import {
@@ -74,6 +77,7 @@ export function ReportBuilder({
   const [sections, setSections] = useState([newReportSection(0)])
   const [saving, setSaving] = useState(false)
   const [previewing, setPreviewing] = useState(false)
+  const [nativeViewToken, setNativeViewToken] = useState(null)
   const [sending, setSending] = useState(false)
   const [sendOpen, setSendOpen] = useState(false)
   const [sendReport, setSendReport] = useState(null)
@@ -441,8 +445,14 @@ export function ReportBuilder({
         templateId: layoutTemplate?.id || initialReport?.templateId || null,
       })
       onSaved?.(report, { keepOpen: true })
-      const url = await fetchClientPreviewUrl(getToken, { type: 'report', id: report.id })
-      if (!openClientPreviewUrl(url, previewWindow)) {
+      const url = await ensureReportShareLink(getToken, report.id, report.publicToken)
+      const overlayToken = nativeReportViewToken(url)
+      if (overlayToken) {
+        closeClientPreviewTab(previewWindow)
+        setNativeViewToken(overlayToken)
+        return
+      }
+      if (!await openClientPreviewUrl(url, previewWindow)) {
         closeClientPreviewTab(previewWindow)
         showToast('Could not open preview tab', 'error')
       }
@@ -509,7 +519,7 @@ export function ReportBuilder({
         modal={false}
         onOpenChange={(o) => handleChildPanelDismiss(o, onClose, {
           wasOpen: open,
-          hasNestedOverlay: Boolean(pickerSectionId || sendOpen),
+          hasNestedOverlay: Boolean(pickerSectionId || sendOpen || nativeViewToken),
         })}
       >
         <DialogContent
@@ -759,6 +769,10 @@ export function ReportBuilder({
           }}
         />
       )}
+      <NativePublicReportOverlay
+        token={nativeViewToken}
+        onClose={() => setNativeViewToken(null)}
+      />
     </>
   )
 }

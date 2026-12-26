@@ -36,6 +36,7 @@ export function GoogleBusinessProfileSection({
   disabled = false,
   onChanged,
   className,
+  embedded = false,
 }) {
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -212,14 +213,8 @@ export function GoogleBusinessProfileSection({
     JSON.stringify([...(featuredDraft || [])].sort()) !==
     JSON.stringify([...(connection?.featuredReviewIds || [])].sort())
 
-  return (
-    <div className={cn('mb-5 rounded-md border border-white/10 p-3 bg-black/10', className)}>
-      <div className="flex items-center gap-2 mb-2">
-        <GoogleMark className="h-3.5 w-3.5" />
-        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
-          Google Business Profile
-        </p>
-      </div>
+  const body = (
+    <>
       <p className="text-[11px] text-gray-500 mb-3">
         Connect your profile to feature up to {MAX_FEATURED} reviews on quotes and reports.
       </p>
@@ -374,6 +369,22 @@ export function GoogleBusinessProfileSection({
           </div>
         </div>
       )}
+    </>
+  )
+
+  if (embedded) {
+    return <div className={className}>{body}</div>
+  }
+
+  return (
+    <div className={cn('mb-5 rounded-md border border-white/10 p-3 bg-black/10', className)}>
+      <div className="flex items-center gap-2 mb-2">
+        <GoogleMark className="h-3.5 w-3.5" />
+        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+          Google Business Profile
+        </p>
+      </div>
+      {body}
     </div>
   )
 }

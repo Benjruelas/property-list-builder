@@ -1,6 +1,16 @@
 import Stripe from 'stripe'
 import { markQuotePaidFromStripe } from './public-quote.js'
 import { claimStripeEvent } from './_lib/idempotency.js'
+import { normalizePlanId } from './_lib/billingPlans.js'
+import {
+  applySubscriptionToUser,
+  clearSubscriptionKeepTrial,
+  uidForStripeCustomer,
+} from './_lib/billingStore.js'
+
+export const config = {
+  api: { bodyParser: false },
+}
 
 const stripeKey = process.env.STRIPE_SECRET_KEY
 const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET
@@ -13,6 +23,58 @@ async function readRawBody(req) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk)
   }
   return Buffer.concat(chunks)
+}
+
+function planFromSubscription(sub) {
+  const metaPlan = sub?.metadata?.plan
+  if (metaPlan) return normalizePlanId(metaPlan)
+  const price = sub?.items?.data?.[0]?.price
+  const fromPrice = price?.metadata?.plan
+  if (fromPrice) return normalizePlanId(fromPrice)
+  return 'starter'
+}
+
+async function resolveUid(stripe, sessionOrSub) {
+  const metaUid = sessionOrSub?.metadata?.firebaseUid || sessionOrSub?.client_reference_id
+  if (metaUid) return metaUid
+  const customerId = typeof sessionOrSub?.customer === 'string'
+    ? sessionOrSub.customer
+    : sessionOrSub?.customer?.id
+  if (customerId) {
+    const mapped = await uidForStripeCustomer(customerId)
+    if (mapped) return mapped
+    try {
+      const customer = await stripe.customers.retrieve(customerId)
+      if (customer?.metadata?.firebaseUid) return customer.metadata.firebaseUid
+    } catch {
+      /* ignore */
+    }
+  }
+  return null
+}
+
+async function syncSubscription(stripe, sub) {
+  const uid = await resolveUid(stripe, sub)
+  if (!uid) {
+    console.warn('stripe webhook: no firebase uid for subscription', sub?.id)
+    return
+  }
+  const status = sub.status
+  if (status === 'canceled' || status === 'unpaid' || status === 'incomplete_expired') {
+    await clearSubscriptionKeepTrial(uid)
+    return
+  }
+  const item = sub.items?.data?.[0]
+  await applySubscriptionToUser(uid, {
+    plan: planFromSubscription(sub),
+    status,
+    seatQuantity: item?.quantity || 1,
+    stripeCustomerId: typeof sub.customer === 'string' ? sub.customer : sub.customer?.id,
+    stripeSubscriptionId: sub.id,
+    currentPeriodEnd: sub.current_period_end
+      ? new Date(sub.current_period_end * 1000).toISOString()
+      : null,
+  })
 }
 
 export default async function handler(req, res) {
@@ -40,12 +102,52 @@ export default async function handler(req, res) {
     if (!(await claimStripeEvent(event.id))) {
       return res.status(200).json({ received: true, duplicate: true })
     }
+
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object
-      if (session.payment_status === 'paid') {
+      if (session.mode === 'subscription' || session.metadata?.kind === 'saas_subscription') {
+        if (session.subscription) {
+          const sub = await stripe.subscriptions.retrieve(session.subscription)
+          if (!sub.metadata?.firebaseUid && session.metadata?.firebaseUid) {
+            await stripe.subscriptions.update(sub.id, {
+              metadata: {
+                ...sub.metadata,
+                firebaseUid: session.metadata.firebaseUid,
+                plan: session.metadata.plan || sub.metadata?.plan || '',
+              },
+            })
+          }
+          await syncSubscription(stripe, {
+            ...sub,
+            metadata: {
+              ...sub.metadata,
+              firebaseUid: session.metadata?.firebaseUid || sub.metadata?.firebaseUid,
+              plan: session.metadata?.plan || sub.metadata?.plan,
+            },
+            client_reference_id: session.client_reference_id,
+          })
+        }
+      } else if (session.payment_status === 'paid') {
         await markQuotePaidFromStripe(session.metadata || {}, session.payment_intent)
       }
     }
+
+    if (
+      event.type === 'customer.subscription.created'
+      || event.type === 'customer.subscription.updated'
+      || event.type === 'customer.subscription.deleted'
+    ) {
+      await syncSubscription(stripe, event.data.object)
+    }
+
+    if (event.type === 'invoice.paid' || event.type === 'invoice.payment_failed') {
+      const invoice = event.data.object
+      if (invoice.subscription) {
+        const sub = await stripe.subscriptions.retrieve(invoice.subscription)
+        await syncSubscription(stripe, sub)
+      }
+    }
+
     return res.status(200).json({ received: true })
   } catch (err) {
     console.error('stripe-webhook handler error', err)

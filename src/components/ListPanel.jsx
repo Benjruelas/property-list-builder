@@ -449,7 +449,7 @@ export function ListPanel({
               iconColor={parcelBoundaryColor}
             />
             {onOpenSkipTraced && (
-              <Button variant="ghost" size="icon" onClick={onOpenSkipTraced} title="Skip-traced parcels">
+              <Button variant="ghost" size="icon" onClick={onOpenSkipTraced} title="Parcels with contacts">
                 <Phone className="h-4 w-4" />
               </Button>
             )}

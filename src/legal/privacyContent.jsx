@@ -60,12 +60,12 @@ export const PRIVACY_SECTIONS = [
           recording, and photo geotags) and the camera or photo library (for field photos). We also
           process approximate technical data such as IP address for security and rate limiting.
         </p>
-        <h3>Maps, parcels, and skip tracing</h3>
+        <h3>Maps and parcels</h3>
         <p>
-          We process map search queries, coordinates, and parcel identifiers. When users run skip
-          tracing, we send structured address (and sometimes owner name) information to third-party
-          data providers and may store returned phone numbers and emails on the lead or parcel
-          record.
+          We process map search queries, coordinates, and parcel identifiers. On the website, users
+          may look up public-records contact details for a parcel; we send structured address (and
+          sometimes owner name) information to third-party data providers and may store returned
+          phone numbers and emails on the lead or parcel record.
         </p>
         <h3>Forms, quotes, and reports (including recipients)</h3>
         <p>
@@ -112,25 +112,8 @@ export const PRIVACY_SECTIONS = [
     ),
   },
   {
-    id: 'skip-trace',
-    title: '4. Skip Tracing and Property-Owner Data',
-    body: (
-      <>
-        <p>
-          KnockScout users may enrich property records with contact information from public records
-          and commercial data providers. That processing is initiated by the user for their
-          canvassing or sales purposes. If you are a property owner whose information appears in a
-          user’s account, that user may be the primary controller of that CRM record. You may still
-          contact us at {' '}
-          <a href={`mailto:${LEGAL_CONTACT_EMAIL}`}>{LEGAL_CONTACT_EMAIL}</a>
-          {' '}and we will help facilitate appropriate requests where we can.
-        </p>
-      </>
-    ),
-  },
-  {
     id: 'sharing',
-    title: '5. How We Share Information',
+    title: '4. How We Share Information',
     body: (
       <>
         <p>We share information with:</p>
@@ -139,9 +122,10 @@ export const PRIVACY_SECTIONS = [
             <strong>Service providers</strong> who process data on our behalf, including hosting
             (Vercel), databases (Vercel KV / Redis), file storage (Cloudflare R2), authentication
             (Firebase / Google), email delivery (Resend), payments (Stripe), maps and geocoding
-            (Google Map Tiles, Mapbox), parcel data (LandRecords), skip-trace providers (such as
-            Trestle, and optionally other providers we configure), imagery providers (such as Google
-            Solar, Copernicus Sentinel Hub, EagleView), and optional error monitoring (Sentry).
+            (Google Map Tiles, Mapbox), parcel data (LandRecords), public-records contact-data
+            providers (when users look up parcel contacts on the website), imagery providers (such as
+            Google Solar, Copernicus Sentinel Hub, EagleView), and optional error monitoring
+            (Sentry).
           </li>
           <li>
             <strong>The KnockScout user who sent you a link</strong>, when you submit a form or
@@ -165,7 +149,7 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'cookies',
-    title: '6. Cookies and Similar Technologies',
+    title: '5. Cookies and Similar Technologies',
     body: (
       <>
         <p>
@@ -179,12 +163,13 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'retention',
-    title: '7. Retention',
+    title: '6. Retention',
     body: (
       <>
         <p>
-          Public form, quote, and report invite links are generally valid for about 30 days, and
-          inactive invite records may be pruned after about 90 days. Account CRM data, photos, and
+          Public form and quote invite links are generally valid for about 30 days. Photo report
+          links stay valid until the report is deleted. Inactive invite records may be pruned after
+          about 90 days. Account CRM data, photos, and
           files are retained until the account holder deletes them or requests deletion, subject to
           backups and legal retention needs. Some technical caches (for example, imagery) expire on
           shorter schedules.
@@ -194,7 +179,7 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'rights',
-    title: '8. Your Rights and Choices',
+    title: '7. Your Rights and Choices',
     body: (
       <>
         <p>
@@ -206,7 +191,8 @@ export const PRIVACY_SECTIONS = [
           example, account holder vs. form recipient).
         </p>
         <p>
-          Account holders can update much of their profile and CRM data in the app. Recipients who
+          Account holders can update much of their profile and CRM data in the app, and can
+          permanently delete their account from Settings → Delete Account. Recipients who
           received a form or quote from a business should also contact that business for requests
           about the underlying customer relationship.
         </p>
@@ -219,7 +205,7 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'ccpa',
-    title: '9. Categories of Personal Information (U.S. State Notices)',
+    title: '8. Categories of Personal Information (U.S. State Notices)',
     body: (
       <>
         <p>In the prior 12 months, depending on how the Service is used, categories may include:</p>
@@ -234,8 +220,9 @@ export const PRIVACY_SECTIONS = [
         </ul>
         <p>
           Sources include you directly, KnockScout users who import or enter lead data, device
-          sensors, and third-party map/parcel/skip-trace providers. Business purposes are described
-          in Sections 3 and 5. We do not “sell” or “share” personal information as those terms are
+          sensors, and third-party map, parcel, and public-records contact-data providers. Business
+          purposes are described in Sections 3 and 4. We do not “sell” or “share” personal information
+          as those terms are
           commonly defined for targeted advertising in the current product.
         </p>
       </>
@@ -243,7 +230,7 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'children',
-    title: '10. Children’s Privacy',
+    title: '9. Children’s Privacy',
     body: (
       <>
         <p>
@@ -256,7 +243,7 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'international',
-    title: '11. International Users',
+    title: '10. International Users',
     body: (
       <>
         <p>
@@ -269,7 +256,7 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'changes',
-    title: '12. Changes to This Policy',
+    title: '11. Changes to This Policy',
     body: (
       <>
         <p>
@@ -282,7 +269,7 @@ export const PRIVACY_SECTIONS = [
   },
   {
     id: 'contact',
-    title: '13. Contact',
+    title: '12. Contact',
     body: (
       <>
         <p>

@@ -114,6 +114,11 @@ export default async function handler(req, res) {
 
   const { method, body = {} } = req
 
+  if (method === 'POST' || method === 'PATCH' || method === 'DELETE') {
+    const { requirePlanFeature } = await import('./_lib/billingStore.js')
+    if (!(await requirePlanFeature(user, res, 'forms'))) return
+  }
+
   try {
     if (method === 'GET') {
       const [all, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])

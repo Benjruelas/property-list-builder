@@ -6,17 +6,17 @@
  */
 
 [data-ui-theme='light'] {
-  --map-panel-ink-faint: rgba(17, 24, 39, 0.38);
-  --map-panel-ink-muted: rgba(17, 24, 39, 0.52);
-  --map-panel-ink-soft: rgba(17, 24, 39, 0.62);
-  --map-panel-ink-secondary: rgba(17, 24, 39, 0.78);
-  --map-panel-ink-strong: rgba(17, 24, 39, 0.88);
-  --map-panel-ink-emphasis: rgba(17, 24, 39, 0.94);
-  --map-panel-surface-subtle: rgba(0, 0, 0, 0.03);
-  --map-panel-surface-muted: rgba(0, 0, 0, 0.05);
-  --map-panel-surface-hover: rgba(0, 0, 0, 0.07);
-  --map-panel-stroke: rgba(0, 0, 0, 0.1);
-  --map-panel-stroke-strong: rgba(0, 0, 0, 0.16);
+  --map-panel-ink-faint: rgba(17, 24, 39, 0.52);
+  --map-panel-ink-muted: rgba(17, 24, 39, 0.64);
+  --map-panel-ink-soft: rgba(17, 24, 39, 0.72);
+  --map-panel-ink-secondary: rgba(17, 24, 39, 0.84);
+  --map-panel-ink-strong: rgba(17, 24, 39, 0.92);
+  --map-panel-ink-emphasis: rgba(11, 18, 32, 0.96);
+  --map-panel-surface-subtle: rgba(0, 0, 0, 0.035);
+  --map-panel-surface-muted: rgba(0, 0, 0, 0.055);
+  --map-panel-surface-hover: rgba(0, 0, 0, 0.08);
+  --map-panel-stroke: rgba(0, 0, 0, 0.14);
+  --map-panel-stroke-strong: rgba(0, 0, 0, 0.22);
 }
 
 /* Surfaces that use dark-theme utility classes */
@@ -267,8 +267,16 @@
   border-color: var(--map-panel-input-border) !important;
   color: var(--map-panel-text) !important;
 }
-[data-ui-theme='light'] :is(.map-panel.lead-details-panel, .map-panel.deal-details-panel) .lead-detail-field:focus {
-  border-color: rgba(0, 0, 0, 0.28) !important;
+[data-ui-theme='light'] :is(.map-panel.lead-details-panel, .map-panel.deal-details-panel) .lead-detail-field:focus,
+[data-ui-theme='light'] :is(.map-panel.lead-details-panel, .map-panel.deal-details-panel) .lead-detail-field:focus-visible,
+[data-ui-theme='light'] :is(.map-panel.lead-details-panel, .map-panel.deal-details-panel) textarea.lead-detail-field:focus,
+[data-ui-theme='light'] :is(.map-panel.lead-details-panel, .map-panel.deal-details-panel) textarea.lead-detail-field:focus-visible,
+[data-ui-theme='light'] :is(.map-panel, .list-panel) textarea:focus,
+[data-ui-theme='light'] :is(.map-panel, .list-panel) textarea:focus-visible {
+  outline: 2px solid var(--map-panel-focus-ring) !important;
+  outline-offset: 2px;
+  border-color: var(--map-panel-focus-ring) !important;
+  box-shadow: 0 0 0 3px var(--map-panel-focus-glow) !important;
 }
 [data-ui-theme='light'] :is(.map-panel.lead-details-panel, .map-panel.deal-details-panel) .lead-detail-section button:not(.lead-detail-deal-card):not(.lead-detail-action-tile):not(.lead-detail-contact-row):not(.panel-filter-option):not(.lead-detail-status-btn),
 [data-ui-theme='light'] :is(.map-panel.lead-details-panel, .map-panel.deal-details-panel) .lead-detail-section .panel-filter-option:not(.panel-filter-option--status-active),
@@ -286,21 +294,41 @@
   opacity: 0.82;
 }
 
-/* Filter / tag pills */
-[data-ui-theme='light'] .panel-filter-option {
+/* Filter / tag pills — mute only neutral idle chips; status/tag tints stay live */
+[data-ui-theme='light'] .panel-filter-option:not(.panel-filter-option--active):not(.panel-filter-option--status-active):not(.panel-filter-option--status-idle):not(.tag-chip--filter) {
   border-color: var(--map-panel-stroke-strong) !important;
   background: var(--map-panel-surface-muted) !important;
   color: var(--map-panel-ink-soft) !important;
 }
-[data-ui-theme='light'] .panel-filter-option:hover:not(:disabled) {
+[data-ui-theme='light'] .panel-filter-option:not(.panel-filter-option--active):not(.panel-filter-option--status-active):not(.panel-filter-option--status-idle):not(.tag-chip--filter):hover:not(:disabled) {
   background: var(--map-panel-surface-hover) !important;
   border-color: rgba(0, 0, 0, 0.22) !important;
   color: var(--map-panel-text) !important;
 }
 [data-ui-theme='light'] .panel-filter-option--active {
-  border-color: rgba(0, 0, 0, 0.28) !important;
-  background: rgba(0, 0, 0, 0.08) !important;
-  color: var(--map-panel-text) !important;
+  border-color: rgba(37, 99, 235, 0.55) !important;
+  background: rgba(37, 99, 235, 0.14) !important;
+  color: #1e3a8a !important;
+  box-shadow:
+    0 0 0 1px rgba(37, 99, 235, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 0.5);
+}
+[data-ui-theme='light'] .panel-filter-option--active:hover:not(:disabled) {
+  background: rgba(37, 99, 235, 0.2) !important;
+  border-color: rgba(37, 99, 235, 0.7) !important;
+  color: #1e3a8a !important;
+}
+[data-ui-theme='light'] .panel-filter-option--status-idle {
+  opacity: 0.7;
+}
+[data-ui-theme='light'] .panel-filter-option--status-active {
+  opacity: 1;
+  filter: none;
+}
+[data-ui-theme='light'] .panel-filter-trigger--active {
+  color: #1e3a8a !important;
+  background: rgba(37, 99, 235, 0.12) !important;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.35);
 }
 [data-ui-theme='light'] .tag-chip-add {
   border-color: var(--map-panel-stroke-strong) !important;
@@ -383,29 +411,129 @@
 }
 
 /* Schedule panel calendar */
+[data-ui-theme='light'] .schedule-panel .schedule-toolbar-label,
+[data-ui-theme='light'] .schedule-panel .schedule-time-col-date,
+[data-ui-theme='light'] .schedule-panel .schedule-month-day-num {
+  color: var(--map-panel-text) !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-empty-state {
+  color: var(--map-panel-ink-soft) !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-team-toggle {
+  border-color: var(--map-panel-stroke-strong) !important;
+  color: var(--map-panel-ink-soft) !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-team-toggle--active {
+  border-color: rgba(37, 99, 235, 0.45) !important;
+  background: rgba(37, 99, 235, 0.1) !important;
+  color: #1d4ed8 !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-time-col-dow,
+[data-ui-theme='light'] .schedule-panel .schedule-month-more,
 [data-ui-theme='light'] .schedule-panel .schedule-calendar-weekday-header {
   border-color: var(--map-panel-stroke) !important;
-  color: var(--map-panel-ink-muted) !important;
+  color: var(--map-panel-ink-soft) !important;
 }
-[data-ui-theme='light'] .schedule-panel .schedule-calendar-month-grid > button.schedule-calendar-day-cell {
+[data-ui-theme='light'] .schedule-panel .schedule-calendar-month-grid {
+  --schedule-grid-line: rgba(0, 0, 0, 0.18);
+}
+[data-ui-theme='light'] .schedule-panel .schedule-calendar-month-grid > .schedule-calendar-day-cell {
   color: var(--map-panel-text) !important;
-  border-color: var(--map-panel-stroke) !important;
-}
-[data-ui-theme='light'] .schedule-panel .schedule-task-pill {
-  background: var(--map-panel-surface-muted) !important;
-  color: var(--map-panel-ink-strong) !important;
-  border-left-color: rgba(37, 99, 235, 0.55) !important;
+  border-color: var(--schedule-grid-line) !important;
+  background: rgba(0, 0, 0, 0.02) !important;
   box-shadow: none !important;
 }
+[data-ui-theme='light'] .schedule-panel .schedule-calendar-month-grid > .schedule-calendar-day-cell:hover {
+  background: rgba(0, 0, 0, 0.05) !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-calendar-month-grid > .schedule-calendar-day-cell.schedule-day-today {
+  background: rgba(37, 99, 235, 0.08) !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-calendar-month-grid > .schedule-calendar-pad-cell {
+  border-color: var(--schedule-grid-line) !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-task-pill {
+  background: rgba(37, 99, 235, 0.1) !important;
+  color: var(--map-panel-text) !important;
+  border-left-color: rgba(37, 99, 235, 0.7) !important;
+  box-shadow: none !important;
+}
+[data-ui-theme='light'] .schedule-panel .schedule-task-pill-title {
+  color: var(--map-panel-text) !important;
+}
 [data-ui-theme='light'] .schedule-panel .schedule-task-pill-meta {
+  color: var(--map-panel-ink-soft) !important;
+}
+
+/* Tasks panel rows — match schedule block readability on light */
+[data-ui-theme='light'] .tasks-panel .tasks-panel-section-title {
+  color: var(--map-panel-ink-strong) !important;
+}
+[data-ui-theme='light'] .tasks-panel .tasks-panel-section-count {
   color: var(--map-panel-ink-muted) !important;
+  background: rgba(0, 0, 0, 0.06) !important;
+}
+[data-ui-theme='light'] .tasks-panel .tasks-panel-section-toggle:hover {
+  background: rgba(0, 0, 0, 0.04) !important;
+}
+[data-ui-theme='light'] .tasks-panel .tasks-panel-closed-heading {
+  color: var(--map-panel-ink-muted) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row {
+  background: rgba(37, 99, 235, 0.08) !important;
+  border-color: rgba(37, 99, 235, 0.22) !important;
+  border-left-color: rgba(37, 99, 235, 0.65) !important;
+  color: var(--map-panel-ink-strong) !important;
+  box-shadow: none !important;
+}
+[data-ui-theme='light'] .tasks-panel-row:hover {
+  background: rgba(37, 99, 235, 0.12) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row--done {
+  background: rgba(0, 0, 0, 0.03) !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+  border-left-color: rgba(0, 0, 0, 0.2) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row--overdue:not(.tasks-panel-row--done) {
+  background: rgba(220, 38, 38, 0.08) !important;
+  border-color: rgba(220, 38, 38, 0.22) !important;
+  border-left-color: rgba(220, 38, 38, 0.7) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row-title {
+  color: var(--map-panel-ink-strong) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row--done .tasks-panel-row-title {
+  color: var(--map-panel-ink-muted) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row-meta,
+[data-ui-theme='light'] .tasks-panel-row-due {
+  color: var(--map-panel-ink-muted) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row-due--overdue {
+  color: #dc2626 !important;
+}
+[data-ui-theme='light'] .tasks-panel-row-check {
+  color: var(--map-panel-ink-muted) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row-menu-btn {
+  color: var(--map-panel-ink-faint) !important;
+}
+[data-ui-theme='light'] .tasks-panel-row-menu-btn:hover {
+  color: var(--map-panel-ink-strong) !important;
+  background: rgba(0, 0, 0, 0.06) !important;
 }
 [data-ui-theme='light'] .schedule-panel .schedule-week-time-label {
   border-color: var(--map-panel-stroke) !important;
-  color: var(--map-panel-ink-faint) !important;
+  color: var(--map-panel-ink-soft) !important;
 }
 [data-ui-theme='light'] .schedule-panel button.schedule-week-grid-cell {
   border-color: var(--map-panel-stroke) !important;
+}
+[data-ui-theme='light'] .schedule-panel button.schedule-week-grid-cell.schedule-week-grid-cell--today {
+  background: rgba(37, 99, 235, 0.05) !important;
+}
+[data-ui-theme='light'] .schedule-panel button.schedule-week-grid-cell:hover {
+  background: rgba(0, 0, 0, 0.04) !important;
 }
 
 /* Share dialog */
@@ -564,21 +692,28 @@
 /* Schedule panel chrome */
 [data-ui-theme='light'] .schedule-view-seg {
   background: var(--map-panel-surface-muted) !important;
-  border-color: var(--map-panel-stroke) !important;
+  border-color: var(--map-panel-stroke-strong) !important;
 }
-[data-ui-theme='light'] .schedule-view-seg button {
-  color: var(--map-panel-ink-muted) !important;
+[data-ui-theme='light'] .schedule-view-seg button,
+[data-ui-theme='light'] .schedule-view-seg .schedule-view-seg-btn {
+  color: var(--map-panel-ink-soft) !important;
 }
-[data-ui-theme='light'] .schedule-view-seg button.schedule-view-seg-active {
+[data-ui-theme='light'] .schedule-view-seg button:hover:not(.schedule-view-seg-active),
+[data-ui-theme='light'] .schedule-view-seg .schedule-view-seg-btn:hover:not(.schedule-view-seg-active) {
+  color: var(--map-panel-text) !important;
+  background: var(--map-panel-surface-hover) !important;
+}
+[data-ui-theme='light'] .schedule-view-seg button.schedule-view-seg-active,
+[data-ui-theme='light'] .schedule-view-seg .schedule-view-seg-btn.schedule-view-seg-active {
   background: #ffffff !important;
   color: var(--map-panel-text) !important;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08) !important;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), inset 0 0 0 1px rgba(0, 0, 0, 0.12) !important;
 }
 [data-ui-theme='light'] .schedule-nav-btn,
 [data-ui-theme='light'] .schedule-today-btn {
   background: var(--map-panel-surface-muted) !important;
-  border-color: var(--map-panel-stroke) !important;
-  color: var(--map-panel-ink-soft) !important;
+  border-color: var(--map-panel-stroke-strong) !important;
+  color: var(--map-panel-text) !important;
 }
 [data-ui-theme='light'] .schedule-nav-btn:hover,
 [data-ui-theme='light'] .schedule-today-btn:hover {
@@ -587,6 +722,7 @@
 }
 [data-ui-theme='light'] .schedule-panel .schedule-calendar-month-grid > .schedule-calendar-pad-cell {
   background: rgba(0, 0, 0, 0.04) !important;
+  border-color: var(--schedule-grid-line, rgba(0, 0, 0, 0.18)) !important;
 }
 
 /* Create-list / task form meridiem toggle */
@@ -742,16 +878,20 @@
 
 /* Week/day task blocks */
 [data-ui-theme='light'] .schedule-task-block {
-  background: rgba(59, 130, 246, 0.1) !important;
-  border-color: rgba(59, 130, 246, 0.22) !important;
+  background: rgba(37, 99, 235, 0.12) !important;
+  border-color: rgba(37, 99, 235, 0.28) !important;
+  border-left-color: rgba(37, 99, 235, 0.75) !important;
   color: var(--map-panel-text) !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06) !important;
 }
 [data-ui-theme='light'] .schedule-task-block:hover {
-  background: rgba(59, 130, 246, 0.16) !important;
+  background: rgba(37, 99, 235, 0.18) !important;
+}
+[data-ui-theme='light'] .schedule-task-block-title {
+  color: var(--map-panel-text) !important;
 }
 [data-ui-theme='light'] .schedule-task-block-meta {
-  color: var(--map-panel-ink-muted) !important;
+  color: var(--map-panel-ink-soft) !important;
 }
 
 /* List panel create/cancel buttons */
@@ -1002,8 +1142,10 @@
   color: var(--map-panel-text) !important;
 }
 
-/* Deal pipeline cards (dark wells in index.css) */
-[data-ui-theme='light'] .deal-pipeline-panel .deal-pipeline-lead-card.lead-detail-deal-card {
+/* Deal pipeline + Leads board cards (dark wells in index.css) */
+[data-ui-theme='light'] .deal-pipeline-panel .deal-pipeline-lead-card.lead-detail-deal-card,
+[data-ui-theme='light'] .leads-panel .leads-status-board .deal-pipeline-lead-card.lead-detail-deal-card,
+[data-ui-theme='light'] .deals-panel .deals-status-board .deal-pipeline-lead-card.lead-detail-deal-card {
   color: var(--map-panel-text) !important;
 }
 [data-ui-theme='light'] .deal-pipeline-lead-card select {
@@ -1028,8 +1170,9 @@
 /* Focus rings that assume dark glass */
 [data-ui-theme='light'] :is(.map-panel, .list-panel, .share-list-dialog, .email-panel, .phone-action-panel, .parcel-details-panel, [data-tag-picker-menu], [data-panel-filter-menu]) .focus\:ring-white\/25:focus,
 [data-ui-theme='light'] :is(.map-panel, .list-panel, .share-list-dialog, .email-panel, .phone-action-panel, .parcel-details-panel, [data-tag-picker-menu], [data-panel-filter-menu]) .focus\:border-white\/25:focus {
-  --tw-ring-color: rgba(0, 0, 0, 0.15) !important;
-  border-color: rgba(0, 0, 0, 0.22) !important;
+  --tw-ring-color: var(--map-panel-focus-glow) !important;
+  border-color: var(--map-panel-focus-ring) !important;
+  box-shadow: 0 0 0 3px var(--map-panel-focus-glow) !important;
 }
 
 /* Keep white text on saturated action buttons */

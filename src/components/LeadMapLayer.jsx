@@ -1,19 +1,25 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Source, Layer } from 'react-map-gl/maplibre'
 import {
   buildLeadMapGeoJSON,
+  buildParcelCentroidIndex,
   distinctLeadMapColors,
 } from '@/utils/leadMapFeatures'
-import { hexToRgba } from '@/utils/leadStatusMapColors'
+import { PARCEL_FILL_LAYERS } from '@/config/parcelTiles'
+import { CARTO_LABELS_LAYER_ID } from '@/config/mapProviders'
+import {
+  DOTS_MIN_ZOOM,
+  HEATMAP_MAX_ZOOM,
+  heatmapPaintForColor,
+  leadGlowPaint,
+  PARCEL_CLOSE_ZOOM,
+} from '@/utils/leadMapStyle'
 
 const SOURCE_ID = 'leads-map'
 const GLOW_LAYER = 'leads-map-glow'
 const CORE_LAYER = 'leads-map-core'
 const ICON_LAYER = 'leads-map-icon'
 const ICON_ID = 'leads-map-user-icon'
-
-const HEATMAP_MAX_ZOOM = 12
-const DOTS_MIN_ZOOM = 10
 
 function colorLayerKey(hex) {
   return String(hex || '').replace('#', '').toLowerCase()
@@ -60,41 +66,21 @@ function ensureLeadIcon(map) {
   }
 }
 
-function heatmapPaintForColor(hex) {
-  return {
-    'heatmap-weight': ['get', 'weight'],
-    'heatmap-intensity': [
-      'interpolate', ['linear'], ['zoom'],
-      1, 0.6,
-      8, 1.1,
-      HEATMAP_MAX_ZOOM, 1.4,
-    ],
-    'heatmap-radius': [
-      'interpolate', ['linear'], ['zoom'],
-      1, 12,
-      8, 22,
-      HEATMAP_MAX_ZOOM, 28,
-    ],
-    'heatmap-opacity': [
-      'interpolate', ['linear'], ['zoom'],
-      DOTS_MIN_ZOOM, 0.85,
-      11, 0.45,
-      HEATMAP_MAX_ZOOM, 0,
-    ],
-    'heatmap-color': [
-      'interpolate', ['linear'], ['heatmap-density'],
-      0, 'rgba(0,0,0,0)',
-      0.15, hexToRgba(hex, 0.15),
-      0.4, hexToRgba(hex, 0.45),
-      0.7, hexToRgba(hex, 0.75),
-      1, hex,
-    ],
+function queryParcelFeatures(map) {
+  try {
+    const layers = PARCEL_FILL_LAYERS.filter((id) => {
+      try { return !!map.getLayer?.(id) } catch { return false }
+    })
+    if (!layers.length) return []
+    return map.queryRenderedFeatures({ layers }) || []
+  } catch {
+    return []
   }
 }
 
 /**
  * Always-on lead overlay: status heatmaps (zoomed out), glowing dots + lead icon,
- * click opens lead details.
+ * click opens lead details. Icons snap to parcel centroids when tiles are loaded.
  */
 export function LeadMapLayer({
   mapRef,
@@ -107,9 +93,74 @@ export function LeadMapLayer({
   const onLeadClickRef = useRef(onLeadClick)
   useEffect(() => { onLeadClickRef.current = onLeadClick }, [onLeadClick])
 
+  const [centroidByParcelId, setCentroidByParcelId] = useState(() => new Map())
+  const [labelBeforeId, setLabelBeforeId] = useState(undefined)
+
+  const refreshCentroids = useCallback(() => {
+    const map = mapRef?.current
+    if (!map) return
+    const next = buildParcelCentroidIndex(queryParcelFeatures(map))
+    setCentroidByParcelId((prev) => {
+      if (prev.size === next.size) {
+        let same = true
+        for (const [k, v] of next) {
+          const p = prev.get(k)
+          if (!p || p[0] !== v[0] || p[1] !== v[1]) {
+            same = false
+            break
+          }
+        }
+        if (same) return prev
+      }
+      return next
+    })
+  }, [mapRef])
+
+  useEffect(() => {
+    if (!mapReady) return undefined
+    const map = mapRef?.current
+    if (!map) return undefined
+
+    const syncLabelStack = () => {
+      try {
+        setLabelBeforeId(map.getLayer?.(CARTO_LABELS_LAYER_ID) ? CARTO_LABELS_LAYER_ID : undefined)
+      } catch {
+        setLabelBeforeId(undefined)
+      }
+    }
+    syncLabelStack()
+    map.on?.('styledata', syncLabelStack)
+    map.on?.('style.load', syncLabelStack)
+    return () => {
+      map.off?.('styledata', syncLabelStack)
+      map.off?.('style.load', syncLabelStack)
+    }
+  }, [mapRef, mapReady])
+
+  useEffect(() => {
+    if (!mapReady) return undefined
+    const map = mapRef?.current
+    if (!map) return undefined
+
+    const onSettle = () => refreshCentroids()
+    refreshCentroids()
+    map.on?.('moveend', onSettle)
+    map.on?.('zoomend', onSettle)
+    map.on?.('idle', onSettle)
+    return () => {
+      map.off?.('moveend', onSettle)
+      map.off?.('zoomend', onSettle)
+      map.off?.('idle', onSettle)
+    }
+  }, [mapRef, mapReady, refreshCentroids, leads.length])
+
   const geojson = useMemo(
-    () => buildLeadMapGeoJSON(leads, { dealCountByLead, leadStatuses }),
-    [leads, dealCountByLead, leadStatuses],
+    () => buildLeadMapGeoJSON(leads, {
+      dealCountByLead,
+      leadStatuses,
+      centroidByParcelId,
+    }),
+    [leads, dealCountByLead, leadStatuses, centroidByParcelId],
   )
 
   const statusColors = useMemo(() => distinctLeadMapColors(geojson), [geojson])
@@ -200,6 +251,7 @@ export function LeadMapLayer({
             id={`leads-heat-${key}`}
             type="heatmap"
             maxzoom={HEATMAP_MAX_ZOOM}
+            beforeId={labelBeforeId}
             filter={['==', ['get', 'color'], color]}
             paint={heatmapPaintForColor(color)}
           />
@@ -209,35 +261,22 @@ export function LeadMapLayer({
         id={GLOW_LAYER}
         type="circle"
         minzoom={DOTS_MIN_ZOOM}
-        paint={{
-          'circle-color': ['get', 'color'],
-          'circle-radius': [
-            'interpolate', ['linear'], ['zoom'],
-            DOTS_MIN_ZOOM, 10,
-            15, 16,
-            18, 20,
-          ],
-          'circle-blur': 0.85,
-          'circle-opacity': [
-            'interpolate', ['linear'], ['zoom'],
-            DOTS_MIN_ZOOM, 0,
-            11, 0.35,
-            12, 0.55,
-            15, 0.65,
-          ],
-        }}
+        beforeId={labelBeforeId}
+        paint={leadGlowPaint()}
       />
       <Layer
         id={CORE_LAYER}
         type="circle"
         minzoom={DOTS_MIN_ZOOM}
+        beforeId={labelBeforeId}
         paint={{
           'circle-color': ['get', 'color'],
           'circle-radius': [
             'interpolate', ['linear'], ['zoom'],
             DOTS_MIN_ZOOM, 4,
             15, 7,
-            18, 9,
+            PARCEL_CLOSE_ZOOM, 6,
+            18, 7,
           ],
           'circle-stroke-width': 1.5,
           'circle-stroke-color': '#ffffff',
@@ -261,6 +300,7 @@ export function LeadMapLayer({
         id={ICON_LAYER}
         type="symbol"
         minzoom={DOTS_MIN_ZOOM}
+        beforeId={labelBeforeId}
         layout={{
           'icon-image': ICON_ID,
           'icon-size': [

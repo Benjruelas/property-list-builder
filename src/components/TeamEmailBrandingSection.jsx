@@ -7,7 +7,7 @@ import { updateTeamSettings } from '@/utils/teams'
 import { getTeamEmailBranding, readLogoFileAsDataUrl } from '@/utils/profile'
 import { FilePreviewOverlay } from './ui/FilePreviewOverlay'
 
-export function TeamEmailBrandingSection({ team, getToken, onSaved, disabled }) {
+export function TeamEmailBrandingSection({ team, getToken, onSaved, disabled, embedded = false }) {
   const initial = getTeamEmailBranding(team)
   const [businessName, setBusinessName] = useState(initial.businessName)
   const [companyPhone, setCompanyPhone] = useState(initial.companyPhone)
@@ -56,12 +56,8 @@ export function TeamEmailBrandingSection({ team, getToken, onSaved, disabled }) 
     }
   }
 
-  return (
-    <div className="mb-5 rounded-md border border-white/10 p-3 bg-black/10">
-      <div className="flex items-center gap-2 mb-2">
-        <Building2 className="h-3.5 w-3.5 text-gray-400" />
-        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Client emails</p>
-      </div>
+  const body = (
+    <>
       <p className="text-[11px] text-gray-500 mb-3">
         Logo and business name appear on quote and form emails your team sends to clients.
       </p>
@@ -165,6 +161,18 @@ export function TeamEmailBrandingSection({ team, getToken, onSaved, disabled }) 
         }] : []}
         initialIndex={0}
       />
+    </>
+  )
+
+  if (embedded) return <div>{body}</div>
+
+  return (
+    <div className="mb-5 rounded-md border border-white/10 p-3 bg-black/10">
+      <div className="flex items-center gap-2 mb-2">
+        <Building2 className="h-3.5 w-3.5 text-gray-400" />
+        <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Client emails</p>
+      </div>
+      {body}
     </div>
   )
 }
