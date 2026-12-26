@@ -355,6 +355,8 @@ function PhotoCaptureModalInner({
   const displayScale = displayScaleForZoom(zoomFactor, trackZoomRange)
   const activePreset = nearestPresetLabel(zoomFactor)
   const wideZoomAvailable = !useNativePreview && trackZoomRange != null && trackZoomRange.min < 1
+  const minZoom = trackZoomRange?.min != null && trackZoomRange.min < 1 ? trackZoomRange.min : 1
+  const maxZoom = Math.max(MAX_ZOOM, trackZoomRange?.max ?? MAX_ZOOM)
 
   const syncTrackZoom = useCallback((stream, factor, range) => {
     if (!stream || !range) return
