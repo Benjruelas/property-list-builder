@@ -134,6 +134,7 @@ export default async function handler(req, res) {
           return res.status(400).json({ error: e.message })
         }
       }
+      if (!newList.teamId && ctx.team?.id) newList.teamId = ctx.team.id
 
       await mutateLists((current) => appendList(current, newList))
 
@@ -177,10 +178,13 @@ export default async function handler(req, res) {
       const isOwner = canChangeVisibility(access)
 
       if (!isOwner) {
-        if (name !== undefined || sharedWith !== undefined || teamShares !== undefined || body.visibility !== undefined || body.sharedMemberUids !== undefined) {
+        if (sharedWith !== undefined || teamShares !== undefined || body.visibility !== undefined || body.sharedMemberUids !== undefined) {
+          return res.status(403).json({ error: 'Only the list owner can change sharing' })
+        }
+        if (name !== undefined && access !== 'admin' && access !== 'admin_view') {
           return res.status(403).json({ error: 'Only the list owner can change name or sharing' })
         }
-        if (newParcels === undefined && removeParcels === undefined) {
+        if (newParcels === undefined && removeParcels === undefined && name === undefined) {
           return res.status(400).json({ error: 'No permitted updates' })
         }
       }
