@@ -23,10 +23,16 @@ export function profitValueClass(profit) {
   return ''
 }
 
+/** A sell price with no cost is the price, not a markup on $0. */
+export function hasExplicitUnitPrice(item) {
+  if (item?.priceOverridden) return true
+  return parseQuoteAmount(item?.unitPrice) > 0 && parseQuoteAmount(item?.unitCost) === 0
+}
+
 export function computeLineSellUnitPrice(item) {
   const unitCost = parseQuoteAmount(item?.unitCost)
   const markup = Math.max(0, parseQuoteAmount(item?.markupPercent))
-  if (item?.priceOverridden) {
+  if (hasExplicitUnitPrice(item)) {
     return parseQuoteAmount(item?.unitPrice)
   }
   return Math.round(unitCost * (1 + markup / 100) * 100) / 100
@@ -84,7 +90,7 @@ export function normalizeQuoteLineItems(items) {
       const quantity = Math.max(0, parseQuoteAmount(item?.quantity) || 1)
       const unitCost = parseQuoteAmount(item?.unitCost)
       const markupPercent = Math.max(0, parseQuoteAmount(item?.markupPercent))
-      const priceOverridden = !!item?.priceOverridden
+      const priceOverridden = hasExplicitUnitPrice(item)
       const draft = {
         id: item?.id || createQuoteLineItem().id,
         name: String(item?.name ?? '').trim(),
@@ -119,6 +125,20 @@ export function applyGlobalMarkup(lineItems, markupPercent) {
       return { ...item, markupPercent: rate }
     })
   )
+}
+
+/**
+ * Public quote payloads omit cost and the override flag. Keep a priced line's
+ * sell price when the page recomputes totals for optional add-ons.
+ */
+export function lineForPublicTotals(item) {
+  if (!item) return item
+  const unitPrice = parseQuoteAmount(item.unitPrice)
+  const amount = parseQuoteAmount(item.amount)
+  if (!(item.priceOverridden || unitPrice > 0 || amount > 0)) return item
+  const quantity = Math.max(parseQuoteAmount(item.quantity) || 1, 0) || 1
+  const resolved = unitPrice > 0 ? unitPrice : Math.round((amount / quantity) * 100) / 100
+  return { ...item, priceOverridden: true, unitPrice: resolved }
 }
 
 export function computeQuoteTotals(lineItems, taxRate = 0, { selectedOptionalIds = null } = {}) {
