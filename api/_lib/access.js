@@ -3,8 +3,6 @@
  * See Design Consistency Contract: owner | admin_view | admin | collaborator | null
  */
 
-import { resolveAccess as legacyResolveAccess } from './teams.js'
-
 export function uidsMatch(a, b) {
   if (a == null || b == null || a === '' || b === '') return false
   return String(a) === String(b)
@@ -53,7 +51,8 @@ export function normalizeResourceVisibility(resource, defaultTeamId = null) {
 
   const teamShares = Array.isArray(r.teamShares) ? r.teamShares.filter(Boolean) : []
   if (teamShares.length > 0) {
-    r.teamId = r.teamId || teamShares[0] || defaultTeamId
+    // Only an id stored on the record counts. Never inherit the viewer's team.
+    r.teamId = r.teamId || teamShares[0]
     r.visibility = VISIBILITY.TEAM
     r.sharedMemberUids = []
   } else {
@@ -61,7 +60,7 @@ export function normalizeResourceVisibility(resource, defaultTeamId = null) {
     r.sharedMemberUids = Array.isArray(r.sharedMemberUids) ? r.sharedMemberUids : []
   }
 
-  if (r.teamId == null && defaultTeamId) r.teamId = defaultTeamId
+  void defaultTeamId
   return r
 }
 
@@ -87,8 +86,19 @@ function userInSharedMembers(resource, uid) {
   return ids.includes(uid)
 }
 
+function nonEmptyId(id) {
+  if (id == null) return ''
+  return String(id).trim()
+}
+
+function sameNonEmptyId(a, b) {
+  const left = nonEmptyId(a)
+  const right = nonEmptyId(b)
+  return left !== '' && left === right
+}
+
 function isMemberOfTeam(team, uid) {
-  if (!team || !uid) return false
+  if (!team || !uid || !nonEmptyId(team.id)) return false
   return (
     team.ownerId === uid ||
     (Array.isArray(team.members) && team.members.some((m) => m.uid === uid))
@@ -104,21 +114,20 @@ function resourceSharedWithUser(resource, user, team, teamsIndex = {}) {
     return true
   }
 
-  const resourceTeam = r.teamId ? teamsIndex[r.teamId] : null
-  if (r.visibility === VISIBILITY.TEAM && resourceTeam && isMemberOfTeam(resourceTeam, user.uid)) {
-    return true
-  }
-
-  if (team && r.teamId === team.id) {
-    if (r.visibility === VISIBILITY.TEAM) return true
-    if (r.visibility === VISIBILITY.MEMBERS) return userInSharedMembers(r, user.uid)
-  }
-
-  if (r.visibility === VISIBILITY.TEAM && Array.isArray(r.teamShares) && r.teamShares.length > 0) {
-    return legacyResolveAccess(r, user, teamsIndex) === 'collaborator'
+  if (r.visibility === VISIBILITY.TEAM) {
+    if (!nonEmptyId(r.teamId)) return false
+    const resourceTeam = teamsIndex[r.teamId]
+      || (team && sameNonEmptyId(team.id, r.teamId) ? team : null)
+    return !!(resourceTeam && isMemberOfTeam(resourceTeam, user.uid))
   }
 
   return false
+}
+
+function sharedWithEmail(resource, user) {
+  const userEmail = (user?.email || '').toLowerCase().trim()
+  if (!userEmail || !Array.isArray(resource?.sharedWith)) return false
+  return resource.sharedWith.some((email) => (email || '').toLowerCase().trim() === userEmail)
 }
 
 /**
@@ -137,7 +146,8 @@ export function resolveResourceAccess(resource, user, { team = null, teamsIndex 
 
   const memberRole = team ? getTeamMemberRole(team, user.uid) : null
   const isAdmin = memberRole === 'admin'
-  const onSameTeam = team && r.teamId === team.id && memberRole
+  // Team access is only for a member of that team. A matching team object is not enough.
+  const onSameTeam = !!(team && sameNonEmptyId(r.teamId, team.id) && memberRole)
 
   if (onSameTeam && isAdmin) {
     if (r.visibility === VISIBILITY.PRIVATE) return 'admin_view'
@@ -145,9 +155,7 @@ export function resolveResourceAccess(resource, user, { team = null, teamsIndex 
   }
 
   if (resourceSharedWithUser(r, user, team, teamsIndex)) return 'collaborator'
-
-  const legacy = legacyResolveAccess(r, user, teamsIndex)
-  if (legacy === 'collaborator') return 'collaborator'
+  if (sharedWithEmail(r, user)) return 'collaborator'
 
   return null
 }

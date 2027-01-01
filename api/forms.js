@@ -10,6 +10,7 @@ import {
   buildAccessContext,
   getResourceAccess,
   filterVisibleResources,
+  canView,
   canEdit,
   canDelete,
   canChangeVisibility,
@@ -190,6 +191,9 @@ export default async function handler(req, res) {
       const ctx = buildAccessContext(allTeams, user)
       const teamsIndex = ctx.teamsIndex
       const access = getResourceAccess(t, user, ctx)
+      if (!canView(access)) {
+        return res.status(403).json({ error: 'You do not have access to this template' })
+      }
       if (!canEdit(access) && lastUsedAt === undefined) {
         return sendJson(res, 403, { error: 'You do not have access to this template' })
       }
