@@ -63,7 +63,7 @@ export default async function handler(req, res) {
     const allTeams = await getAllTeams()
     const teamsIndex = fullTeamsIndex(allTeams)
     const membership = userHasTeamMembership(allTeams, user.uid)
-    const all = await getAllTasks()
+    const all = await getAllTasks(method === 'GET' ? {} : { fresh: true })
 
     if (method === 'GET') {
       const tasks = all.filter((t) => taskVisibleToUser(t, user, membership))

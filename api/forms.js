@@ -220,7 +220,7 @@ export default async function handler(req, res) {
       } = body
       if (!templateId) return res.status(400).json({ error: 'templateId is required' })
 
-      const [all, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
+      const [all, allTeams] = await Promise.all([getAllFormTemplates({ fresh: true }), getAllTeams()])
       const idx = all.findIndex((t) => t.id === templateId)
       if (idx === -1) return res.status(404).json({ error: 'Template not found' })
 
@@ -378,7 +378,7 @@ export default async function handler(req, res) {
       const { templateId } = body
       if (!templateId) return res.status(400).json({ error: 'templateId is required' })
 
-      const [all, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
+      const [all, allTeams] = await Promise.all([getAllFormTemplates({ fresh: true }), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((t) => t.id === templateId)
       if (idx === -1) return res.status(404).json({ error: 'Template not found' })

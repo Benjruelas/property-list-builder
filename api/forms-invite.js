@@ -92,7 +92,7 @@ export default async function handler(req, res) {
       return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
     }
 
-    const [templates, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
+    const [templates, allTeams] = await Promise.all([getAllFormTemplates({ fresh: true }), getAllTeams()])
     const template = templates.find((t) => t.id === String(templateId))
     if (!template) return res.status(404).json({ error: 'Template not found' })
     if (!template.originalPdfKey) {

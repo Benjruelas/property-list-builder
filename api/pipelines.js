@@ -445,7 +445,7 @@ export default async function handler(req, res) {
       if (!pipelineId) return res.status(400).json({ error: 'pipelineId is required' })
 
       const [all, allTeams, userAppSettings] = await Promise.all([
-        getAllPipelines(),
+        getAllPipelines({ fresh: true }),
         getAllTeams(),
         loadUserAppSettings(user.uid),
       ])
@@ -697,7 +697,7 @@ export default async function handler(req, res) {
       const { pipelineId } = body
       if (!pipelineId) return res.status(400).json({ error: 'pipelineId is required' })
 
-      const [all, allTeams] = await Promise.all([getAllPipelines(), getAllTeams()])
+      const [all, allTeams] = await Promise.all([getAllPipelines({ fresh: true }), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((p) => p.id === pipelineId)
       if (idx === -1) return res.status(404).json({ error: 'Pipeline not found' })

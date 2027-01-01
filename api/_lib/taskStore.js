@@ -32,8 +32,8 @@ async function loadTasksArray() {
   }
 }
 
-export async function getAllTasks() {
-  if (readCache && Date.now() - readCacheAt < READ_CACHE_MS) {
+export async function getAllTasks({ fresh = false } = {}) {
+  if (!fresh && readCache && Date.now() - readCacheAt < READ_CACHE_MS) {
     return readCache
   }
   const result = await loadTasksArray()

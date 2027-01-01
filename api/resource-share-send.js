@@ -46,7 +46,7 @@ async function resolveDeal(user, dealId, pipelineId) {
   let pipeline = null
   if (pipelineId) pipeline = await findPipelineById(pipelineId)
   if (!pipeline) {
-    const all = await getAllPipelines()
+    const all = await getAllPipelines({ fresh: true })
     pipeline = (all || []).find((p) => (p.deals || []).some((d) => String(d?.id) === String(dealId))) || null
   }
   if (!pipeline) return { deal: null, pipeline: null, access: null }

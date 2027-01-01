@@ -15,9 +15,9 @@ export const LEAD_INDEX_PREFIX = 'lead-index:'
 export const LEADS_SHARD_PREFIX = 'leads:'
 export const SHARED_LEADS_PREFIX = 'shared-leads:'
 
-async function getMonolithLeads() {
+async function getMonolithLeads({ fresh = false } = {}) {
   const { getAllLeads } = await import('./leadStore.js')
-  return getAllLeads()
+  return getAllLeads({ fresh })
 }
 
 function ownerShardKey(ownerId) {
@@ -307,7 +307,7 @@ export async function getLeadsForUser(user, ctx) {
 
 export async function findLeadById(user, ctx, leadId) {
   const mode = flags.LEADS_SHARDED()
-  const all = await getMonolithLeads()
+  const all = await getMonolithLeads({ fresh: true })
   const idx = all.findIndex((l) => l.id === leadId)
   const fromMono = idx >= 0 ? all[idx] : null
 

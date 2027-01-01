@@ -15,9 +15,9 @@ export const PIPELINE_INDEX_PREFIX = 'pipeline-index:'
 export const PIPELINES_SHARD_PREFIX = 'pipelines:'
 export const SHARED_PIPELINES_PREFIX = 'shared-pipelines:'
 
-async function getMonolithPipelines() {
+async function getMonolithPipelines({ fresh = false } = {}) {
   const { getAllPipelines } = await import('./pipelineStoreFull.js')
-  return getAllPipelines()
+  return getAllPipelines({ fresh })
 }
 
 function ownerShardKey(ownerId) {
@@ -220,7 +220,7 @@ export async function findPipelineById(pipelineId) {
     if (fromShard) return fromShard
   }
   if (flags.PIPELINES_SHARDED() === 'off') {
-    const all = await getMonolithPipelines()
+    const all = await getMonolithPipelines({ fresh: true })
     return all.find((p) => p.id === pipelineId) || null
   }
   return null
