@@ -98,6 +98,11 @@ import { fetchTeamContext } from './utils/teams'
 import { getAllTeamMembers } from './utils/teamTaskUtils'
 import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEAM_FEATURE_ACCESS_DENIED_MESSAGE, featureIdForFeedNav } from './utils/teamFeatures'
 import { useBilling } from './hooks/useBilling'
+import { DesktopHome } from './components/home/DesktopHome'
+import { DesktopShell } from './components/home/DesktopShell'
+import { buildHomeDashboard, homeRecordRequestFlags } from './home/desktopHome'
+import { useDesktopShell } from './home/useDesktopShell'
+import { useHomeRecords } from './home/useHomeRecords'
 import { subscribeToWebPush } from './utils/pushNotifications'
 import { setNativePushActionHandler } from './utils/nativePush'
 import { isNativeApp } from './utils/apiBase'
@@ -267,6 +272,8 @@ function App() {
   const skipTracingAvailable = isSkipTracingAvailable()
   const { currentUser, getToken, logout, loading: authLoading } = useAuth()
   const {
+    billing,
+    loading: billingLoading,
     canAccessQuotes,
     canAccessForms,
     canAccessReports,
@@ -279,6 +286,13 @@ function App() {
 
   const nav = useNavigation()
   const pp = nav.panelProps
+  const desktopShell = useDesktopShell()
+  const desktopShellEnabledRef = useRef(false)
+  desktopShellEnabledRef.current = desktopShell.enabled
+  useEffect(() => {
+    if (!desktopShell.enabled) return
+    if ((nav.state.mapOverlayStack || []).length > 0) desktopShell.setPage('map')
+  }, [desktopShell.enabled, desktopShell.setPage, nav.state.mapOverlayStack])
 
   const {
     isActivityPanelOpen,
@@ -595,6 +609,7 @@ function App() {
   const [visiblePathIds, setVisiblePathIds] = useState([])
   const [teams, setTeams] = useState([])
   const [teamMembership, setTeamMembership] = useState(null)
+  const [teamContextReady, setTeamContextReady] = useState(false)
   const [pendingTeamInvites, setPendingTeamInvites] = useState([])
   const activeTeamForDetail = useMemo(
     () => (teamsDetailTeamId ? teams.find((t) => t.id === teamsDetailTeamId) : null),
@@ -617,6 +632,8 @@ function App() {
   const pathTrackerRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const mapRef = useRef(null)
+  const mapResizeRafRef = useRef(0)
+  const mapResizeTimerRef = useRef(0)
   const parcelLayerRef = useRef(null)
   const currentPopupRef = useRef(null)
   const isParcelDetailsOpenRef = useRef(false)
@@ -700,10 +717,39 @@ function App() {
     if (map.isStyleLoaded()) apply()
     else map.once('style.load', apply)
   }, [])
+  const welcomeTourActive = shouldShowWelcomeTour({
+    currentUser,
+    permissionsReady,
+    notificationsReady,
+    tourCompleted: settings.tourCompleted,
+    bootSplashVisible,
+  })
+  const showMap = !desktopShell.enabled || desktopShell.page === 'map' || welcomeTourActive
+  const showMapRef = useRef(showMap)
+  if (showMapRef.current !== showMap) {
+    showMapRef.current = showMap
+    if (!showMap) {
+      // Drop the previous map before the next page's effects run. A leftover
+      // mapReady flag made parcel layers call getLayer on a removed map.
+      mapInstanceRef.current = null
+      mapRef.current = null
+      if (mapResizeRafRef.current) {
+        cancelAnimationFrame(mapResizeRafRef.current)
+        mapResizeRafRef.current = 0
+      }
+      if (mapResizeTimerRef.current) {
+        clearTimeout(mapResizeTimerRef.current)
+        mapResizeTimerRef.current = 0
+      }
+      if (mapReady) setMapReady(false)
+    }
+  }
   const { mapStyle: basemapStyle, basemapStatus, retryBasemap } = useBasemapStyle(settings.mapStyle, {
     onTileUrlRefresh: refreshBasemapTiles,
+    enabled: showMap,
   })
   // Keep the logo splash up until the shell is painted — avoid black map → tiles → leads.
+  // Desktop Home does not mount the map, so the splash must not wait on basemap tiles.
   const bootAppReady = isBootAppReady({
     authLoading,
     basemapStatus,
@@ -711,6 +757,7 @@ function App() {
     currentUser,
     leadsBootSettled,
     leadsLoading,
+    mapRequired: showMap,
   })
   const showAppLoading = !bootAppReady
   const appLoadingMessage = useMemo(
@@ -722,9 +769,11 @@ function App() {
     }),
     [authLoading, basemapStatus, mapReady, currentUser, leadsLoading, leadsBootSettled]
   )
+  const showHome = desktopShell.enabled && desktopShell.page === 'home' && !welcomeTourActive
   const hideMapOffice =
-    bootSplashVisible
-    || shouldShowLocationOnboarding({ currentUser, permissionsReady, bootSplashVisible })
+    desktopShell.enabled
+    || bootSplashVisible
+    || shouldShowLocationOnboarding({ currentUser, permissionsReady, bootSplashVisible, desktopHome: showHome })
     || shouldShowNotificationOnboarding({
       currentUser,
       permissionsReady,
@@ -1260,6 +1309,8 @@ function App() {
       setPendingTeamInvites(ctx.pendingInvites || [])
     } catch (error) {
       console.error('Error loading teams:', error)
+    } finally {
+      setTeamContextReady(true)
     }
   }, [currentUser, getToken])
 
@@ -1269,6 +1320,7 @@ function App() {
       setTeams([])
       setTeamMembership(null)
       setPendingTeamInvites([])
+      setTeamContextReady(false)
     }
   }, [currentUser, refreshTeams])
 
@@ -1312,6 +1364,57 @@ function App() {
     },
     [teamMembership, teamMemberFeatures, canAccessQuotes, canAccessForms, canAccessReports]
   )
+
+  const homeFlags = homeRecordRequestFlags({
+    teamContextReady,
+    canAccess: canAccessFeature,
+    teamId: teamMembership?.teamId,
+  })
+
+  const homeRecords = useHomeRecords({
+    enabled: desktopShell.enabled && !!currentUser?.uid && teamContextReady,
+    getToken,
+    quotes: homeFlags.quotes,
+    reports: homeFlags.reports,
+    forms: homeFlags.forms,
+    tasks: homeFlags.tasks,
+    activity: homeFlags.activity,
+  })
+
+  const homeModel = useMemo(() => buildHomeDashboard({
+    signedIn: !!currentUser?.uid,
+    billing,
+    teamMembership,
+    teams,
+    pendingInvites: pendingTeamInvites,
+    canAccessTeams,
+    canAccess: canAccessFeature,
+    lists,
+    leads,
+    leadStatuses,
+    pipelines,
+    quotes: homeRecords.quotes,
+    reports: homeRecords.reports,
+    forms: homeRecords.forms,
+    tasks: homeRecords.tasks,
+    tasksLoading: !!currentUser?.uid && canAccessFeature('tasks') && homeRecords.tasksReady !== true,
+    activities: homeRecords.activities,
+    billingLoading,
+  }), [
+    currentUser?.uid,
+    billing,
+    teamMembership,
+    teams,
+    pendingTeamInvites,
+    canAccessTeams,
+    canAccessFeature,
+    lists,
+    leads,
+    leadStatuses,
+    pipelines,
+    homeRecords,
+    billingLoading,
+  ])
 
   const isTeamAdminViewer = teamMembership?.role === 'admin'
   const canPublishLivePath =
@@ -1642,11 +1745,11 @@ function App() {
           next = await fetchLeads(getToken, { allowNotModified: false })
           if (requestId !== refreshLeadsGenerationRef.current) return
           if (next?.notModified) {
-            await hydrateSharedLeadPhotosRef.current?.()
+            await hydrateLeadsAfterListRef.current?.()
             return
           }
         } else {
-          await hydrateSharedLeadPhotosRef.current?.()
+          await hydrateLeadsAfterListRef.current?.()
           return
         }
       }
@@ -1671,7 +1774,7 @@ function App() {
       })
       await refreshTags()
       if (requestId !== refreshLeadsGenerationRef.current) return
-      await hydrateSharedLeadPhotosRef.current?.({ leadsSnapshot: mergedLeads })
+      await hydrateLeadsAfterListRef.current?.({ leadsSnapshot: mergedLeads })
     } catch (error) {
       console.error('Error loading leads:', error)
     } finally {
@@ -1715,6 +1818,22 @@ function App() {
   }, [currentUser, getToken])
 
   hydrateSharedLeadPhotosRef.current = hydrateSharedLeadPhotos
+  const hydrateLeadsAfterListRef = useRef(null)
+  hydrateLeadsAfterListRef.current = async ({ leadsSnapshot } = {}) => {
+    // Phone and iOS keep the existing photo hydrate. Desktop Home renders the
+    // list payload and fetches a full lead only when that lead is open.
+    if (!desktopShellEnabledRef.current) {
+      await hydrateSharedLeadPhotosRef.current?.({ leadsSnapshot })
+      return
+    }
+    const openLeadId = leadsDetailLeadIdRef.current || photoModeLeadRef.current?.id
+    if (!openLeadId) return
+    await hydrateSharedLeadPhotosRef.current?.({
+      leadsSnapshot,
+      priorityLeadIds: [openLeadId],
+      limit: 1,
+    })
+  }
 
   const upsertRegistryTag = useCallback((type, tag) => {
     if (!tag?.id) {
@@ -1940,11 +2059,15 @@ function App() {
     void ensureUnifiedTasks(getToken).catch((e) => {
       console.warn('task migration failed:', e?.message || e)
     })
+    if (desktopShell.enabled && !homeFlags.outreach) return undefined
+    let cancelled = false
     void import('./utils/outreachTemplates').then(({ fetchOutreachTemplates }) => {
+      if (cancelled) return
       fetchOutreachTemplates(getToken, 'email').catch(() => {})
       fetchOutreachTemplates(getToken, 'text').catch(() => {})
     })
-  }, [getToken])
+    return () => { cancelled = true }
+  }, [getToken, desktopShell.enabled, homeFlags.outreach])
 
   useEffect(() => {
     if (isDealPipelineOpen && pipelines.length === 0) setDealPipelineDeals(loadDeals())
@@ -4408,6 +4531,71 @@ function App() {
     })
   }, [currentUser, refreshPaths, refreshLists, refreshLeads])
 
+  const desktopActiveId = isListPanelOpen ? 'lists'
+    : isLeadsPanelOpen ? 'leads'
+    : (isDealsPanelOpen || isDealPipelineOpen) ? 'deals'
+    : isTasksPanelOpen ? 'tasks'
+    : isSchedulePanelOpen ? 'schedule'
+    : isQuotesPanelOpen ? 'quotes'
+    : isFormsPanelOpen ? 'forms'
+    : isReportsPanelOpen ? 'reports'
+    : isPathsPanelOpen ? 'paths'
+    : isOutreachPanelOpen ? 'outreach'
+    : isActivityPanelOpen ? 'activity'
+    : isSettingsPanelOpen ? 'settings'
+    : desktopShell.page
+
+  const handleDesktopNavigate = useCallback((id) => {
+    if (id === 'home') {
+      desktopShell.setPage('home')
+      nav.resetToMapFullState()
+      return
+    }
+    if (id === 'map') {
+      desktopShell.setPage('map')
+      nav.resetToMap()
+      return
+    }
+    if (id === 'login') {
+      nav.openLogin()
+      return
+    }
+    if (id === 'team') {
+      nav.openTeams()
+      return
+    }
+    const openers = {
+      lists: openListPanel,
+      leads: openLeadsPanel,
+      deals: openDealsPanel,
+      tasks: openTasks,
+      schedule: openSchedule,
+      quotes: openQuotesPanel,
+      forms: openFormsPanel,
+      reports: openReportsPanel,
+      paths: openPathsPanel,
+      outreach: handleOpenOutreach,
+      activity: () => guardFeature('activity', () => nav.toggleActivityFromActionBar()),
+      settings: openSettingsPanel,
+    }
+    openers[id]?.()
+  }, [
+    desktopShell,
+    nav,
+    openListPanel,
+    openLeadsPanel,
+    openDealsPanel,
+    openTasks,
+    openSchedule,
+    openQuotesPanel,
+    openFormsPanel,
+    openReportsPanel,
+    openPathsPanel,
+    handleOpenOutreach,
+    guardFeature,
+    openSettingsPanel,
+  ])
+
   return (
     <OfflineStatusProvider getToken={getToken}>
     <UserDataSyncProvider getToken={getToken}>
@@ -4420,10 +4608,21 @@ function App() {
     />
     <OfflineBanner />
     <div style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', minHeight: 'var(--vw-height, 100vh)' }}>
+      {desktopShell.enabled ? (
+        <DesktopShell
+          nav={homeModel.nav}
+          activeId={desktopActiveId}
+          onNavigate={handleDesktopNavigate}
+        />
+      ) : null}
+      {showHome ? (
+        <DesktopHome model={homeModel} onAction={handleDesktopNavigate} />
+      ) : null}
       {shouldShowLocationOnboarding({
         currentUser,
         permissionsReady,
         bootSplashVisible,
+        desktopHome: showHome,
       }) && (
         <PermissionPrompt onComplete={({ orientationGranted, locationState, position }) => {
           if (position) {
@@ -4471,12 +4670,23 @@ function App() {
           showMenu={showMenu}
         />
       )}
-      {basemapStatus === 'error' && (
+      {showMap && basemapStatus === 'error' && (
         <BasemapErrorBanner onRetry={retryBasemap} />
       )}
       {/* Map layer - explicitly at z-index 0 so dialogs/panels appear above */}
-      <div style={{ position: 'absolute', inset: 0, zIndex: 0 }}>
-        {basemapStatus === 'ready' && basemapStyle ? (
+      <div
+        className="desktop-map-stage"
+        style={{
+          position: 'absolute',
+          top: 0,
+          right: 0,
+          bottom: 0,
+          left: desktopShell.enabled ? 'var(--desktop-nav-width)' : 0,
+          zIndex: 0,
+          visibility: showMap ? 'visible' : 'hidden',
+        }}
+      >
+        {showMap && basemapStatus === 'ready' && basemapStyle ? (
         <MapGL
           initialViewState={mapInitialViewState}
           maxTileCacheSize={80}
@@ -4507,9 +4717,15 @@ function App() {
             setMapReady(true)
             // iOS black-translucent: canvas can mount against a short box; remeasure
             // after layout so tiles fill under the floating action bar.
-            requestAnimationFrame(() => {
-              map.resize()
-              window.setTimeout(() => map.resize(), 150)
+            mapResizeRafRef.current = requestAnimationFrame(() => {
+              mapResizeRafRef.current = 0
+              if (mapInstanceRef.current !== map) return
+              try { map.resize() } catch { /* map removed during Home/Map switch */ }
+              mapResizeTimerRef.current = window.setTimeout(() => {
+                mapResizeTimerRef.current = 0
+                if (mapInstanceRef.current !== map) return
+                try { map.resize() } catch { /* map removed during Home/Map switch */ }
+              }, 150)
             })
             const loc = getUserLocation()
             if (loc && !initialSetDoneRef.current) {
@@ -4608,6 +4824,7 @@ function App() {
         />
       </div>
 
+      {showMap ? (
       <ParcelPopupV1
         popupData={popupData}
         clickedParcelData={clickedParcelData}
@@ -4619,8 +4836,9 @@ function App() {
         onOpenPhotos={handleParcelPhotos}
         isLead={popupData ? isParcelALeadCheck(clickedParcelData || popupData) : false}
       />
+      ) : null}
 
-      {isTeamAdminViewer && teamLiveSessions.length > 0 ? (
+      {showMap && isTeamAdminViewer && teamLiveSessions.length > 0 ? (
         <button
           type="button"
           className="team-live-paths-chip"
@@ -4631,6 +4849,7 @@ function App() {
         </button>
       ) : null}
 
+      {showMap ? (
       <MapControls
         searchSlot={(
           <AddressSearch
@@ -4717,6 +4936,7 @@ function App() {
         isPathTrackingActive={isPathTrackingActive}
         currentUser={currentUser}
       />
+      ) : null}
 
       {!hideMapOffice && (
         <MapOffice

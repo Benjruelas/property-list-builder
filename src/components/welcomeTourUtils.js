@@ -37,7 +37,10 @@ export function shouldShowLocationOnboarding({
   currentUser,
   permissionsReady,
   bootSplashVisible,
+  desktopHome = false,
 }) {
+  // Desktop Home is a dashboard. The full-screen location card waits until the map.
+  if (desktopHome) return false
   return Boolean(currentUser && !permissionsReady && !bootSplashVisible)
 }
 

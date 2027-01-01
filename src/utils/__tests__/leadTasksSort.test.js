@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareTasksByDueDate, groupOpenTasksByPipeline } from '../leadTasks'
+import { compareTasksByDueDate, formatTaskScheduledDate, getTaskDueTimestamp, groupOpenTasksByPipeline } from '../leadTasks'
 
 describe('compareTasksByDueDate', () => {
   it('sorts soonest due dates first using scheduledAt or dueAt', () => {
@@ -10,6 +10,17 @@ describe('compareTasksByDueDate', () => {
     expect(compareTasksByDueDate(later, soon)).toBeGreaterThan(0)
     expect(compareTasksByDueDate(soon, noDue)).toBeLessThan(0)
     expect(compareTasksByDueDate(noDue, soon)).toBeGreaterThan(0)
+  })
+
+  it('parses an ISO due time and a millisecond due time to the same local label', () => {
+    const iso = '2026-12-14T05:54:00.000Z'
+    const ms = Date.parse(iso)
+    const fromIso = getTaskDueTimestamp({ scheduledAt: iso })
+    const fromMs = getTaskDueTimestamp({ scheduledAt: ms })
+    expect(fromIso).toBe(ms)
+    expect(fromMs).toBe(ms)
+    expect(formatTaskScheduledDate(fromIso)).toBe(formatTaskScheduledDate(ms))
+    expect(getTaskDueTimestamp({ scheduledAt: String(ms) })).toBe(ms)
   })
 })
 

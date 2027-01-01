@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { mapProperties } from '@/utils/parcelPropertyMap'
+import { safeGetLayer } from '@/utils/mapLayer'
 import { resolveFeatureLrid } from '@/utils/parcelLookup'
 import { parcelTileUrl } from '@/config/mapProviders'
 import {
@@ -243,7 +244,7 @@ function queryFeatureStateIdForParcelId(map, parcelId) {
 
 function hasParcelFillLayer(map) {
   try {
-    return PARCEL_FILL_LAYERS.some((id) => map.getLayer(id))
+    return PARCEL_FILL_LAYERS.some((id) => safeGetLayer(map, id))
   } catch {
     return false
   }
@@ -252,7 +253,7 @@ function hasParcelFillLayer(map) {
 function removeParcelStyle(map) {
   for (const id of [LABEL_LAYER, ...PARCEL_LINE_LAYERS, ...PARCEL_FILL_LAYERS]) {
     try {
-      if (map.getLayer(id)) map.removeLayer(id)
+      if (safeGetLayer(map, id)) map.removeLayer(id)
     } catch { /* ignore */ }
   }
   try {
@@ -268,7 +269,7 @@ function addParcelPaintLayers(map, { color, opacity }) {
     const sourceLayer = PARCEL_SOURCE_LAYERS[i]
     const fillId = PARCEL_FILL_LAYERS[i]
     const lineId = PARCEL_LINE_LAYERS[i]
-    if (!map.getLayer(fillId)) {
+    if (!safeGetLayer(map, fillId)) {
       map.addLayer({
         id: fillId,
         type: 'fill',
@@ -278,7 +279,7 @@ function addParcelPaintLayers(map, { color, opacity }) {
         paint: { 'fill-color': 'transparent', 'fill-opacity': 0.3 },
       })
     }
-    if (!map.getLayer(lineId)) {
+    if (!safeGetLayer(map, lineId)) {
       map.addLayer({
         id: lineId,
         type: 'line',
@@ -477,14 +478,14 @@ export function PMTilesParcelLayer({
     const idxMap = colorIndexRef.current
     try {
       for (const fillId of PARCEL_FILL_LAYERS) {
-        if (!map.getLayer(fillId)) continue
+        if (!safeGetLayer(map, fillId)) continue
         map.setPaintProperty(fillId, 'fill-color',
           buildFillColorExpression(clicked, idxMap, color))
         map.setPaintProperty(fillId, 'fill-opacity',
           buildFillOpacityExpression(clicked, idxMap))
       }
       for (const lineId of PARCEL_LINE_LAYERS) {
-        if (!map.getLayer(lineId)) continue
+        if (!safeGetLayer(map, lineId)) continue
         map.setPaintProperty(lineId, 'line-color',
           buildColorExpression(clicked, idxMap, color))
         map.setPaintProperty(lineId, 'line-width',
@@ -683,7 +684,7 @@ export function PMTilesParcelLayer({
     const emptyGeoJSON = { type: 'FeatureCollection', features: [] }
 
     function relayoutLabelIcons() {
-      if (!map.getLayer(LABEL_LAYER)) return
+      if (!safeGetLayer(map, LABEL_LAYER)) return
       // MapLibre only fully re-places symbols on zoom. Nudge a layout property
       // so home icons appear as soon as occupancy arrives, not on the next zoom.
       iconPadding = iconPadding === 2 ? 2.001 : 2
@@ -854,7 +855,7 @@ export function PMTilesParcelLayer({
         if (!map.getSource(LABEL_SOURCE)) {
           map.addSource(LABEL_SOURCE, { type: 'geojson', data: emptyGeoJSON })
         }
-        if (!map.getLayer(LABEL_LAYER)) {
+        if (!safeGetLayer(map, LABEL_LAYER)) {
           map.addLayer({
             id: LABEL_LAYER,
             type: 'symbol',
@@ -1058,7 +1059,7 @@ export function PMTilesParcelLayer({
     const map = mapRef?.current
     if (!map) return
     for (const lineId of PARCEL_LINE_LAYERS) {
-      if (map.getLayer(lineId)) {
+      if (safeGetLayer(map, lineId)) {
         map.setPaintProperty(lineId, 'line-opacity', opacity / 100)
       }
     }

@@ -12,6 +12,7 @@ import { ShareResourceDialog } from './ShareResourceDialog'
 import { VISIBILITY, normalizeResourceVisibility } from '@/utils/access'
 import { filterByTags } from '@/utils/tags'
 import { updateList } from '@/utils/lists'
+import { listParcelCount } from '@/utils/listParcelCount'
 import { PanelFilterMenu } from './tags/PanelFilterMenu'
 import { EntityTagPills } from './tags/EntityTagPills'
 import { TagPicker } from './tags/TagPicker'
@@ -529,7 +530,7 @@ export function ListPanel({
               const isSelected = selectedListIds.includes(list.id)
               const listColorIndex = isSelected ? selectedListIds.indexOf(list.id) : -1
               const listColor = listColorIndex >= 0 ? LIST_HIGHLIGHT_COLORS[listColorIndex] : undefined
-              const parcelCount = list.parcels?.length ?? 0
+              const parcelCount = listParcelCount(list)
               const rowDisabled = !isAddMode && parcelCount === 0
               const isPendingConfirm = pendingConfirmListId === list.id
               const createdLabel = formatListCreatedAt(list.createdAt)

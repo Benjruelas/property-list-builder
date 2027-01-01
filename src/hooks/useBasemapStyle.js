@@ -68,6 +68,7 @@ export async function fetchGoogleTilesSession(mapStyleSetting, opts = {}) {
  * @param {{ onTileUrlRefresh?: (tileUrl: string) => void }} [options]
  */
 export function useBasemapStyle(mapStyleSetting, options = {}) {
+  const enabled = options.enabled !== false
   const onTileUrlRefreshRef = useRef(options.onTileUrlRefresh)
   onTileUrlRefreshRef.current = options.onTileUrlRefresh
 
@@ -149,6 +150,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
   }, [mapStyleSetting, applyBasemapSource, applyMapboxFallback])
 
   useEffect(() => {
+    if (!enabled) return undefined
     const persisted = readPersistedSession(mapStyleSetting)
     if (persisted) {
       sessionCacheRef.current[mapStyleSetting] = persisted
@@ -157,9 +159,10 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
       return
     }
     loadBasemap({ background: false })
-  }, [mapStyleSetting, loadBasemap])
+  }, [enabled, mapStyleSetting, loadBasemap])
 
   useEffect(() => {
+    if (!enabled) return undefined
     const cached = sessionCacheRef.current[mapStyleSetting]
     if (!cached?.expiry || state.basemapProvider !== 'google' || state.basemapStatus !== 'ready') return undefined
 
@@ -171,7 +174,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
 
     const timer = window.setTimeout(() => loadBasemap({ background: true }), refreshIn)
     return () => window.clearTimeout(timer)
-  }, [mapStyleSetting, state.basemapProvider, state.basemapStatus, loadBasemap])
+  }, [enabled, mapStyleSetting, state.basemapProvider, state.basemapStatus, loadBasemap])
 
   return {
     mapStyle: state.mapStyle,

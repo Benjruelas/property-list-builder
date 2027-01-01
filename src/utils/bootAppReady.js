@@ -10,6 +10,7 @@
  *   currentUser?: unknown,
  *   leadsBootSettled?: boolean,
  *   leadsLoading?: boolean,
+ *   mapRequired?: boolean,
  * }} opts
  */
 export function isBootAppReady(opts = {}) {
@@ -19,14 +20,16 @@ export function isBootAppReady(opts = {}) {
   const signedIn = Boolean(opts.currentUser)
   const leadsBootSettled = opts.leadsBootSettled
   const leadsLoading = Boolean(opts.leadsLoading)
+  const mapRequired = opts.mapRequired !== false
 
   if (authLoading) return false
 
   const basemapSettled = basemapStatus === 'ready' || basemapStatus === 'error'
-  if (!basemapSettled) return false
+  if (mapRequired && !basemapSettled) return false
 
   // MapGL only mounts once the style is ready — wait for onLoad so tiles exist.
-  if (basemapStatus === 'ready' && !mapReady) return false
+  // Desktop Home does not mount the map, so it must not wait on tiles.
+  if (mapRequired && basemapStatus === 'ready' && !mapReady) return false
 
   // Signed-in: wait for the first leads pass (cached or network).
   if (signedIn) {

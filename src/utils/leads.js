@@ -31,9 +31,25 @@ const LOCAL_LEADS_UID_KEY = 'user_leads_local_uid'
 const DELETED_LEADS_KEY = 'user_leads_deleted_ids'
 const MAX_LEAD_ACTIVITY = 200
 let leadsListEtag = null
+let lastLeadsListOkAt = 0
+const inflightLeadLists = new Map()
+
+/** Sign-in boot and the first sync tick land inside this window. A later poll does not. */
+export const SIGN_IN_LEADS_FRESH_MS = 15000
 
 export function resetLeadsListEtag() {
   leadsListEtag = null
+  lastLeadsListOkAt = 0
+  inflightLeadLists.clear()
+}
+
+export function shouldRefetchLeadsList(now = Date.now(), freshMs = SIGN_IN_LEADS_FRESH_MS) {
+  if (!lastLeadsListOkAt) return true
+  return now - lastLeadsListOkAt >= freshMs
+}
+
+function noteLeadsListFetched() {
+  lastLeadsListOkAt = Date.now()
 }
 
 let currentLeadsUid = null
@@ -397,18 +413,23 @@ export function leadNeedsPhotoHydrate(lead, { pendingUploadCount = 0 } = {}) {
 /**
  * Collect lead ids that need photo hydration, prioritizing open/shared views first.
  * @param {Array} leads
- * @param {{ priorityLeadIds?: string[], pendingUploadsByLeadId?: Map<string, number>, limit?: number }} options
+ * onlyPriority limits the result to those ids. Home passes that so a list row
+ * is not fetched until the lead is opened.
+ * @param {{ priorityLeadIds?: string[], pendingUploadsByLeadId?: Map<string, number>, limit?: number, onlyPriority?: boolean }} options
  */
 export function collectLeadsNeedingPhotoHydrate(
   leads,
-  { priorityLeadIds = [], pendingUploadsByLeadId = new Map(), limit = 5 } = {},
+  { priorityLeadIds = [], pendingUploadsByLeadId = new Map(), limit = 5, onlyPriority = false } = {},
 ) {
   const list = Array.isArray(leads) ? leads : []
   const priority = [...new Set((priorityLeadIds || []).filter(Boolean))]
-  const ordered = [
-    ...priority.map((id) => list.find((lead) => lead.id === id)).filter(Boolean),
-    ...list.filter((lead) => !priority.includes(lead.id)),
-  ]
+  if (onlyPriority && priority.length === 0) return []
+  const ordered = onlyPriority
+    ? priority.map((id) => list.find((lead) => lead.id === id) || { id })
+    : [
+      ...priority.map((id) => list.find((lead) => lead.id === id)).filter(Boolean),
+      ...list.filter((lead) => !priority.includes(lead.id)),
+    ]
 
   const ids = []
   for (const lead of ordered) {
@@ -427,6 +448,19 @@ export function collectLeadsNeedingPhotoHydrate(
  *   stale in-memory ETag cannot 304 and leave the UI empty.
  */
 export async function fetchLeads(getToken, { view = 'list', allowNotModified = true } = {}) {
+  // Overlapping list reads (boot plus a sync tick) share one request.
+  // A finished read is not cached, so the next poll still hits the network.
+  const key = `${view || ''}|${allowNotModified ? '1' : '0'}`
+  if (inflightLeadLists.has(key)) return inflightLeadLists.get(key)
+  const run = fetchLeadsRequest(getToken, { view, allowNotModified })
+  inflightLeadLists.set(key, run)
+  run.finally(() => {
+    if (inflightLeadLists.get(key) === run) inflightLeadLists.delete(key)
+  })
+  return run
+}
+
+async function fetchLeadsRequest(getToken, { view = 'list', allowNotModified = true } = {}) {
   const token = await getToken()
   if (!token) return loadLocalLeads()
   const headers = { Authorization: `Bearer ${token}` }
@@ -436,12 +470,16 @@ export async function fetchLeads(getToken, { view = 'list', allowNotModified = t
     method: 'GET',
     headers,
   })
-  if (res.status === 304) return { notModified: true }
+  if (res.status === 304) {
+    noteLeadsListFetched()
+    return { notModified: true }
+  }
   if (!res.ok) throw new Error('Failed to fetch leads')
   const etag = res.headers.get('ETag')
   if (etag) leadsListEtag = etag.replace(/^W\//, '').replace(/"/g, '')
   const data = await res.json()
   const leads = data.leads || []
+  noteLeadsListFetched()
   return leads
 }
 
