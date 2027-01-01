@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { authenticate, getAllTeams, getAllFormTemplates, saveAllFormTemplates } = vi.hoisted(() => ({
+const { authenticate, getAllTeams, getAllFormTemplates, saveAllFormTemplates, mutateFormTemplates } = vi.hoisted(() => ({
   authenticate: vi.fn(),
   getAllTeams: vi.fn(),
   getAllFormTemplates: vi.fn(),
   saveAllFormTemplates: vi.fn(),
+  mutateFormTemplates: vi.fn(),
 }))
 
 vi.mock('../auth.js', () => ({
@@ -22,6 +23,7 @@ vi.mock('../teams.js', async (importOriginal) => {
 vi.mock('../formTemplateStore.js', () => ({
   getAllFormTemplates: (...args) => getAllFormTemplates(...args),
   saveAllFormTemplates: (...args) => saveAllFormTemplates(...args),
+  mutateFormTemplates: (...args) => mutateFormTemplates(...args),
 }))
 
 vi.mock('../billingStore.js', () => ({
@@ -60,6 +62,11 @@ describe('POST /api/forms visibility', () => {
     getAllTeams.mockReset().mockResolvedValue([team])
     getAllFormTemplates.mockReset().mockResolvedValue([])
     saveAllFormTemplates.mockReset().mockResolvedValue(undefined)
+    mutateFormTemplates.mockReset().mockImplementation(async (fn) => {
+      const next = await fn([])
+      saveAllFormTemplates(next)
+      return next
+    })
   })
 
   it('saves a team-visible form with the team id', async () => {

@@ -4,7 +4,8 @@
  */
 
 import { authenticate } from './_lib/auth.js'
-import { getAllTasks, saveAllTasks } from './_lib/taskStore.js'
+import { getAllTasks, mutateTasks } from './_lib/taskStore.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { getAllTeams, fullTeamsIndex } from './_lib/teams.js'
 import { userHasTeamMembership } from './_lib/access.js'
 import { logTeamActivity, actorLabel, dealActivityLabel } from './_lib/activityLog.js'
@@ -107,8 +108,7 @@ export default async function handler(req, res) {
         createdAt: now,
         updatedAt: now,
       }
-      all.push(task)
-      await saveAllTasks(all)
+      await mutateTasks((current) => [...current, task])
 
       const createdTeamIds = activityTeamIds(membership)
       if (createdTeamIds) {
@@ -189,8 +189,13 @@ export default async function handler(req, res) {
         task.completedAt = task.completed ? new Date().toISOString() : null
       }
       task.updatedAt = new Date().toISOString()
-      all[idx] = task
-      await saveAllTasks(all)
+      await mutateTasks((current) => {
+        const at = current.findIndex((row) => row.id === taskId)
+        if (at === -1) return undefined
+        const next = current.slice()
+        next[at] = task
+        return next
+      })
 
       const completedTeamIds = activityTeamIds(membership)
       if (body.completed === true && completedTeamIds) {
@@ -220,13 +225,13 @@ export default async function handler(req, res) {
       if (!canDeleteTask(task, user, membership)) {
         return res.status(403).json({ error: 'You do not have permission to delete this task' })
       }
-      all.splice(idx, 1)
-      await saveAllTasks(all)
+      await mutateTasks((current) => current.filter((row) => row.id !== taskId))
       return res.status(200).json({ message: 'Task deleted' })
     }
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('tasks API error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }

@@ -1,7 +1,8 @@
 import { S3Client, DeleteObjectCommand } from '@aws-sdk/client-s3'
 import { isDevBypassToken } from './_lib/devBypassUsers.js'
 import { authenticate } from './_lib/auth.js'
-import { getAllFormTemplates, saveAllFormTemplates } from './_lib/formTemplateStore.js'
+import { getAllFormTemplates, mutateFormTemplates } from './_lib/formTemplateStore.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import {
   getAllTeams,
 } from './_lib/teams.js'
@@ -199,9 +200,7 @@ export default async function handler(req, res) {
           if (!newTemplate.teamShares?.length) newTemplate.teamShares = [ctx.team.id]
         }
       }
-      const all = await getAllFormTemplates()
-      all.push(newTemplate)
-      await saveAllFormTemplates(all)
+      await mutateFormTemplates((current) => [...current, newTemplate])
       return res.status(201).json({ template: newTemplate })
     }
 
@@ -363,8 +362,13 @@ export default async function handler(req, res) {
       }
 
       t.updatedAt = new Date().toISOString()
-      all[idx] = t
-      await saveAllFormTemplates(all)
+      await mutateFormTemplates((current) => {
+        const at = current.findIndex((row) => row.id === templateId)
+        if (at === -1) return undefined
+        const next = current.slice()
+        next[at] = t
+        return next
+      })
       return res.status(200).json({ template: t })
     }
 
@@ -381,8 +385,7 @@ export default async function handler(req, res) {
         return res.status(403).json({ error: 'Only the template owner can delete it' })
       }
       const removed = all[idx]
-      all.splice(idx, 1)
-      await saveAllFormTemplates(all)
+      await mutateFormTemplates((current) => current.filter((row) => row.id !== templateId))
       if (removed.originalPdfKey) {
         deleteR2Key(removed.originalPdfKey).catch(() => {})
       }
@@ -391,6 +394,7 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('forms API error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }

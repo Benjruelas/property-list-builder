@@ -9,7 +9,8 @@ import {
   canChangeVisibility,
   applyResourceVisibilityPatch,
 } from './_lib/resourceContext.js'
-import { getAllOutreachTemplates, saveAllOutreachTemplates } from './_lib/outreachTemplateStore.js'
+import { getAllOutreachTemplates, mutateOutreachTemplates } from './_lib/outreachTemplateStore.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 
 function normalizeChannel(v) {
   return v === 'text' ? 'text' : 'email'
@@ -62,9 +63,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: 'Template name is required' })
       }
       const template = buildTemplateFromBody(body, user)
-      const all = await getAllOutreachTemplates()
-      all.push(template)
-      await saveAllOutreachTemplates(all)
+      await mutateOutreachTemplates((current) => [...current, template])
       return res.status(201).json({ template })
     }
 
@@ -97,8 +96,13 @@ export default async function handler(req, res) {
         }
       }
 
-      all[idx] = updated
-      await saveAllOutreachTemplates(all)
+      await mutateOutreachTemplates((current) => {
+        const at = current.findIndex((row) => row.id === templateId)
+        if (at === -1) return undefined
+        const next = current.slice()
+        next[at] = updated
+        return next
+      })
       return res.status(200).json({ template: updated })
     }
 
@@ -113,13 +117,13 @@ export default async function handler(req, res) {
       const access = getResourceAccess(all[idx], user, ctx)
       if (!canDelete(access)) return res.status(403).json({ error: 'Only the owner can delete this template' })
 
-      all.splice(idx, 1)
-      await saveAllOutreachTemplates(all)
+      await mutateOutreachTemplates((current) => current.filter((row) => row.id !== templateId))
       return res.status(200).json({ message: 'Template deleted' })
     }
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('outreach-templates API error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }
