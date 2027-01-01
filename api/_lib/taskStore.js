@@ -4,7 +4,7 @@
 
 import { kv, kvAvailable } from './kvBootstrap.js'
 import { flags } from './flags.js'
-import { withKvLock } from './kvLock.js'
+import { withCollectionLock, writeKvArray } from './collectionLock.js'
 
 export const TASKS_KV_KEY = 'user_tasks'
 const LOCK_KEY = 'lock:user_tasks'
@@ -51,11 +51,7 @@ async function writeAllTasks(tasks) {
   invalidateReadCache()
   fallbackStore = tasks
   if (kvAvailable && kv) {
-    try {
-      await kv.set(TASKS_KV_KEY, tasks).catch(() => kv.set(TASKS_KV_KEY, JSON.stringify(tasks)))
-    } catch (e) {
-      console.warn('KV save failed (user_tasks)', e.message)
-    }
+    await writeKvArray(kv, TASKS_KV_KEY, tasks)
   }
   return tasks
 }
@@ -67,8 +63,5 @@ export async function mutateTasks(mutatorFn) {
     if (next === undefined || next === all) return all
     return writeAllTasks(next)
   }
-  if (!flags.TASKS_LOCK()) return run()
-  const locked = await withKvLock(LOCK_KEY, run)
-  if (locked !== null) return locked
-  return run()
+  return withCollectionLock(LOCK_KEY, flags.TASKS_LOCK(), run)
 }

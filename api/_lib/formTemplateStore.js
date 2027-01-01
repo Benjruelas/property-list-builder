@@ -4,7 +4,7 @@
 
 import { kv, kvAvailable } from './kvBootstrap.js'
 import { flags } from './flags.js'
-import { withKvLock } from './kvLock.js'
+import { withCollectionLock, writeKvArray } from './collectionLock.js'
 
 export const FORM_TEMPLATES_KV_KEY = 'user_form_templates'
 const LOCK_KEY = 'lock:user_form_templates'
@@ -51,12 +51,7 @@ async function writeAllFormTemplates(templates) {
   invalidateReadCache()
   fallbackStore = templates
   if (kvAvailable && kv) {
-    try {
-      await kv.set(FORM_TEMPLATES_KV_KEY, templates)
-        .catch(() => kv.set(FORM_TEMPLATES_KV_KEY, JSON.stringify(templates)))
-    } catch (e) {
-      console.warn('KV save failed (user_form_templates)', e.message)
-    }
+    await writeKvArray(kv, FORM_TEMPLATES_KV_KEY, templates)
   }
   return templates
 }
@@ -68,8 +63,5 @@ export async function mutateFormTemplates(mutatorFn) {
     if (next === undefined || next === all) return all
     return writeAllFormTemplates(next)
   }
-  if (!flags.FORM_TEMPLATES_LOCK()) return run()
-  const locked = await withKvLock(LOCK_KEY, run)
-  if (locked !== null) return locked
-  return run()
+  return withCollectionLock(LOCK_KEY, flags.FORM_TEMPLATES_LOCK(), run)
 }

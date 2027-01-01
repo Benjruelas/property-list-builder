@@ -4,8 +4,10 @@
 
 import { readLocalDevArray, writeLocalDevArray } from './localDevPersistence.js'
 import { kv, kvAvailable } from './kvBootstrap.js'
+import { withCollectionLock, writeKvArray } from './collectionLock.js'
 
 export const OUTREACH_TEMPLATES_KV_KEY = 'outreach_templates'
+const LOCK_KEY = 'lock:outreach_templates'
 
 let fallbackTemplates = []
 
@@ -31,14 +33,24 @@ export async function getAllOutreachTemplates() {
 }
 
 export async function saveAllOutreachTemplates(templates) {
+  return mutateOutreachTemplates(() => templates)
+}
+
+async function writeAllOutreachTemplates(templates) {
   fallbackTemplates = templates
   await writeLocalDevArray(OUTREACH_TEMPLATES_KV_KEY, templates)
-  if (!kvAvailable || !kv) return
-  try {
-    await kv.set(OUTREACH_TEMPLATES_KV_KEY, templates).catch(() =>
-      kv.set(OUTREACH_TEMPLATES_KV_KEY, JSON.stringify(templates)),
-    )
-  } catch (e) {
-    console.warn('KV save failed (outreach_templates)', e.message)
+  if (!kvAvailable || !kv) return templates
+  await writeKvArray(kv, OUTREACH_TEMPLATES_KV_KEY, templates)
+  return templates
+}
+
+export async function mutateOutreachTemplates(mutatorFn) {
+  const run = async () => {
+    const all = await loadArray(OUTREACH_TEMPLATES_KV_KEY, fallbackTemplates)
+    fallbackTemplates = all
+    const next = await mutatorFn(all)
+    if (next === undefined || next === all) return all
+    return writeAllOutreachTemplates(next)
   }
+  return withCollectionLock(LOCK_KEY, true, run)
 }

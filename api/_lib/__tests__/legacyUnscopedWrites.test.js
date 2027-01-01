@@ -5,19 +5,25 @@ const {
   getAllTeams,
   getAllLists,
   saveAllLists,
+  mutateLists,
   getAllPaths,
   saveAllPaths,
+  mutatePaths,
   getAllFormTemplates,
   saveAllFormTemplates,
+  mutateFormTemplates,
 } = vi.hoisted(() => ({
   authenticate: vi.fn(),
   getAllTeams: vi.fn(),
   getAllLists: vi.fn(),
   saveAllLists: vi.fn(),
+  mutateLists: vi.fn(),
   getAllPaths: vi.fn(),
   saveAllPaths: vi.fn(),
+  mutatePaths: vi.fn(),
   getAllFormTemplates: vi.fn(),
   saveAllFormTemplates: vi.fn(),
+  mutateFormTemplates: vi.fn(),
 }))
 
 vi.mock('../auth.js', () => ({
@@ -35,16 +41,19 @@ vi.mock('../teams.js', async (importOriginal) => {
 vi.mock('../listStore.js', () => ({
   getAllLists: (...args) => getAllLists(...args),
   saveAllLists: (...args) => saveAllLists(...args),
+  mutateLists: (...args) => mutateLists(...args),
 }))
 
 vi.mock('../pathStore.js', () => ({
   getAllPaths: (...args) => getAllPaths(...args),
   saveAllPaths: (...args) => saveAllPaths(...args),
+  mutatePaths: (...args) => mutatePaths(...args),
 }))
 
 vi.mock('../formTemplateStore.js', () => ({
   getAllFormTemplates: (...args) => getAllFormTemplates(...args),
   saveAllFormTemplates: (...args) => saveAllFormTemplates(...args),
+  mutateFormTemplates: (...args) => mutateFormTemplates(...args),
 }))
 
 vi.mock('../billingStore.js', () => ({
@@ -119,10 +128,13 @@ describe('legacy records with no teamId', () => {
     getAllTeams.mockReset().mockResolvedValue([team])
     getAllLists.mockReset().mockResolvedValue([legacyList])
     saveAllLists.mockReset()
+    mutateLists.mockReset()
     getAllPaths.mockReset().mockResolvedValue([legacyPath])
     saveAllPaths.mockReset()
+    mutatePaths.mockReset()
     getAllFormTemplates.mockReset().mockResolvedValue([legacyForm])
     saveAllFormTemplates.mockReset()
+    mutateFormTemplates.mockReset()
   })
 
   it('rejects a team admin PATCH and DELETE of a legacy list they do not own', async () => {
@@ -141,6 +153,7 @@ describe('legacy records with no teamId', () => {
     expect(missing.statusCode).toBe(404)
 
     expect(saveAllLists).not.toHaveBeenCalled()
+    expect(mutateLists).not.toHaveBeenCalled()
   })
 
   it('rejects a team admin PATCH and DELETE of a legacy path they do not own', async () => {
@@ -159,6 +172,7 @@ describe('legacy records with no teamId', () => {
     expect(missing.statusCode).toBe(404)
 
     expect(saveAllPaths).not.toHaveBeenCalled()
+    expect(mutatePaths).not.toHaveBeenCalled()
   })
 
   it('rejects a team admin PATCH and DELETE of a legacy form they do not own', async () => {
@@ -177,5 +191,6 @@ describe('legacy records with no teamId', () => {
     expect(missing.statusCode).toBe(404)
 
     expect(saveAllFormTemplates).not.toHaveBeenCalled()
+    expect(mutateFormTemplates).not.toHaveBeenCalled()
   })
 })

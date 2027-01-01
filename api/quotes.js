@@ -1,7 +1,8 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import { resolveSenderBranding } from './_lib/senderBranding.js'
 import { getAllQuoteTemplates } from './_lib/quoteStore.js'
-import { getAllQuotes, saveAllQuotes, getQuoteById } from './_lib/quoteStore.js'
+import { getAllQuotes, mutateQuotes, getQuoteById } from './_lib/quoteStore.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import {
   computeQuoteTotals,
   computeQuoteProfitSummary,
@@ -160,9 +161,7 @@ export default async function handler(req, res) {
 
       const branding = await resolveSenderBranding(user)
       const quote = buildQuoteFromBody({ ...seed, createdByName: branding.senderName }, user)
-      const all = await getAllQuotes()
-      all.push(quote)
-      await saveAllQuotes(all)
+      await mutateQuotes((current) => [...current, quote])
       return res.status(201).json({ quote })
     }
 
@@ -170,7 +169,7 @@ export default async function handler(req, res) {
       const { quoteId } = body
       if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
 
-      const { quote: existing, index, all } = await getQuoteById(quoteId)
+      const { quote: existing } = await getQuoteById(quoteId)
       if (!existing || !(await canMutateLeadLinkedResource(user, existing))) {
         return res.status(404).json({ error: 'Quote not found' })
       }
@@ -194,8 +193,13 @@ export default async function handler(req, res) {
         updated.sentAt = new Date().toISOString()
       }
 
-      all[index] = updated
-      await saveAllQuotes(all)
+      await mutateQuotes((current) => {
+        const idx = current.findIndex((row) => row.id === quoteId)
+        if (idx === -1) return undefined
+        const next = current.slice()
+        next[idx] = updated
+        return next
+      })
       return res.status(200).json({ quote: updated })
     }
 
@@ -203,13 +207,12 @@ export default async function handler(req, res) {
       const { quoteId } = body
       if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
 
-      const { quote: existing, index, all } = await getQuoteById(quoteId)
+      const { quote: existing } = await getQuoteById(quoteId)
       if (!existing || !(await canMutateLeadLinkedResource(user, existing))) {
         return res.status(404).json({ error: 'Quote not found' })
       }
 
-      all.splice(index, 1)
-      await saveAllQuotes(all)
+      await mutateQuotes((current) => current.filter((row) => row.id !== quoteId))
       try {
         await deleteQuoteInvitesForQuote(quoteId)
       } catch {
@@ -220,6 +223,7 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('quotes API error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }
