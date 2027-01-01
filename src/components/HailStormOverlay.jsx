@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import { formatEventTimeLocal, IEM_RADAR_TILE_MAXZOOM, radarDisplayName } from '../utils/nexradOverlay'
+import { safeGetLayer } from '../utils/mapLayer'
 
 /** Parcel + hail report pins while viewing storm radar. */
 export function HailStormMapMarkers({ parcel, event, address }) {
@@ -73,7 +74,7 @@ export function HailStormBasemapDim({ active }) {
 
     const apply = () => {
       for (const id of BASEMAP_LAYER_IDS) {
-        if (!map.getLayer(id)) continue
+        if (!safeGetLayer(map, id)) continue
         try {
           if (id === 'basemap-layer') {
             map.setPaintProperty(id, 'raster-opacity', active ? 0.95 : 1)
@@ -95,7 +96,7 @@ export function HailStormBasemapDim({ active }) {
     return () => {
       map.off('styledata', apply)
       for (const id of BASEMAP_LAYER_IDS) {
-        if (!map.getLayer(id)) continue
+        if (!safeGetLayer(map, id)) continue
         try {
           map.setPaintProperty(id, 'raster-opacity', 1)
           if (id === 'basemap-layer') {
@@ -130,7 +131,7 @@ export function HailStormOverlay({ tileUrl }) {
 
     const promote = () => {
       try {
-        if (map.getLayer(RADAR_LAYER_ID)) map.moveLayer(RADAR_LAYER_ID)
+        if (safeGetLayer(map, RADAR_LAYER_ID)) map.moveLayer(RADAR_LAYER_ID)
       } catch {
         /* style not ready */
       }

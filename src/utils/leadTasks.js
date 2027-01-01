@@ -77,7 +77,21 @@ function saveStore(store) {
 
 export function getTaskDueTimestamp(task) {
   const due = task?.scheduledAt ?? task?.dueAt ?? null
-  return due != null && due !== '' ? Number(due) : null
+  if (due == null || due === '') return null
+  if (typeof due === 'number') return Number.isFinite(due) ? due : null
+  if (typeof due === 'string') {
+    const trimmed = due.trim()
+    if (!trimmed) return null
+    // Epoch milliseconds stored as digits. An ISO string is not a number.
+    if (/^\d+$/.test(trimmed)) {
+      const n = Number(trimmed)
+      return Number.isFinite(n) ? n : null
+    }
+    const parsed = Date.parse(trimmed)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  const n = Number(due)
+  return Number.isFinite(n) ? n : null
 }
 
 export function compareTasksByDueDate(a, b) {

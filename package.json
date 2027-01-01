@@ -2,6 +2,9 @@
   "name": "knockscout",
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "dev": "vite",
     "dev:mobile": "VITE_DEV_HTTPS=1 vite",

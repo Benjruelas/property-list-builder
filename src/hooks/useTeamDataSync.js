@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { shouldRefetchLeadsList } from '../utils/leads'
 
 const SYNC_BASE_MS = 30000
 const SYNC_JITTER_MS = 10000
@@ -24,7 +25,9 @@ export function useTeamDataSync({ enabled, refreshPipelines, refreshLeads, hydra
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
       const { refreshPipelines, refreshLeads, hydrateSharedAssets } = refreshRef.current
       await refreshPipelines?.()
-      await refreshLeads?.()
+      // Boot already requested the list. Skip a second view=list while that
+      // read is still the sign-in fetch. A later poll still hits the network.
+      if (shouldRefetchLeadsList()) await refreshLeads?.()
       if (!cancelled) await hydrateSharedAssets?.()
     }
 

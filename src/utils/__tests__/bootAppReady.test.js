@@ -71,6 +71,17 @@ describe('isBootAppReady', () => {
     })).toBe(true)
   })
 
+  it('does not wait on the map for desktop Home', () => {
+    expect(isBootAppReady({
+      authLoading: false,
+      basemapStatus: 'loading',
+      mapReady: false,
+      currentUser: { uid: 'u1' },
+      leadsBootSettled: true,
+      mapRequired: false,
+    })).toBe(true)
+  })
+
   it('allows reveal on basemap error without mapReady', () => {
     expect(isBootAppReady({
       authLoading: false,

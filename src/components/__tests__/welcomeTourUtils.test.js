@@ -34,6 +34,19 @@ describe('onboarding sequence', () => {
     })).toBe(false)
   })
 
+  it('keeps the location card off desktop Home and shows it on the map', () => {
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      desktopHome: true,
+    })).toBe(false)
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      desktopHome: false,
+    })).toBe(true)
+  })
+
   it('asks for location after sign-in, then notifications, then the tour', () => {
     expect(shouldShowLocationOnboarding({
       ...signedIn,
