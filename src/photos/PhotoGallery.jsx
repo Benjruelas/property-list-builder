@@ -9,6 +9,7 @@ import { usePhotoUpload } from './PhotoUploadProvider'
 import {
   deletePhoto,
   fetchPhotoPreviewBlob,
+  getCachedPhotoPreviewBlob,
   invalidatePhotoBlobCache,
   savePhotoCaption,
   sumPhotoBytes,
@@ -305,6 +306,13 @@ export function PhotoGallery({
       name: galleryPreviewTitle,
       contentType: 'image/jpeg',
       photo: item.photo,
+      getCachedBlob: () => {
+        if (item.kind === 'job' || item.photo._annotationSaving) return null
+        return getCachedPhotoPreviewBlob(
+          item.photo,
+          item.photo.updatedAt || item.photo.createdAt || '',
+        )
+      },
       loadBlob: async () => {
         if (item.kind === 'job') {
           const cached = getCachedBlobs?.(item.job.jobId)
