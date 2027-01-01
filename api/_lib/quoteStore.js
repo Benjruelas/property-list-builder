@@ -4,7 +4,7 @@
 
 import { readLocalDevArray, writeLocalDevArray } from './localDevPersistence.js'
 import { kv, kvAvailable } from './kvBootstrap.js'
-import { withKvLock } from './kvLock.js'
+import { withCollectionLock, writeKvArray } from './collectionLock.js'
 
 export const TEMPLATES_KV_KEY = 'quote_templates'
 export const QUOTES_KV_KEY = 'user_quotes'
@@ -56,11 +56,7 @@ export async function saveAllQuotes(quotes) {
   fallbackQuotes = quotes
   await writeLocalDevArray(QUOTES_KV_KEY, quotes)
   if (!kvAvailable || !kv) return
-  try {
-    await kv.set(QUOTES_KV_KEY, quotes).catch(() => kv.set(QUOTES_KV_KEY, JSON.stringify(quotes)))
-  } catch (e) {
-    console.warn('KV save failed (user_quotes)', e.message)
-  }
+  await writeKvArray(kv, QUOTES_KV_KEY, quotes)
 }
 
 export async function getQuoteById(quoteId) {
@@ -70,9 +66,15 @@ export async function getQuoteById(quoteId) {
   return { quote: all[idx], index: idx, all }
 }
 
-export async function updateQuoteAtIndex(all, index, quote) {
-  all[index] = quote
-  await saveAllQuotes(all)
+export async function updateQuoteAtIndex(_all, _index, quote) {
+  if (!quote?.id) throw new Error('Could not save quotes')
+  await mutateQuotes((fresh) => {
+    const idx = fresh.findIndex((row) => row.id === quote.id)
+    if (idx === -1) return undefined
+    const next = fresh.slice()
+    next[idx] = mergeStoredQuote(fresh[idx], quote)
+    return next
+  })
   return quote
 }
 
@@ -91,10 +93,7 @@ export async function mutateQuotes(mutatorFn) {
     await saveAllQuotes(next)
     return next
   }
-  if (!kvAvailable || !kv) return run()
-  const locked = await withKvLock(QUOTES_LOCK_KEY, run, { ttlMs: 15000, maxWaitMs: 20000 })
-  if (locked === null) throw new Error('Could not save quotes')
-  return locked
+  return withCollectionLock(QUOTES_LOCK_KEY, true, run)
 }
 
 /** Keep a terminal client response if a stale writer still has sent/draft. */

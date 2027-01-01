@@ -10,7 +10,8 @@
  */
 
 import { getAllTeams } from './_lib/teams.js'
-import { getAllPaths, saveAllPaths } from './_lib/pathStore.js'
+import { getAllPaths, mutatePaths } from './_lib/pathStore.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { authenticate } from './_lib/auth.js'
 import { beginIdempotent, finishIdempotent } from './_lib/idempotency.js'
@@ -127,8 +128,7 @@ export default async function handler(req, res) {
       }
       if (!newPath.teamId && ctx.team?.id) newPath.teamId = ctx.team.id
 
-      all.push(newPath)
-      await saveAllPaths(all)
+      await mutatePaths((current) => [...current, newPath])
 
       try {
         const { runResourceShareNotifications } = await import('./_lib/shareNotifications.js')
@@ -245,8 +245,13 @@ export default async function handler(req, res) {
       }
 
       path.updatedAt = new Date().toISOString()
-      all[idx] = path
-      await saveAllPaths(all)
+      await mutatePaths((current) => {
+        const at = current.findIndex((row) => row.id === pathId)
+        if (at === -1) return undefined
+        const next = current.slice()
+        next[at] = path
+        return next
+      })
 
       if (canShare) {
         try {
@@ -304,8 +309,7 @@ export default async function handler(req, res) {
       if (!canDelete(access)) {
         return res.status(403).json({ error: 'Only the path owner can delete this path' })
       }
-      all.splice(idx, 1)
-      await saveAllPaths(all)
+      await mutatePaths((current) => current.filter((row) => row.id !== pathId))
       const deletedBody = { message: 'Path deleted' }
       await finishIdempotent(idem.key, 200, deletedBody)
       return res.status(200).json(deletedBody)
@@ -313,6 +317,7 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('paths API error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }

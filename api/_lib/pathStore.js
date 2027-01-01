@@ -4,7 +4,7 @@
 
 import { kv, kvAvailable } from './kvBootstrap.js'
 import { flags } from './flags.js'
-import { withKvLock } from './kvLock.js'
+import { withCollectionLock, writeKvArray } from './collectionLock.js'
 
 export const PATHS_KV_KEY = 'user_paths'
 const LOCK_KEY = 'lock:user_paths'
@@ -51,11 +51,7 @@ async function writeAllPaths(paths) {
   invalidateReadCache()
   fallbackStore = paths
   if (kvAvailable && kv) {
-    try {
-      await kv.set(PATHS_KV_KEY, paths).catch(() => kv.set(PATHS_KV_KEY, JSON.stringify(paths)))
-    } catch (e) {
-      console.warn('KV save failed (user_paths)', e.message)
-    }
+    await writeKvArray(kv, PATHS_KV_KEY, paths)
   }
   return paths
 }
@@ -67,8 +63,5 @@ export async function mutatePaths(mutatorFn) {
     if (next === undefined || next === all) return all
     return writeAllPaths(next)
   }
-  if (!flags.PATHS_LOCK()) return run()
-  const locked = await withKvLock(LOCK_KEY, run)
-  if (locked !== null) return locked
-  return run()
+  return withCollectionLock(LOCK_KEY, flags.PATHS_LOCK(), run)
 }

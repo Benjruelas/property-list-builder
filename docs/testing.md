@@ -16,7 +16,7 @@ Oxlint is the first CI step. The config in [`.oxlintrc.json`](../.oxlintrc.json)
 npm test
 ```
 
-Vitest covers `src/` and `api/`. [`api/_lib/__tests__/concurrentCollectionDeletes.test.js`](../api/_lib/__tests__/concurrentCollectionDeletes.test.js) uses an in-memory KV fake to assert that 10 parallel deletes leave no survivors and that concurrent list creates all persist. Until [PR #296](https://github.com/Benjruelas/property-list-builder/pull/296) lands, the parallel-delete cases are marked expected-fail.
+Vitest covers `src/` and `api/`. [`api/_lib/__tests__/concurrentCollectionDeletes.test.js`](../api/_lib/__tests__/concurrentCollectionDeletes.test.js) checks store-level parallel deletes. [`api/_lib/__tests__/concurrentApiDeletes.test.js`](../api/_lib/__tests__/concurrentApiDeletes.test.js) uses an in-memory KV fake to assert that 10 parallel API deletes leave no survivors for lists, quotes, forms, paths, tasks, and outreach templates, and that concurrent list creates all persist.
 
 ## Browser tests
 
