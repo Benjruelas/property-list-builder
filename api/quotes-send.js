@@ -22,6 +22,7 @@ import {
 import { rateLimit } from './_lib/rateLimit.js'
 import { sanitizeHeader } from './_lib/emailSafety.js'
 import { canMutateLeadLinkedResource } from './_lib/leadLinkedAccess.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 const DEFAULT_FROM = 'KnockScout <onboarding@resend.dev>'
@@ -60,6 +61,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'quotes')) return
 
   const rl = await rateLimit({ key: `quotes-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {

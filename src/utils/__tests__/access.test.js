@@ -69,6 +69,28 @@ describe('resolveResourceAccess', () => {
     expect(resolveResourceAccess(list, admin, teamA, teams)).toBe('admin')
   })
 
+  it('team admin can view a teammate private list that has no teamId', () => {
+    const list = { ownerId: 'user-1', visibility: 'private' }
+    const peer = { uid: 'user-2', email: 'peer@example.com' }
+    const home = {
+      id: 'team_a',
+      ownerId: 'admin-1',
+      members: [
+        { uid: 'admin-1', role: 'admin' },
+        { uid: 'user-1', role: 'member' },
+        { uid: 'user-2', role: 'member' },
+      ],
+    }
+    expect(resolveResourceAccess(list, admin, home, [home])).toBe('admin_view')
+    expect(resolveResourceAccess(list, peer, home, [home])).toBeNull()
+    expect(resolveResourceAccess(
+      { ownerId: 'customer-9', visibility: 'private' },
+      admin,
+      home,
+      [home],
+    )).toBeNull()
+  })
+
   it('team admin gets admin_view for private team resources', () => {
     const pipeline = {
       ownerId: 'other',

@@ -15,6 +15,10 @@ import {
   canMutateLeadLinkedResource,
   filterVisibleLeadLinkedResources,
 } from './_lib/leadLinkedAccess.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
+import { getAllTeams } from './_lib/teams.js'
+import { userHasTeamMembership } from './_lib/access.js'
+import { stripDealAmounts, viewerCanSeeDealAmounts } from './_lib/dealAmountVisibility.js'
 
 /**
  * Quote instances CRUD — team members with lead/deal access may view and mutate.
@@ -86,6 +90,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'quotes')) return
 
   const { method, body = {} } = req
 
@@ -99,6 +104,10 @@ export default async function handler(req, res) {
       const { quoteId, dealId } = req.query || {}
       const all = await getAllQuotes()
       let quotes = await filterVisibleLeadLinkedResources(user, all)
+      const team = userHasTeamMembership(await getAllTeams(), user.uid)
+      if (!viewerCanSeeDealAmounts(team, user.uid)) {
+        quotes = quotes.map(stripDealAmounts)
+      }
 
       if (quoteId) {
         const q = quotes.find((x) => x.id === quoteId)
