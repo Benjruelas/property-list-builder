@@ -119,7 +119,7 @@ export async function loadVisibleActivityResourceIds(user, ctx, activities = [])
     loaders.push(
       (async () => {
         const { getAllLists } = await import('./listStore.js')
-        const all = await getAllLists()
+        const all = await getAllLists({ fresh: true })
         visibleIds.list = idSet(filterVisibleResources(all, user, ctx))
       })()
     )
@@ -128,7 +128,7 @@ export async function loadVisibleActivityResourceIds(user, ctx, activities = [])
     loaders.push(
       (async () => {
         const { getAllPaths } = await import('./pathStore.js')
-        const all = await getAllPaths()
+        const all = await getAllPaths({ fresh: true })
         visibleIds.path = idSet(filterVisibleResources(all, user, ctx))
       })()
     )
@@ -137,7 +137,7 @@ export async function loadVisibleActivityResourceIds(user, ctx, activities = [])
     loaders.push(
       (async () => {
         const { getAllTasks } = await import('./taskStore.js')
-        const all = await getAllTasks()
+        const all = await getAllTasks({ fresh: true })
         const visible = (all || []).filter((t) => {
           const team = t?.teamId && ctx.teamsIndex?.[t.teamId] ? ctx.teamsIndex[t.teamId] : ctx.team
           return taskVisibleToUser(t, user, team)

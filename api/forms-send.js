@@ -138,7 +138,7 @@ export default async function handler(req, res) {
 
     // Verify the caller actually has access to this template so submissions
     // can't be attributed to someone else's template.
-    const [templates, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
+    const [templates, allTeams] = await Promise.all([getAllFormTemplates({ fresh: true }), getAllTeams()])
     const template = templates.find((t) => t.id === String(templateId))
     if (!template) return res.status(404).json({ error: 'Template not found' })
     const ctx = buildAccessContext(allTeams, user)

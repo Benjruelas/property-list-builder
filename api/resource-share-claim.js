@@ -85,7 +85,7 @@ function statusesToColumns(statuses) {
 }
 
 async function ensureOwnedPipeline(user) {
-  const all = await getAllPipelines()
+  const all = await getAllPipelines({ fresh: true })
   const owned = (all || []).filter((p) => p.ownerId === user.uid && !p.isTeamPipe)
   if (owned.length) {
     // Prefer newest updated
@@ -123,7 +123,7 @@ async function resolveSourceDeal(invite) {
     pipeline = await findPipelineById(invite.pipelineId)
   }
   if (!pipeline) {
-    const all = await getAllPipelines()
+    const all = await getAllPipelines({ fresh: true })
     pipeline = (all || []).find((p) =>
       (p.deals || []).some((d) => String(d?.id) === String(invite.resourceId)),
     ) || null

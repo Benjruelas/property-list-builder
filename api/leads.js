@@ -232,7 +232,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: e.message })
       }
 
-      const all = await getAllLeads()
+      const all = await getAllLeads({ fresh: true })
       if (lead.parcelId && all.some((l) => sameParcelId(l.parcelId, lead.parcelId))) {
         const conflict = all.find((l) => sameParcelId(l.parcelId, lead.parcelId))
         const canSee = conflict && getResourceAccess(conflict, user, ctx) !== null
@@ -273,11 +273,16 @@ export default async function handler(req, res) {
       const idem = await beginIdempotent(req, res, 'leads')
       if (idem.replay) return
 
-      const all = await getAllLeads()
+      const all = await getAllLeads({ fresh: true })
       const idx = all.findIndex((l) => l.id === leadId)
-      if (idx === -1) return res.status(404).json({ error: 'Lead not found' })
+      let existing = idx >= 0 ? all[idx] : null
+      if (flags.LEADS_SHARDED() !== 'off') {
+        const { findLeadById } = await import('./_lib/leadRepo.js')
+        const found = await findLeadById(user, ctx, leadId)
+        if (found.lead) existing = found.lead
+      }
+      if (!existing) return res.status(404).json({ error: 'Lead not found' })
 
-      const existing = all[idx]
       const access = getResourceAccess(existing, user, ctx)
       if (!canEdit(access)) {
         return res.status(403).json({ error: 'No access to edit this lead' })
@@ -401,7 +406,7 @@ export default async function handler(req, res) {
       const idem = await beginIdempotent(req, res, 'leads')
       if (idem.replay) return
 
-      const all = await getAllLeads()
+      const all = await getAllLeads({ fresh: true })
       let idx = all.findIndex((l) => l.id === leadId)
       let candidate = idx >= 0 ? all[idx] : null
 

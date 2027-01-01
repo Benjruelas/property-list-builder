@@ -27,36 +27,38 @@ function invalidatePipelinesReadCache() {
 
 export { dedupePipelinesById, normalizePipelineStore } from './pipelineStore.js'
 
-export async function getAllPipelines() {
-  if (pipelinesReadCache && Date.now() - pipelinesReadCacheAt < PIPELINES_READ_CACHE_MS) {
+async function loadPipelinesArray() {
+  if (!kvAvailable || !kv) return normalizePipelineStore(fallbackStore)
+  try {
+    const data = await kv.get(PIPELINES_KV_KEY)
+    const pipelines = typeof data === 'string' ? (data ? JSON.parse(data) : null) : data
+    const raw = Array.isArray(pipelines) ? pipelines : []
+    const result = normalizePipelineStore(raw)
+    if (result.length !== raw.length) {
+      fallbackStore = result
+      try {
+        await kv.set(PIPELINES_KV_KEY, result).catch(() => kv.set(PIPELINES_KV_KEY, JSON.stringify(result)))
+      } catch (e) {
+        console.warn('Pipeline dedupe save failed', e.message)
+      }
+    } else {
+      fallbackStore = result
+    }
+    return result
+  } catch {
+    return normalizePipelineStore(fallbackStore)
+  }
+}
+
+export async function getAllPipelines({ fresh = false } = {}) {
+  if (!fresh && pipelinesReadCache && Date.now() - pipelinesReadCacheAt < PIPELINES_READ_CACHE_MS) {
     return pipelinesReadCache
   }
   return withTiming('pipelineStore.getAllPipelines', async () => {
-    if (!kvAvailable || !kv) return normalizePipelineStore(fallbackStore)
-    try {
-      const data = await kv.get(PIPELINES_KV_KEY)
-      const pipelines = typeof data === 'string' ? (data ? JSON.parse(data) : null) : data
-      const raw = Array.isArray(pipelines) ? pipelines : []
-      const result = normalizePipelineStore(raw)
-      if (result.length !== raw.length) {
-        fallbackStore = result
-        try {
-          await kv.set(PIPELINES_KV_KEY, result).catch(() => kv.set(PIPELINES_KV_KEY, JSON.stringify(result)))
-        } catch (e) {
-          console.warn('Pipeline dedupe save failed', e.message)
-        }
-      } else {
-        fallbackStore = result
-      }
-      pipelinesReadCache = result
-      pipelinesReadCacheAt = Date.now()
-      return result
-    } catch {
-      const result = normalizePipelineStore(fallbackStore)
-      pipelinesReadCache = result
-      pipelinesReadCacheAt = Date.now()
-      return result
-    }
+    const result = await loadPipelinesArray()
+    pipelinesReadCache = result
+    pipelinesReadCacheAt = Date.now()
+    return result
   })
 }
 
@@ -94,7 +96,7 @@ export async function saveAllPipelines(pipelines, { changedResources = [] } = {}
 
 export async function mutatePipelines(mutatorFn, { changedResources = [] } = {}) {
   const run = async () => {
-    const all = await getAllPipelines()
+    const all = await loadPipelinesArray()
     const next = await mutatorFn(all)
     if (next === undefined || next === all) return all
     return saveAllPipelines(next, { changedResources })

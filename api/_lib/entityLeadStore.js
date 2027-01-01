@@ -52,7 +52,7 @@ export async function getLeadEntity(leadId) {
 
   if (flags.LEADS_SHARDED() === 'off') {
     const { getAllLeads } = await import('./leadStore.js')
-    const all = await getAllLeads()
+    const all = await getAllLeads({ fresh: true })
     return all.find((l) => l.id === leadId) || null
   }
 

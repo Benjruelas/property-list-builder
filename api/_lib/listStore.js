@@ -32,8 +32,8 @@ async function loadListsArray() {
   }
 }
 
-export async function getAllLists() {
-  if (readCache && Date.now() - readCacheAt < READ_CACHE_MS) {
+export async function getAllLists({ fresh = false } = {}) {
+  if (!fresh && readCache && Date.now() - readCacheAt < READ_CACHE_MS) {
     return readCache
   }
   const result = await loadListsArray()

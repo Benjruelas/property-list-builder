@@ -167,7 +167,7 @@ export default async function handler(req, res) {
       const idem = await beginIdempotent(req, res, 'lists')
       if (idem.replay) return
 
-      const [all, allTeams] = await Promise.all([getAllLists(), getAllTeams()])
+      const [all, allTeams] = await Promise.all([getAllLists({ fresh: true }), getAllTeams()])
       const idx = all.findIndex((l) => l.id === listId)
       if (idx === -1) return res.status(404).json({ error: 'List not found' })
 
@@ -375,7 +375,7 @@ export default async function handler(req, res) {
       const idem = await beginIdempotent(req, res, 'lists')
       if (idem.replay) return
 
-      const [all, allTeams] = await Promise.all([getAllLists(), getAllTeams()])
+      const [all, allTeams] = await Promise.all([getAllLists({ fresh: true }), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((l) => l.id === listId)
       if (idx === -1) return res.status(404).json({ error: 'List not found' })

@@ -53,8 +53,8 @@ async function loadLeadsArray() {
   }
 }
 
-export async function getAllLeads() {
-  if (leadsReadCache && Date.now() - leadsReadCacheAt < LEADS_READ_CACHE_MS) {
+export async function getAllLeads({ fresh = false } = {}) {
+  if (!fresh && leadsReadCache && Date.now() - leadsReadCacheAt < LEADS_READ_CACHE_MS) {
     return leadsReadCache
   }
   return withTiming('leadStore.getAllLeads', async () => {

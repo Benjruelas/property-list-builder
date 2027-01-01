@@ -157,7 +157,7 @@ export default async function handler(req, res) {
       const idem = await beginIdempotent(req, res, 'paths')
       if (idem.replay) return
 
-      const [all, allTeams] = await Promise.all([getAllPaths(), getAllTeams()])
+      const [all, allTeams] = await Promise.all([getAllPaths({ fresh: true }), getAllTeams()])
       const idx = all.findIndex((p) => p.id === pathId)
       if (idx === -1) return res.status(404).json({ error: 'Path not found' })
 
@@ -301,7 +301,7 @@ export default async function handler(req, res) {
       const idem = await beginIdempotent(req, res, 'paths')
       if (idem.replay) return
 
-      const [all, allTeams] = await Promise.all([getAllPaths(), getAllTeams()])
+      const [all, allTeams] = await Promise.all([getAllPaths({ fresh: true }), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((p) => p.id === pathId)
       if (idx === -1) return res.status(404).json({ error: 'Path not found' })
