@@ -79,6 +79,10 @@ export async function createResourceShareLink(getToken, { type, leadId, dealId, 
   })
 }
 
+export async function revokeResourceShareLink(getToken, token) {
+  return authJson(getToken, '/resource-share-links', { action: 'revoke', token })
+}
+
 export async function claimResourceShare(getToken, token) {
   return authJson(getToken, '/resource-share-claim', { token })
 }
