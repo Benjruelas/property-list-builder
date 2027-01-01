@@ -89,6 +89,7 @@
     "@vitejs/plugin-react": "^4.2.1",
     "autoprefixer": "^10.4.23",
     "jsdom": "^29.1.1",
+    "msw": "^2.15.0",
     "oxlint": "^1.100.0",
     "patch-package": "^8.0.1",
     "postcss": "^8.5.6",

@@ -16,9 +16,8 @@ import {
   parcelPromoteId,
   parcelPromoteIdMatches,
 } from '@/config/parcelTiles'
-import { buildLabelGeoJSON, labelGeoJSONKey, labelLridsMissingOccupancy } from '@/utils/parcelLabels'
+import { buildLabelGeoJSON, labelGeoJSONKey } from '@/utils/parcelLabels'
 import {
-  fetchViewportOccupancy,
   occupancyCacheSnapshot,
 } from '@/utils/fetchParcelOccupancy'
 import {
@@ -741,35 +740,11 @@ export function PMTilesParcelLayer({
       }
     }
 
-    async function enrichLabelOccupancy(features, { restart = true } = {}) {
-      const preview = buildLabelGeoJSON(
-        features,
-        occupancyCacheSnapshot(),
-        leadParcelIdsRef.current,
-        currentLeadPoints(),
-      )
-      if (!labelLridsMissingOccupancy(preview, occupancyCacheSnapshot()).length) return
-      if (!restart && occupancyAbort && !occupancyAbort.signal.aborted) return
-      occupancyAbort?.abort()
-      const controller = new AbortController()
-      occupancyAbort = controller
-      try {
-        const bounds = map.getBounds()
-        if (!bounds) return
-        await fetchViewportOccupancy({
-          west: bounds.getWest(),
-          south: bounds.getSouth(),
-          east: bounds.getEast(),
-          north: bounds.getNorth(),
-          signal: controller.signal,
-        })
-        if (cancelled || controller.signal.aborted) return
-        const live = currentLabelFeatures()
-        if (!live) return
-        applyLabelGeoJSON(live.labelSrc, live.features, { force: true, relayout: true })
-      } catch (err) {
-        if (err?.name === 'AbortError') return
-      }
+    async function enrichLabelOccupancy() {
+      // Occupancy is tap-only: labels paint from parcels the user already tapped.
+      const live = currentLabelFeatures()
+      if (!live) return
+      applyLabelGeoJSON(live.labelSrc, live.features, { force: true, relayout: true })
     }
 
     function refreshViewportOverlays() {
@@ -794,14 +769,12 @@ export function PMTilesParcelLayer({
           }
           const features = map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS })
           if (tooSoon) {
-            // House numbers can wait; still resolve occupancy so icons paint
-            // without a zoom. Do not abort a fetch that is already in flight.
-            enrichLabelOccupancy(features, { restart: false })
+            enrichLabelOccupancy()
             return
           }
           applyLabelGeoJSON(labelSrc, features, { force: true })
           lastLabelRefreshAt = now
-          enrichLabelOccupancy(features)
+          enrichLabelOccupancy()
         } catch { /* ignore */ }
       }, LABEL_DEBOUNCE_MS)
     }
@@ -1111,6 +1084,7 @@ export function PMTilesParcelLayer({
       applyClickedHighlight,
       clearClickedHighlight,
       reapplyClickedHighlight,
+      refreshLabels: () => refreshLabelsForLeadsRef.current?.(),
     })
   }, [
     onLayerReady,

@@ -6,9 +6,13 @@
  * Suburban vertex centroids often land in the street (Burleson). WMS
  * GetFeatureInfo samples that exact pixel and returns empty — fall back to a
  * small WFS BBOX and pick the nearest/matching parcel.
+ *
+ * Successful detail payloads are cached in Redis for 60 days. Auth runs before
+ * any cache read so owner fields stay behind the same sign-in gate as live data.
  */
 
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
+import { requireAuth } from './_lib/apiAuth.js'
 import { landRecordsFetch } from './_lib/landRecordsAuth.js'
 import {
   pickParcelFeature,
@@ -22,6 +26,14 @@ import {
   parseGeoJsonFeatureProperties,
   parseGeoJsonFeatures,
 } from './_lib/parcelWfs.js'
+import {
+  PARCEL_DETAIL_TTL_SEC,
+  isCompleteParcelDetail,
+  parcelCacheEnabled,
+  parcelDetailCacheKey,
+  readParcelCache,
+  writeParcelCache,
+} from './_lib/parcelCache.js'
 
 const WMS_BASE = 'https://api.landrecords.us/pro/wms'
 const WFS_BASE = 'https://api.landrecords.us/pro/wfs'
@@ -126,6 +138,50 @@ async function fetchWfsNearby(lat, lng, apiKey) {
   return { status: get.status, features }
 }
 
+async function lookupParcelLive({ lat, lng, lrid, apiKey }) {
+  let properties = null
+  let source = 'wms'
+  let wfsStatus = ''
+  let wmsStatus = ''
+
+  if (lrid) {
+    const wfs = await fetchWfsByLrid(lrid, apiKey)
+    wfsStatus = String(wfs.status || '')
+    if (wfs.properties) {
+      properties = wfs.properties
+      source = 'wfs'
+    }
+  }
+
+  if (!properties) {
+    const wms = await fetchWmsFeaturesByPoint(lat, lng, apiKey)
+    wmsStatus = String(wms.status || '')
+    const wmsFeature = pickParcelFeature(wms.features, lrid)
+    properties = wmsFeature?.properties || null
+    source = 'wms'
+  }
+
+  // Street-gap / outside-polygon centroids: WMS pixel is empty. Sweep nearby
+  // parcels via WFS BBOX and pick the matching lrid or nearest small lot.
+  if (!properties) {
+    const nearby = await fetchWfsNearby(lat, lng, apiKey)
+    if (nearby.status) {
+      wfsStatus = wfsStatus || String(nearby.status)
+    }
+    const hit = pickNearestParcelFeature(nearby.features, { lat, lng, lrid })
+    if (hit?.properties) {
+      properties = hit.properties
+      source = 'wfs-nearby'
+    }
+  }
+
+  if (properties && !propertiesMatchRequestedLrid(properties, lrid)) {
+    properties = null
+  }
+
+  return { properties, source, wfsStatus, wmsStatus }
+}
+
 export default async function handler(req, res) {
   if (req.method === 'OPTIONS') {
     res.setHeader('Access-Control-Allow-Origin', '*')
@@ -139,6 +195,9 @@ export default async function handler(req, res) {
   }
 
   if (await enforceIpRateLimit(req, res, { name: 'parcel', limit: 2000, windowSec: 60 })) return
+
+  const user = await requireAuth(req, res)
+  if (!user) return
 
   const lat = parseFloat(req.query.lat)
   const lng = parseFloat(req.query.lng)
@@ -156,58 +215,38 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'LandRecords API not configured' })
   }
 
+  const cacheKey = parcelDetailCacheKey({ lrid, lat, lng })
+
   try {
-    let properties = null
-    let source = 'wms'
-    let wfsStatus = ''
-    let wmsStatus = ''
-
-    if (lrid) {
-      const wfs = await fetchWfsByLrid(lrid, apiKey)
-      wfsStatus = String(wfs.status || '')
-      if (wfs.properties) {
-        properties = wfs.properties
-        source = 'wfs'
-      }
+    const cached = await readParcelCache('detail', cacheKey)
+    if (cached && isCompleteParcelDetail(cached)) {
+      res.setHeader('X-Parcel-Cache', parcelCacheEnabled() ? 'hit' : 'bypass')
+      res.setHeader('Cache-Control', 'private, max-age=120')
+      return res.status(200).json(cached)
     }
 
-    if (!properties) {
-      const wms = await fetchWmsFeaturesByPoint(lat, lng, apiKey)
-      wmsStatus = String(wms.status || '')
-      const wmsFeature = pickParcelFeature(wms.features, lrid)
-      properties = wmsFeature?.properties || null
-      source = 'wms'
-    }
+    const live = await lookupParcelLive({ lat, lng, lrid, apiKey })
+    if (live.wfsStatus) res.setHeader('X-Parcel-Wfs', live.wfsStatus)
+    if (live.wmsStatus) res.setHeader('X-Parcel-Wms', live.wmsStatus)
+    res.setHeader('X-Parcel-Cache', parcelCacheEnabled() ? 'miss' : 'bypass')
 
-    // Street-gap / outside-polygon centroids: WMS pixel is empty. Sweep nearby
-    // parcels via WFS BBOX and pick the matching lrid or nearest small lot.
-    if (!properties) {
-      const nearby = await fetchWfsNearby(lat, lng, apiKey)
-      if (nearby.status) {
-        wfsStatus = wfsStatus || String(nearby.status)
-      }
-      const hit = pickNearestParcelFeature(nearby.features, { lat, lng, lrid })
-      if (hit?.properties) {
-        properties = hit.properties
-        source = 'wfs-nearby'
-      }
-    }
-
-    if (properties && !propertiesMatchRequestedLrid(properties, lrid)) {
-      properties = null
-    }
-
-    if (wfsStatus) res.setHeader('X-Parcel-Wfs', wfsStatus)
-    if (wmsStatus) res.setHeader('X-Parcel-Wms', wmsStatus)
-
-    if (!properties) {
+    if (!live.properties) {
       // Do not cache empty misses — SW/browser would keep clicks stuck on tile-only data.
       res.setHeader('Cache-Control', 'private, no-store')
       return res.status(200).json({ properties: null, source: 'none' })
     }
 
+    const payload = { properties: live.properties, source: live.source }
+    if (isCompleteParcelDetail(payload)) {
+      await writeParcelCache('detail', cacheKey, payload, PARCEL_DETAIL_TTL_SEC)
+      const idKey = parcelDetailCacheKey({ lrid: live.properties.lrid || live.properties.LRID })
+      if (idKey && idKey !== cacheKey) {
+        await writeParcelCache('detail', idKey, payload, PARCEL_DETAIL_TTL_SEC)
+      }
+    }
+
     res.setHeader('Cache-Control', 'private, max-age=120')
-    return res.status(200).json({ properties, source })
+    return res.status(200).json(payload)
   } catch (e) {
     console.error('parcel lookup error:', e.message)
     return res.status(502).json({ error: 'parcel lookup failed' })

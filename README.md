@@ -333,6 +333,8 @@ The map uses **MapLibre GL** (via `react-map-gl`) with compass-based rotation. B
 
 Parcel boundaries are rendered from **vector tiles** (PBF) sourced from LandRecords.us, proxied through `api/tiles.js` which caches tiles in Cloudflare R2 for zero-egress re-serving. `PMTilesParcelLayer` adds the vector source same-origin (`/api/tiles`) for PWA reliability and handles hit-testing, selection highlighting, and list-color overlays.
 
+Paid parcel-detail, occupancy, and bbox lookups share a Redis cache (`PARCEL_CACHE_ENABLED`, default on). Detail records live 60 days; occupancy and bbox maps live 30 days. Occupancy lookups are tap-only and capped at 50 uncached lookups per user per day; cache hits do not count. Auth is checked before any cached owner payload is returned.
+
 **Map layers:**
 - **Satellite / street / hybrid:** Google Map Tiles API (2x high-DPI), Mapbox fallback
 - **Parcels:** Same-origin vector tile polygons with click interaction (zoom 15+)
@@ -535,7 +537,8 @@ All endpoints require `Authorization: Bearer <Firebase ID token>` unless noted. 
 | GET/POST | `/api/tags` | Tag registry |
 | GET | `/api/activity`, `/api/feed`, `/api/notifications` | Activity + notification feeds |
 | GET | `/api/tiles?z=&x=&y=` | Parcel vector tile (PBF), R2-cached, IP rate-limited |
-| GET | `/api/parcel` | Parcel lookup (IP rate-limited) |
+| GET | `/api/parcel` | Parcel lookup (auth required, IP rate-limited, Redis cache 60 days) |
+| GET | `/api/parcel-bbox` | Tap occupancy / bbox lookup (auth required, Redis cache 30 days, 50 uncached lookups/user/day) |
 | GET | `/api/google-tiles-session` | Basemap session token (IP rate-limited) |
 | GET | `/api/hail-events?lat=&lng=` | Hail history near coordinates |
 | GET | `/api/solar-imagery`, `/api/sentinel-imagery`, `/api/eagleview-imagery` | Roof imagery providers (IP rate-limited) |
