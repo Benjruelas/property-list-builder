@@ -20,30 +20,34 @@ if (!TOKEN) {
   process.exit(1)
 }
 
-async function poll(path, etag) {
+async function poll(path, version) {
   const headers = { Authorization: `Bearer ${TOKEN}` }
-  if (etag) headers['If-None-Match'] = etag
+  if (version) headers['X-Data-Version'] = version
   const start = performance.now()
-  const res = await fetch(`${API_BASE}${path}`, { headers })
+  const res = await fetch(`${API_BASE}${path}`, { headers, cache: 'no-store' })
   const ms = performance.now() - start
-  return { status: res.status, ms, etag: res.headers.get('etag') }
+  let notModified = false
+  if (res.status === 200) {
+    const data = await res.json().catch(() => null)
+    notModified = Boolean(data?.notModified)
+  }
+  return { status: res.status, ms, version: res.headers.get('x-data-version'), notModified }
 }
 
 async function worker(id, stats) {
-  let leadsEtag = null
-  let pipesEtag = null
+  let leadsVersion = null
+  let pipesVersion = null
   for (let i = 0; i < ITERATIONS; i++) {
     for (const [path, key] of [['/leads?view=list', 'leads'], ['/pipelines', 'pipes']]) {
-      const etag = key === 'leads' ? leadsEtag : pipesEtag
-      const result = await poll(path, etag)
+      const version = key === 'leads' ? leadsVersion : pipesVersion
+      const result = await poll(path, version)
       stats.total++
       stats.byStatus[result.status] = (stats.byStatus[result.status] || 0) + 1
       stats.latencies.push(result.ms)
-      if (result.status === 304) stats.notModified++
-      if (result.etag) {
-        const clean = result.etag.replace(/^W\//, '').replace(/"/g, '')
-        if (key === 'leads') leadsEtag = clean
-        else pipesEtag = clean
+      if (result.notModified) stats.notModified++
+      if (result.version) {
+        if (key === 'leads') leadsVersion = result.version
+        else pipesVersion = result.version
       }
     }
   }

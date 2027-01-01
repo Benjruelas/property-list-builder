@@ -2,6 +2,7 @@ import { Navigation, Compass, Camera, Plus, CheckSquare, Square, Route, X } from
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 import { MAP_CHROME_BTN } from '@/lib/mapChrome'
+import { WAITING_FOR_GPS } from '@/utils/pathRecording'
 
 export function MapControls({
   onRecenter,
@@ -23,6 +24,7 @@ export function MapControls({
   onOpenListPanel,
   onTogglePathTracking,
   isPathTrackingActive = false,
+  pathGpsWaiting = false,
   currentUser,
   /** Render inside the Office sheet instead of floating on the map. */
   embedded = false,
@@ -101,28 +103,46 @@ export function MapControls({
           {isMultiSelectActive ? <CheckSquare /> : <Square />}
         </Button>
       </div>
-      <Button
-        data-tour="path-recording"
-        onClick={runAction(onTogglePathTracking)}
-        variant={isPathTrackingActive ? 'glass' : 'glass-outline'}
-        className={cn(
-          MAP_CHROME_BTN,
-          'map-chrome-tool',
-          isPathTrackingActive &&
-            'path-tracking-active bg-red-600/80 hover:bg-red-700/90 border-red-400/50 text-white',
-          !currentUser && 'opacity-50 cursor-not-allowed'
+      <div className="relative flex shrink-0 items-center justify-center">
+        <Button
+          data-tour="path-recording"
+          onClick={runAction(onTogglePathTracking)}
+          variant={isPathTrackingActive ? 'glass' : 'glass-outline'}
+          className={cn(
+            MAP_CHROME_BTN,
+            'map-chrome-tool',
+            isPathTrackingActive &&
+              'path-tracking-active bg-red-600/80 hover:bg-red-700/90 border-red-400/50 text-white',
+            !currentUser && 'opacity-50 cursor-not-allowed'
+          )}
+          disabled={!currentUser}
+          title={!currentUser
+            ? 'Sign in to record paths'
+            : pathGpsWaiting
+              ? WAITING_FOR_GPS
+              : isPathTrackingActive
+                ? 'Recording path - tap to stop & save'
+                : 'Start recording path'}
+          aria-label={!currentUser
+            ? 'Sign in to record paths'
+            : pathGpsWaiting
+              ? WAITING_FOR_GPS
+              : isPathTrackingActive
+                ? 'Stop recording path'
+                : 'Start recording path'}
+          tabIndex={faded ? -1 : undefined}
+        >
+          <Route />
+        </Button>
+        {pathGpsWaiting && (
+          <span
+            role="status"
+            className="pointer-events-none absolute left-full top-1/2 z-20 ml-2 -translate-y-1/2 whitespace-nowrap rounded-full bg-zinc-900/90 px-2 py-0.5 text-[11px] font-medium text-white shadow"
+          >
+            {WAITING_FOR_GPS}
+          </span>
         )}
-        disabled={!currentUser}
-        title={!currentUser
-          ? 'Sign in to record paths'
-          : isPathTrackingActive
-            ? 'Recording path - tap to stop & save'
-            : 'Start recording path'}
-        aria-label={isPathTrackingActive ? 'Stop recording path' : 'Start recording path'}
-        tabIndex={faded ? -1 : undefined}
-      >
-        <Route />
-      </Button>
+      </div>
     </>
   )
 

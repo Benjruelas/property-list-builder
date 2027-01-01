@@ -3,6 +3,7 @@
  * Use with custom authDomain (your app's domain instead of firebaseapp.com).
  */
 
+import { sendJson } from './_lib/sendJson.js'
 import { resolveAuthDomain } from './_lib/resolveAuthDomain.js'
 
 export default function handler(req, res) {
@@ -11,7 +12,7 @@ export default function handler(req, res) {
 
   res.setHeader('Content-Type', 'application/json')
   res.setHeader('Cache-Control', 'no-store')
-  res.status(200).json({
+  sendJson(res, 200, {
     apiKey,
     authDomain
   })

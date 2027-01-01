@@ -30,7 +30,7 @@ import { OfflineBanner } from './components/OfflineBanner'
 import { loadUserData, scheduleUserDataSync } from './utils/userDataSync'
 import { subscribeOutboxReplay } from './utils/offlineMutate'
 import { fetchLists, updateList, deleteList, validateShareEmail } from './utils/lists'
-import { fetchPipelines, createPipeline, updatePipeline, deletePipeline, validateShareEmail as validatePipelineShareEmail, canAddDealsToPipeline, canAddLeadsToPipeline, localPipelineMigrationKey, pipelinesUserCanWorkIn } from './utils/pipelines'
+import { runPipelineBoot, createPipeline, updatePipeline, deletePipeline, validateShareEmail as validatePipelineShareEmail, canAddDealsToPipeline, canAddLeadsToPipeline, localPipelineMigrationKey, pipelinesUserCanWorkIn } from './utils/pipelines'
 import { auth } from './config/firebase'
 import { skipTraceParcels, pollSkipTraceJobUntilComplete, saveSkipTracedParcel, saveSkipTracedParcels, getSkipTracedParcel, isParcelSkipTraced, deleteSkipTracedParcel, buildSkipTraceRequest } from './utils/skipTrace'
 import { isSkipTracingAvailable } from './utils/skipTraceAvailability'
@@ -45,6 +45,8 @@ import { resolveParcelCenter } from './utils/parcelGeometry'
 import { resolveLeadParcelAtLocation, parcelDataFromLandRecords } from './utils/resolveLeadParcel'
 import { addParcelToSkipTracedList, addListToSkipTracedList } from './utils/skipTracedList'
 import { computeOwnerOccupied } from './utils/ownerOccupied'
+import { fetchParcelOccupancy } from './utils/fetchParcelOccupancy'
+import { OCCUPANCY_LIMIT_NOTE, tapOccupancyPlan } from './utils/tapOccupancy'
 import PathTracker from './components/PathTracker'
 import TeamLivePathsLayer from './components/TeamLivePathsLayer'
 import { useTeamLivePaths } from './hooks/useTeamLivePaths'
@@ -59,8 +61,14 @@ import {
   requestLocationAccess,
   shouldProbeLocationOnStartup,
   syncLocationAccessAttained,
-  watchLocation,
+  createLocationWatchController,
 } from './utils/geolocation'
+import {
+  createRecordingGpsSession,
+  describePathStop,
+  resumeRestartsLocationWatch,
+  WAITING_FOR_GPS,
+} from './utils/pathRecording'
 import { panelLazy, prefetchPanel, prefetchAllPanels } from './utils/panelChunks'
 import { useStickyPanelMount } from './hooks/useStickyPanelMount'
 import { useLazyPanelReady } from './hooks/useLazyPanelReady'
@@ -105,10 +113,10 @@ import { useDesktopShell } from './home/useDesktopShell'
 import { useHomeRecords } from './home/useHomeRecords'
 import { subscribeToWebPush } from './utils/pushNotifications'
 import { setNativePushActionHandler } from './utils/nativePush'
-import { isNativeApp } from './utils/apiBase'
+import { isNativeApp, resolveApiUrl } from './utils/apiBase'
 import { beginNativeCameraPermissionRequest } from './photos/nativeCameraPermission'
 import { reverseGeocodeCity, addressFromProperties, resolveParcelDisplayAddress } from './utils/reverseGeocode'
-import { fetchLandRecordsParcel } from './utils/fetchLandRecordsParcel'
+import { fetchLandRecordsParcel, ADDITIONAL_RECORDS_UNAVAILABLE, DETAILS_UNAVAILABLE_MESSAGE } from './utils/fetchLandRecordsParcel'
 import { smoothPath, totalDistanceMiles, totalDistanceKm } from './utils/pathSmoothing'
 import { MoveDealDialog } from './components/MoveDealDialog'
 import { CreateLeadDialog } from './components/CreateLeadDialog'
@@ -138,7 +146,7 @@ import { resolvePanelDockSlot } from './navigation/panelDockSlot'
 import { HailStormOverlay, HailStormBasemapDim, HailStormDismissPill, HailStormMapMarkers } from './components/HailStormOverlay'
 import { useHailStormTimeline } from './hooks/useHailStormTimeline'
 import { hailStormViewBounds, STORM_VIEW_MAX_ZOOM } from './utils/nexradOverlay'
-import { PermissionPrompt, hasCompletedPermissionOnboarding } from './components/PermissionPrompt'
+import { PermissionPrompt, hasCompletedPermissionOnboarding, markPermissionOnboardingComplete } from './components/PermissionPrompt'
 import { NotificationPrompt, hasCompletedNotificationOnboarding } from './components/NotificationPrompt'
 import { useNotificationInbox } from './components/NotificationInbox'
 import { useTeamDataSync } from './hooks/useTeamDataSync'
@@ -192,6 +200,7 @@ import {
   logLeadDealCreated,
 } from './utils/leadActivity'
 import { fetchTagRegistry, upsertTagInRegistry } from './utils/tags'
+import { isAuthSessionSignedOut, shouldIgnoreBootLoadError } from './utils/authSession'
 import { buildDealFromLead, resolvePipelineId, findDealsForLead, buildDealCountByLeadId, findDealInPipelines, resolveInitialDealStatus, sanitizeDealStatuses } from './utils/deals'
 import { buildLeadParcelColors } from './utils/leadMapFeatures'
 import { createTasksForDeal } from './utils/dealTasks'
@@ -481,6 +490,7 @@ function App() {
     }
   }, [logout, nav])
   const [permissionsReady, setPermissionsReady] = useState(() => hasCompletedPermissionOnboarding())
+  const [locationGranted, setLocationGranted] = useState(false)
   const [notificationsReady, setNotificationsReady] = useState(() => hasCompletedNotificationOnboarding())
   const [locationPermission, setLocationPermission] = useState(null)
   const locationPermissionRef = useRef(locationPermission)
@@ -558,6 +568,7 @@ function App() {
   const deletedLeadIdsRef = useRef(loadDeletedLeadIds())
   const refreshLeadsGenerationRef = useRef(0)
   const refreshPipelinesGenerationRef = useRef(0)
+  const refreshTagsGenerationRef = useRef(0)
   const [photoModeParcelId, setPhotoModeParcelId] = useState(null)
   const [photoModeAddress, setPhotoModeAddress] = useState('')
   const [photoModeAutoCamera, setPhotoModeAutoCamera] = useState(false)
@@ -567,6 +578,7 @@ function App() {
   const [dealPipelineAddTaskKey, setDealPipelineAddTaskKey] = useState(0)
   const [dealPipelineAddTaskParcelId, setDealPipelineAddTaskParcelId] = useState(null)
   const [isPathTrackingActive, setIsPathTrackingActive] = useState(false)
+  const [pathGpsWaiting, setPathGpsWaiting] = useState(false)
   const [mapOfficeOpen, setMapOfficeOpen] = useState(false)
   useEffect(() => {
     if (showMenu) setMapOfficeOpen(true)
@@ -630,6 +642,7 @@ function App() {
     applyUiTheme(getUiThemeFromSettings(settings))
   }, [settings.uiTheme])
   const pathTrackerRef = useRef(null)
+  const locationWatchRef = useRef(null)
   const mapInstanceRef = useRef(null)
   const mapRef = useRef(null)
   const mapResizeRafRef = useRef(0)
@@ -642,6 +655,21 @@ function App() {
   /** Restore parcel details under hail after exiting storm map view */
   const returnToParcelDetailsAfterHailEventRef = useRef(false)
   const parcelFetchAbortRef = useRef(null)
+  const detailsFetchAbortRef = useRef(null)
+  const detailsLookupGenRef = useRef(0)
+  const [occupancyByLrid, setOccupancyByLrid] = useState(() => new Map())
+  const occupancyByLridRef = useRef(occupancyByLrid)
+  occupancyByLridRef.current = occupancyByLrid
+  const noteOccupancy = useCallback((lrid, value) => {
+    if (!lrid || (value !== 'Yes' && value !== 'No')) return
+    const code = value === 'Yes' ? 1 : 0
+    setOccupancyByLrid((prev) => {
+      if (prev.get(lrid) === code) return prev
+      const next = new Map(prev)
+      next.set(lrid, code)
+      return next
+    })
+  }, [])
   const parcelRecenterTimerRef = useRef(null)
   const programmaticMoveRef = useRef(false)
 
@@ -773,7 +801,7 @@ function App() {
   const hideMapOffice =
     desktopShell.enabled
     || bootSplashVisible
-    || shouldShowLocationOnboarding({ currentUser, permissionsReady, bootSplashVisible, desktopHome: showHome })
+    || shouldShowLocationOnboarding({ currentUser, permissionsReady, bootSplashVisible, desktopHome: showHome, locationGranted })
     || shouldShowNotificationOnboarding({
       currentUser,
       permissionsReady,
@@ -1044,6 +1072,20 @@ function App() {
     }
   }, [permissionsReady, currentUser, getToken])
 
+  // A fresh install can already have location granted. Don't show the card again
+  // after sign-in, and write the flag so a WebView reload does not bring it back.
+  useEffect(() => {
+    if (!currentUser || permissionsReady) return undefined
+    let cancelled = false
+    checkLocationPermission().then((state) => {
+      if (cancelled || state !== LOCATION_PERMISSION.GRANTED) return
+      markPermissionOnboardingComplete()
+      setLocationGranted(true)
+      setPermissionsReady(true)
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [currentUser, permissionsReady])
+
   // Returning visits inspect permission without invoking browser/OS UI.
   // When the check reports "prompt" but access was previously attained (common
   // on Safari without the Permissions API), silently probe for a fix so the
@@ -1132,92 +1174,147 @@ function App() {
     }
 
     let cancelled = false
-    let stopWatching = null
     let lastUpdateTime = 0
     const UPDATE_THROTTLE_MS = 1000
 
     const applyPosition = (position) => {
+      const at = Date.now()
       setCurrentUserLocation({
         lat: position.coords.latitude,
         lng: position.coords.longitude,
         accuracy: position.coords.accuracy,
+        at,
       })
-      lastUpdateTime = Date.now()
+      lastUpdateTime = at
     }
 
-    const start = async () => {
-      // PermissionPrompt and recovery clicks seed the store with their first
-      // fix, so only returning visits need this initial lookup.
-      if (!getUserLocation()) {
-        try {
-          const position = await getCurrentPositionWithFallback()
-          if (!cancelled) applyPosition(position)
-        } catch (error) {
-          if (cancelled) return
-          if (isLocationPermissionDenied(error)) {
-            setLocationPermission(LOCATION_PERMISSION.DENIED)
-            return
-          }
-          console.warn('Initial location unavailable; using default map center.', error?.code ?? error)
-          setCurrentUserLocation(null)
-        }
-      }
-      if (cancelled) return
-
+    const seedInitialFix = async () => {
+      if (getUserLocation()) return
       try {
-        stopWatching = await watchLocation((position) => {
-          if (cancelled) return
-          const now = Date.now()
-          if (now - lastUpdateTime < UPDATE_THROTTLE_MS) return
-
-          const location = {
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
-            accuracy: position.coords.accuracy,
-          }
-
-          const prevLocation = getUserLocation()
-          if (!prevLocation) {
-            lastUpdateTime = now
-            setCurrentUserLocation(location)
-            return
-          }
-
-          const latDiff = Math.abs(location.lat - prevLocation.lat)
-          const lngDiff = Math.abs(location.lng - prevLocation.lng)
-          const distanceMeters = Math.sqrt(
-            Math.pow(latDiff * 111000, 2) +
-            Math.pow(lngDiff * 111000 * Math.cos(location.lat * Math.PI / 180), 2)
-          )
-
-          if (distanceMeters >= 2) {
-            lastUpdateTime = now
-            setCurrentUserLocation(location)
-          }
-        }, (error) => {
-          if (isLocationPermissionDenied(error)) {
-            setLocationPermission(LOCATION_PERMISSION.DENIED)
-            return
-          }
-          // POSITION_UNAVAILABLE is common on desktops without a current fix.
-          if (error?.code !== 2) console.warn('Error watching location:', error)
-        })
-        if (cancelled) stopWatching()
+        const position = await getCurrentPositionWithFallback()
+        if (!cancelled) applyPosition(position)
       } catch (error) {
+        if (cancelled) return
         if (isLocationPermissionDenied(error)) {
           setLocationPermission(LOCATION_PERMISSION.DENIED)
-        } else {
-          console.warn('Unable to watch location:', error)
+          return
         }
+        console.warn('Initial location unavailable; using default map center.', error?.code ?? error)
+        setCurrentUserLocation(null)
       }
     }
-    void start()
+
+    const controller = createLocationWatchController({
+      isNative: isNativeApp(),
+      hasFix: () => Boolean(getUserLocation()),
+      seed: seedInitialFix,
+      onError: (error) => {
+        if (isLocationPermissionDenied(error)) {
+          setLocationPermission(LOCATION_PERMISSION.DENIED)
+          return
+        }
+        // POSITION_UNAVAILABLE is common on desktops without a current fix.
+        if (error?.code !== 2) console.warn('Error watching location:', error)
+      },
+      onPosition: (position) => {
+        if (cancelled) return
+        const now = Date.now()
+        if (now - lastUpdateTime < UPDATE_THROTTLE_MS) return
+
+        const location = {
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          at: now,
+        }
+
+        const prevLocation = getUserLocation()
+        if (!prevLocation) {
+          lastUpdateTime = now
+          setCurrentUserLocation(location)
+          return
+        }
+
+        const latDiff = Math.abs(location.lat - prevLocation.lat)
+        const lngDiff = Math.abs(location.lng - prevLocation.lng)
+        const distanceMeters = Math.sqrt(
+          Math.pow(latDiff * 111000, 2) +
+          Math.pow(lngDiff * 111000 * Math.cos(location.lat * Math.PI / 180), 2)
+        )
+
+        if (distanceMeters >= 2) {
+          lastUpdateTime = now
+          setCurrentUserLocation(location)
+        }
+      },
+    })
+    locationWatchRef.current = controller
+    void controller.restart().catch((error) => {
+      if (cancelled) return
+      if (isLocationPermissionDenied(error)) {
+        setLocationPermission(LOCATION_PERMISSION.DENIED)
+      } else {
+        console.warn('Unable to watch location:', error)
+      }
+    })
 
     return () => {
       cancelled = true
-      stopWatching?.()
+      controller.stop()
+      if (locationWatchRef.current === controller) locationWatchRef.current = null
     }
   }, [permissionsReady, locationPermission, currentUser])
+
+  // A watch started before the first fix can stay silent for the life of the
+  // process. Resume and a new recording both tear it down and start another.
+  useEffect(() => {
+    if (!currentUser || locationPermission !== LOCATION_PERMISSION.GRANTED) return undefined
+    let cancelled = false
+    let removeCapacitor = () => {}
+
+    const restartIfResumed = (state) => {
+      if (!resumeRestartsLocationWatch(state)) return
+      void locationWatchRef.current?.restart()
+    }
+    const onVisibility = () => {
+      restartIfResumed({ visibilityState: document.visibilityState })
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    if (isNativeApp()) {
+      import('@capacitor/app').then(({ App: CapApp }) => {
+        if (cancelled) return
+        CapApp.addListener('appStateChange', ({ isActive }) => {
+          restartIfResumed({ isActive })
+        }).then((handle) => {
+          if (cancelled) handle.remove()
+          else removeCapacitor = () => { handle.remove() }
+        }).catch(() => {})
+      }).catch(() => {})
+    }
+
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', onVisibility)
+      removeCapacitor()
+    }
+  }, [currentUser, locationPermission])
+
+  useEffect(() => {
+    if (!isPathTrackingActive) {
+      setPathGpsWaiting(false)
+      return undefined
+    }
+    const session = createRecordingGpsSession({
+      restartWatch: () => locationWatchRef.current?.restart(),
+      subscribeLocation: subscribeUserLocation,
+      onWaiting: (waiting, meta) => {
+        setPathGpsWaiting(waiting)
+        if (meta?.recreated) showToast(WAITING_FOR_GPS, 'info')
+      },
+    })
+    return () => session.stop()
+  }, [isPathTrackingActive])
 
   // Load user data (deal pipeline, leads, tasks, notes, skip traced, etc.) when signed in
   useEffect(() => {
@@ -1256,6 +1353,7 @@ function App() {
       const next = await fetchLists(getToken)
       setLists(next)
     } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading lists:', error)
     }
   }, [currentUser, getToken])
@@ -1291,6 +1389,7 @@ function App() {
       const next = await fetchPaths(getToken)
       setPaths(next)
     } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading paths:', error)
     }
   }, [currentUser, getToken])
@@ -1308,6 +1407,7 @@ function App() {
       setTeamMembership(ctx.membership)
       setPendingTeamInvites(ctx.pendingInvites || [])
     } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading teams:', error)
     } finally {
       setTeamContextReady(true)
@@ -1554,13 +1654,23 @@ function App() {
       const tracker = pathTrackerRef.current
       const liveTeamId = teamMembership?.teamId
       if (liveTeamId) clearLivePath(getToken, liveTeamId)
-      if (!tracker) {
+      const rawPoints = tracker?.getRawPoints?.() || []
+      const stop = describePathStop(rawPoints.length)
+      if (stop.action === 'confirm-discard') {
+        showToast(stop.message, 'warning')
+        const discard = await showConfirm({
+          title: 'Discard recording?',
+          message: stop.message,
+          confirmText: 'Discard',
+          variant: 'danger',
+        })
+        if (!discard) return
+        tracker?.reset?.()
         setIsPathTrackingActive(false)
         return
       }
-      const rawPoints = tracker.getRawPoints()
-      if (rawPoints.length < 2) {
-        showToast('Path too short to save', 'warning')
+      if (stop.action === 'too-short') {
+        showToast(stop.message, 'warning')
         tracker.reset()
         setIsPathTrackingActive(false)
         return
@@ -1710,14 +1820,18 @@ function App() {
   }, [pipelinesLoading, pipelines.length])
 
   const refreshTags = useCallback(async () => {
+    if (shouldIgnoreBootLoadError()) return
     if (!currentUser) {
       setTagRegistry({ leads: [], deals: [], paths: [], lists: [] })
       return
     }
+    const requestId = ++refreshTagsGenerationRef.current
     try {
       const registry = await fetchTagRegistry(getToken)
+      if (requestId !== refreshTagsGenerationRef.current || shouldIgnoreBootLoadError()) return
       setTagRegistry(registry)
     } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
       console.error('Error loading tags:', error)
     }
   }, [currentUser, getToken])
@@ -1725,7 +1839,7 @@ function App() {
   const hydrateSharedLeadPhotosRef = useRef(null)
 
   const refreshLeads = useCallback(async ({ existingLeads } = {}) => {
-    if (!currentUser) return
+    if (!currentUser || isAuthSessionSignedOut()) return
     const requestId = ++refreshLeadsGenerationRef.current
     const baseline = Array.isArray(existingLeads) && existingLeads.length > 0
       ? existingLeads
@@ -1738,12 +1852,14 @@ function App() {
       // 304 would leave the leads panel / map empty.
       const hasClientLeads = baseline.length > 0 || leadsRef.current.length > 0
       let next = await fetchLeads(getToken, { allowNotModified: hasClientLeads })
-      if (requestId !== refreshLeadsGenerationRef.current) return
+      if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
+      // A cancelled read is null, not an empty server list. Don't merge it away.
+      if (next == null) return
       if (next?.notModified) {
         if (leadsRef.current.length === 0 && baseline.length === 0) {
           resetLeadsListEtag()
           next = await fetchLeads(getToken, { allowNotModified: false })
-          if (requestId !== refreshLeadsGenerationRef.current) return
+          if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
           if (next?.notModified) {
             await hydrateLeadsAfterListRef.current?.()
             return
@@ -1772,18 +1888,21 @@ function App() {
         saveLocalLeads(mergedLeads)
         return mergedLeads
       })
+      if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
       await refreshTags()
-      if (requestId !== refreshLeadsGenerationRef.current) return
+      if (isAuthSessionSignedOut() || requestId !== refreshLeadsGenerationRef.current) return
       await hydrateLeadsAfterListRef.current?.({ leadsSnapshot: mergedLeads })
     } catch (error) {
-      console.error('Error loading leads:', error)
+      if (!shouldIgnoreBootLoadError(error)) {
+        console.error('Error loading leads:', error)
+      }
     } finally {
       if (showSpinner) setLeadsLoading(false)
     }
   }, [currentUser, getToken, refreshTags])
 
   const hydrateSharedLeadPhotos = useCallback(async ({ leadsSnapshot, priorityLeadIds, limit } = {}) => {
-    if (!currentUser) return
+    if (!currentUser || isAuthSessionSignedOut()) return
 
     const snapshot = leadsSnapshot || leadsRef.current
     const priority = (priorityLeadIds || [
@@ -1798,18 +1917,20 @@ function App() {
     }).filter((leadId) => !deletedLeadIdsRef.current.has(leadId))
     if (!leadIds.length) return
 
-    await Promise.all(leadIds.map(async (leadId) => {
+    await Promise.allSettled(leadIds.map(async (leadId) => {
+      if (shouldIgnoreBootLoadError()) return
       if (hydratingLeadIdsRef.current.has(leadId)) return
       if (deletedLeadIdsRef.current.has(leadId)) return
       hydratingLeadIdsRef.current.add(leadId)
       try {
         const full = await fetchLeadById(getToken, leadId)
-        if (!full?.id || deletedLeadIdsRef.current.has(leadId)) return
+        if (shouldIgnoreBootLoadError() || !full?.id || deletedLeadIdsRef.current.has(leadId)) return
         setLeads((prev) => upsertLeadInLocalStore(prev, full, mergeLeadDetailRespectingFreshness))
         setPhotoModeLead((prev) => (
           prev?.id === full.id ? mergeLeadDetailRespectingFreshness(prev, full) : prev
         ))
       } catch (error) {
+        if (shouldIgnoreBootLoadError(error)) return
         console.warn('Lead photo hydrate failed:', leadId, error?.message)
       } finally {
         hydratingLeadIdsRef.current.delete(leadId)
@@ -1867,94 +1988,103 @@ function App() {
   }, [currentUser])
 
   const refreshPipelines = useCallback(async () => {
-    if (!currentUser) return
+    if (!currentUser || isAuthSessionSignedOut()) return
     const requestId = ++refreshPipelinesGenerationRef.current
     const showSpinner = pipelinesRef.current.length === 0
     if (showSpinner) setPipelinesLoading(true)
     const migrationKey = localPipelineMigrationKey(currentUser.uid)
     try {
-      const next = await fetchPipelines(getToken)
-      if (requestId !== refreshPipelinesGenerationRef.current) return
-      if (next?.notModified) return
-      if (next.length > 0) {
-        setPipelines(next)
-        setActivePipelineId((prev) => pickActivePipelineId(next, prev))
+      const stillCurrent = () => !isAuthSessionSignedOut() && requestId === refreshPipelinesGenerationRef.current
+      const outcome = await runPipelineBoot(getToken, {
+        onEnsure: async () => {
+          if (!stillCurrent()) return null
+          if (localPipelineMigrationRef.current) {
+            try {
+              const created = await localPipelineMigrationRef.current
+              return created?.id ? created : null
+            } catch (e) {
+              console.warn('Pipeline migration failed:', e?.message || e)
+              return null
+            }
+          }
+
+          let migrationDone = false
+          try { migrationDone = localStorage.getItem(migrationKey) === '1' } catch { /* ignore */ }
+
+          const cols = loadColumns()
+          const deals = loadDeals()
+          const title = loadTitle()
+          const hasLocalData = deals.length > 0 || cols.some((c) => (c?.name || '').trim())
+
+          if (!migrationDone && hasLocalData) {
+            try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
+            const migrationPromise = createPipeline(getToken, { title, columns: cols, deals })
+            localPipelineMigrationRef.current = migrationPromise
+            try {
+              const created = await migrationPromise
+              if (!created?.id) {
+                try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
+                console.warn('Pipeline migration failed: no pipeline was created')
+                return null
+              }
+              return created
+            } catch (e) {
+              try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
+              console.warn('Pipeline migration failed:', e?.message || e)
+              return null
+            } finally {
+              localPipelineMigrationRef.current = null
+            }
+          }
+
+          try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
+          const ensureKey = `knockscout_default_pipe_ensured:${currentUser.uid}`
+          let alreadyEnsured = false
+          try { alreadyEnsured = localStorage.getItem(ensureKey) === '1' } catch { /* ignore */ }
+          if (alreadyEnsured) return null
+          try {
+            const created = await createPipeline(getToken, {
+              title: 'Pipes',
+              columns: createDefaultPipelineColumns(),
+              deals: [],
+            })
+            if (!created?.id) {
+              console.warn('Default pipeline create failed: no pipeline was created')
+              return null
+            }
+            try { localStorage.setItem(ensureKey, '1') } catch { /* ignore */ }
+            return created
+          } catch (e) {
+            console.warn('Default pipeline create failed:', e?.message || e)
+            return null
+          }
+        },
+      })
+      if (!stillCurrent()) return
+      if (outcome.action === 'loaded') {
+        setPipelines(outcome.pipelines)
+        setActivePipelineId((prev) => pickActivePipelineId(outcome.pipelines, prev))
         return
       }
-
-      if (localPipelineMigrationRef.current) {
-        try {
-          const created = await localPipelineMigrationRef.current
-          setPipelines([created])
-          setActivePipelineId(created.id)
-          setDealPipelineDeals(created.deals || [])
-        } catch (e) {
-          console.warn('Pipeline migration failed:', e.message)
-        }
+      if (outcome.action === 'unchanged' || outcome.action === 'abort') return
+      if (outcome.action === 'error') {
+        if (!shouldIgnoreBootLoadError(outcome.error)) console.error('Error loading pipelines:', outcome.error)
         return
       }
-
-      let migrationDone = false
-      try { migrationDone = localStorage.getItem(migrationKey) === '1' } catch { /* ignore */ }
-
-      const cols = loadColumns()
-      const deals = loadDeals()
-      const title = loadTitle()
-      const hasLocalData = deals.length > 0 || cols.some((c) => (c?.name || '').trim())
-
-      // One-time: migrate local deals onto an API pipe, or create a default empty pipe.
-      if (!migrationDone && hasLocalData) {
-        try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
-        const migrationPromise = createPipeline(getToken, { title, columns: cols, deals })
-        localPipelineMigrationRef.current = migrationPromise
-        try {
-          const created = await migrationPromise
-          setPipelines([created])
-          setActivePipelineId(created.id)
-          setDealPipelineDeals(created.deals || [])
-        } catch (e) {
-          try { localStorage.removeItem(migrationKey) } catch { /* ignore */ }
-          console.warn('Pipeline migration failed:', e.message)
-          setPipelines([])
-          setActivePipelineId(null)
-        } finally {
-          localPipelineMigrationRef.current = null
-        }
+      if (outcome.pipeline?.id) {
+        setPipelines([outcome.pipeline])
+        setActivePipelineId(outcome.pipeline.id)
+        setDealPipelineDeals(outcome.pipeline.deals || [])
         return
       }
-
-      // Signed-in with no pipes: create a default API pipe once (no localStorage board).
-      try { localStorage.setItem(migrationKey, '1') } catch { /* ignore */ }
-      const ensureKey = `knockscout_default_pipe_ensured:${currentUser.uid}`
-      let alreadyEnsured = false
-      try { alreadyEnsured = localStorage.getItem(ensureKey) === '1' } catch { /* ignore */ }
-      if (alreadyEnsured) {
-        setPipelines([])
-        setActivePipelineId(null)
-        return
-      }
-      try {
-        const created = await createPipeline(getToken, {
-          title: 'Pipes',
-          columns: createDefaultPipelineColumns(),
-          deals: [],
-        })
-        try { localStorage.setItem(ensureKey, '1') } catch { /* ignore */ }
-        setPipelines([created])
-        setActivePipelineId(created.id)
-        setDealPipelineDeals([])
-      } catch (e) {
-        console.warn('Default pipeline create failed:', e.message)
-        setPipelines([])
-        setActivePipelineId(null)
-      }
-    } catch (error) {
-      console.error('Error loading pipelines:', error)
       setPipelines([])
       setActivePipelineId(null)
+    } catch (error) {
+      if (shouldIgnoreBootLoadError(error)) return
+      console.error('Error loading pipelines:', error)
     } finally {
       if (showSpinner) setPipelinesLoading(false)
-      refreshTags()
+      if (!isAuthSessionSignedOut()) refreshTags()
     }
   }, [currentUser, getToken, pickActivePipelineId, refreshTags])
 
@@ -2001,7 +2131,9 @@ function App() {
       }
       prefetchAllPanels()
       runLeadsDealsFreshStartMigration()
-      refreshPipelines()
+      void Promise.resolve(refreshPipelines()).catch((error) => {
+        if (!shouldIgnoreBootLoadError(error)) console.warn('Pipeline refresh failed', error)
+      })
       void Promise.resolve(refreshLeads({ existingLeads: cached }))
         .catch(() => {})
         .finally(() => setLeadsBootSettled(true))
@@ -2023,9 +2155,13 @@ function App() {
     if (!currentUser || pipelines.length === 0) return
     if (localStorage.getItem('leads_deals_v2_migrated') === '1') return
     ;(async () => {
-      const result = await runApiPipelinesFreshStartMigration(getToken, pipelines, updatePipeline)
-      if (result.migrated) {
-        await refreshPipelines()
+      try {
+        const result = await runApiPipelinesFreshStartMigration(getToken, pipelines, updatePipeline)
+        if (result.migrated) {
+          await refreshPipelines()
+        }
+      } catch (error) {
+        if (!shouldIgnoreBootLoadError(error)) console.warn('Pipeline migration failed', error)
       }
     })()
   }, [currentUser, pipelines.length, getToken, refreshPipelines])
@@ -2259,6 +2395,7 @@ function App() {
         columns: createDefaultPipelineColumns(),
         deals: [],
       })
+      if (!created?.id) return null
       setPipelines((prev) => [...prev, created])
       setActivePipelineId(created.id)
       await refreshPipelines()
@@ -2991,10 +3128,13 @@ function App() {
         parcelId, lat, lng, address,
         addressSubtitle: display.subtitle || '',
         assessorDataLimited: !isLoading && !display.hasStreetAddress,
+        detailsNotice: data.detailsUnavailable ? DETAILS_UNAVAILABLE_MESSAGE : '',
         ownerName: properties.OWNER_NAME || '',
         marketValue: formatAssessorCurrency(properties.MKT_VAL),
         age,
-        ownerOccupied: computeOwnerOccupied(properties),
+        ownerOccupied: data.ownerOccupied != null ? data.ownerOccupied : computeOwnerOccupied(properties),
+        occupancyLabel: data.occupancyLabel || '',
+        occupancyNote: data.occupancyNote || '',
         listNames: listsWithParcel.map(l => l.name),
         hasSkipTraced, isSkipTracing: isSkipTracingInProgress,
       },
@@ -3088,6 +3228,34 @@ function App() {
       }).then((result) => {
         if (controller.signal.aborted || currentPopupRef.current !== requestId) return
         const parcelData = applyLandRecordsParcel(result)
+        if (result?.detailsUnavailable) {
+          const fallback = {
+            ...buildTileParcelData(),
+            address: tileDisplay.title || 'Parcel',
+            addressDisplay: tileDisplay.hasStreetAddress ? tileDisplay : {
+              ...tileDisplay,
+              title: tileDisplay.title || 'Parcel',
+            },
+            detailsUnavailable: true,
+          }
+          if (isMultiSelectActive) {
+            setSelectedParcelsData((prevData) => {
+              if (!prevData.has(tileParcelId)) return prevData
+              const newMap = new Map(prevData)
+              newMap.set(tileParcelId, {
+                id: fallback.id,
+                properties: fallback.properties,
+                latlng: parcelCenter,
+                address: fallback.address,
+                detailsUnavailable: true,
+              })
+              return newMap
+            })
+          } else {
+            onParcelReady?.(fallback)
+          }
+          return
+        }
         if (!parcelData) {
           // WFS/WMS often 404s while tiles still paint — keep tile attrs, drop "Loading…".
           if (!hasStreet) {
@@ -3180,14 +3348,68 @@ function App() {
       parcelLayerRef.current?.applyClickedHighlight?.(featureStateId, tileParcelId)
 
       const initialParcel = buildTileParcelData()
-      // Show tile attrs immediately; enrichment patches owner / OO / beds in place.
-      presentParcelOnMap(initialParcel)
+      const withOccupancy = (parcel, extra = {}) => ({
+        ...parcel,
+        ownerOccupied: extra.ownerOccupied ?? parcel.ownerOccupied,
+        occupancyLabel: extra.occupancyLabel || '',
+        occupancyNote: extra.occupancyNote || '',
+      })
+      const plan = tapOccupancyPlan({
+        properties: tileProperties,
+        lrid: lookupLrid,
+        known: occupancyByLridRef.current,
+      })
+      if (plan.ownerOccupied && lookupLrid) noteOccupancy(lookupLrid, plan.ownerOccupied)
+      presentParcelOnMap(plan.action === 'lookup' ? initialParcel : withOccupancy(initialParcel, plan))
+
+      const loadTapOccupancy = (applyOccupancy) => {
+        const controller = new AbortController()
+        parcelFetchAbortRef.current?.abort()
+        parcelFetchAbortRef.current = controller
+        getToken().then((token) => {
+          if (controller.signal.aborted || currentPopupRef.current !== requestId) return null
+          return fetchParcelOccupancy({
+            lat: clickPoint.lat,
+            lng: clickPoint.lng,
+            lrid: lookupLrid,
+            owner: tileProperties.OWNER_NAME || tileProperties.ownername || '',
+            token,
+            signal: controller.signal,
+          })
+        }).then((result) => {
+          if (controller.signal.aborted || currentPopupRef.current !== requestId || !result) return
+          if (result.limitReached || (!result.ownerOccupied && result.note)) {
+            presentParcelOnMap(applyOccupancy(buildTileParcelData(), {
+              occupancyNote: result.note || OCCUPANCY_LIMIT_NOTE,
+            }))
+            return
+          }
+          if (result.ownerOccupied && lookupLrid) noteOccupancy(lookupLrid, result.ownerOccupied)
+          if (result.ownerOccupied) {
+            presentParcelOnMap(applyOccupancy(buildTileParcelData(), {
+              ownerOccupied: result.ownerOccupied,
+            }))
+          }
+        }).catch((err) => {
+          if (err?.name === 'AbortError') return
+        })
+      }
 
       if (needsEnrichment) {
+        // The existing details lookup is the one provider call. Occupancy
+        // comes from that record. Do not also call the occupancy endpoint.
         loadLandRecordsParcel((parcelData) => {
           if (currentPopupRef.current !== requestId || !parcelData) return
-          presentParcelOnMap(parcelData)
+          const occ = computeOwnerOccupied(parcelData.properties)
+          if (occ && lookupLrid) noteOccupancy(lookupLrid, occ)
+          const keep = plan.action === 'lookup' ? {} : plan
+          presentParcelOnMap(withOccupancy(parcelData, {
+            ownerOccupied: occ || keep.ownerOccupied,
+            occupancyLabel: occ ? '' : keep.occupancyLabel,
+          }))
         })
+      } else if (plan.action === 'lookup' && lookupLrid) {
+        loadTapOccupancy(withOccupancy)
       }
 
       if (parcelRecenterTimerRef.current) clearTimeout(parcelRecenterTimerRef.current)
@@ -3202,7 +3424,7 @@ function App() {
       })
     }
     
-  }, [isMultiSelectActive, lists, currentUser, authLoading, mapInstanceRef, skipTracingInProgress, showToast, presentParcelOnMap, nav, centerMapOnParcel])
+  }, [isMultiSelectActive, lists, currentUser, authLoading, mapInstanceRef, skipTracingInProgress, showToast, presentParcelOnMap, nav, centerMapOnParcel, getToken, noteOccupancy])
 
   // Add single parcel to list (called from popup button)
   const handleAddSingleParcelToList = useCallback(async (listId) => {
@@ -3490,6 +3712,8 @@ function App() {
       scheduleParcelHighlight(lat, lng, parcelId || null)
     }
 
+    if (!tileNeedsAssessorEnrichment(raw.properties || {})) return
+
     parcelFetchAbortRef.current?.abort()
     const controller = new AbortController()
     parcelFetchAbortRef.current = controller
@@ -3538,13 +3762,90 @@ function App() {
       source,
       parcelData: normalizedParcel,
     })
-    if (target && mapInstanceRef.current) {
-      const lng = target.lng ?? target.properties?.longitude
-      const lat = target.lat ?? target.properties?.latitude
-      if (lng != null && lat != null) {
-        mapInstanceRef.current.easeTo({ center: [lng, lat], duration: 500 })
-      }
+    const lng = Number(target.lng ?? target.latlng?.lng ?? target.properties?.LONGITUDE ?? target.properties?.longitude)
+    const lat = Number(target.lat ?? target.latlng?.lat ?? target.properties?.LATITUDE ?? target.properties?.latitude)
+    if (mapInstanceRef.current && Number.isFinite(lat) && Number.isFinite(lng)) {
+      mapInstanceRef.current.easeTo({ center: [lng, lat], duration: 500 })
     }
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      nav.patchTopOverlay({
+        parcelData: { ...normalizedParcel, additionalRecordsUnavailable: true },
+      })
+      return
+    }
+    const props = normalizedParcel.properties
+    const generation = ++detailsLookupGenRef.current
+    detailsFetchAbortRef.current?.abort()
+    const controller = new AbortController()
+    detailsFetchAbortRef.current = controller
+    fetchLandRecordsParcel({
+      lat,
+      lng,
+      lrid: normalizeParcelLookupLrid(props.lrid || props.PROP_ID || resolvedId),
+      address: props.SITUS_ADDR || props.ADDRESS || props.SITE_ADDR || target.address || '',
+      owner: props.OWNER_NAME || props.ownername || '',
+      value: props.MKT_VAL ?? props.TOTAL_VALUE ?? '',
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted || detailsLookupGenRef.current !== generation) return
+      if (!isParcelDetailsOpenRef.current) return
+      if (result?.detailsUnavailable) {
+        nav.patchTopOverlay({
+          parcelData: {
+            ...normalizedParcel,
+            detailsUnavailable: true,
+            additionalRecordsNote: result.message || DETAILS_UNAVAILABLE_MESSAGE,
+          },
+        })
+        return
+      }
+      const apiProps = result?.properties
+      if (!apiProps) {
+        nav.patchTopOverlay({
+          parcelData: {
+            ...normalizedParcel,
+            additionalRecordsUnavailable: true,
+            additionalRecordsNote: result?.message || ADDITIONAL_RECORDS_UNAVAILABLE,
+          },
+        })
+        return
+      }
+      const merged = mergeParcelProperties(props, apiProps)
+      if (props.OWNER_NAME) merged.OWNER_NAME = props.OWNER_NAME
+      if (props.MKT_VAL != null && props.MKT_VAL !== '') merged.MKT_VAL = props.MKT_VAL
+      if (props.lrid) merged.lrid = props.lrid
+      if (result.providerStale) {
+        merged.MAIL_ADDR = props.MAIL_ADDR || ''
+        merged.MAIL_CITY = props.MAIL_CITY || ''
+        merged.MAIL_STATE = props.MAIL_STATE || ''
+        merged.MAIL_ZIP = props.MAIL_ZIP || ''
+      }
+      const lookupKeys = ['YEAR_BUILT', 'BLDG_SQFT', 'HOMESTEAD_EXEMPTION', 'SALE_DATE', 'SALE_PRICE', 'USE_DESC', 'LEGAL_DESC', 'MAIL_ADDR', 'SITUS_ZIP']
+      const gained = lookupKeys.some((key) => {
+        const next = String(merged[key] ?? '').trim()
+        const prev = String(props[key] ?? '').trim()
+        return Boolean(next) && next !== prev
+      })
+      nav.patchTopOverlay({
+        parcelData: {
+          ...normalizedParcel,
+          properties: merged,
+          providerStale: result.providerStale === true,
+          additionalRecordsUnavailable: !gained,
+          additionalRecordsNote: gained ? '' : ADDITIONAL_RECORDS_UNAVAILABLE,
+        },
+      })
+    }).catch((err) => {
+      if (err?.name === 'AbortError') return
+      if (detailsLookupGenRef.current !== generation || !isParcelDetailsOpenRef.current) return
+      nav.patchTopOverlay({
+        parcelData: {
+          ...normalizedParcel,
+          additionalRecordsUnavailable: true,
+          additionalRecordsNote: ADDITIONAL_RECORDS_UNAVAILABLE,
+        },
+      })
+    })
   }, [currentUser, authLoading, clickedParcelData, nav])
 
   const handleDealPipelineAddTaskHandled = useCallback(() => {
@@ -4274,7 +4575,7 @@ function App() {
     try {
       const csvContent = listToCsv(list)
       const token = getToken ? await getToken() : null
-      const res = await fetch('/api/export-list', {
+      const res = await fetch(resolveApiUrl('/api/export-list'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -4623,6 +4924,7 @@ function App() {
         permissionsReady,
         bootSplashVisible,
         desktopHome: showHome,
+        locationGranted,
       }) && (
         <PermissionPrompt onComplete={({ orientationGranted, locationState, position }) => {
           if (position) {
@@ -4774,6 +5076,7 @@ function App() {
             leads={leads}
             leadStatuses={leadStatuses}
             dealCountByLead={dealCountByLead}
+            occupancyByLrid={occupancyByLrid}
             boundaryColor={settings.parcelBoundaryColor}
             boundaryOpacity={settings.parcelBoundaryOpacity}
             onLayerReady={(layerFunctions) => {
@@ -4934,6 +5237,7 @@ function App() {
           handleTogglePathTracking()
         }}
         isPathTrackingActive={isPathTrackingActive}
+        pathGpsWaiting={pathGpsWaiting}
         currentUser={currentUser}
       />
       ) : null}
@@ -5806,6 +6110,8 @@ function App() {
         prefill={createDealPrefill}
         leads={leads}
         pipelines={pipelines.filter((p) => canAddDealsToPipeline(currentUser, p, teams))}
+        teams={teams}
+        currentUser={currentUser}
         saving={createDealSaving}
         onSubmit={handleCreateDealSubmit}
         nestedOverlay
@@ -5845,6 +6151,7 @@ function App() {
         onOpenChange={(o) => { if (!o) nav.popModal() }}
         pipelines={moveDealContext?.eligiblePipelines ?? []}
         currentUser={currentUser}
+        teams={teams}
         title="Move to which pipeline?"
         description="Choose a pipeline to move this deal into."
         onSelect={(targetPipelineId) => {

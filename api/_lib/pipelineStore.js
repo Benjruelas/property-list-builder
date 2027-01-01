@@ -60,3 +60,22 @@ export function consolidateRedundantDefaultPipelines(pipelines) {
 export function normalizePipelineStore(pipelines) {
   return consolidateRedundantDefaultPipelines(pipelines)
 }
+
+function isCanonicalDealsPipeline(pipeline, { teamId, ownerId }) {
+  if (pipeline?.canonicalType !== 'deals') return false
+  if (teamId) return pipeline.teamId === teamId
+  return pipeline.ownerId === ownerId && !pipeline.teamId
+}
+
+/**
+ * One canonical Deals pipe per owner or team. A retried POST reuses it.
+ */
+export function insertCanonicalPipeline(current, pipeline) {
+  const list = Array.isArray(current) ? current : []
+  const existing = list.find((item) => isCanonicalDealsPipeline(item, {
+    teamId: pipeline?.teamId,
+    ownerId: pipeline?.ownerId,
+  }))
+  if (existing) return { pipelines: list, pipeline: existing, created: false }
+  return { pipelines: [...list, pipeline], pipeline, created: true }
+}

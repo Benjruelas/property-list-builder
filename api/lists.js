@@ -1,3 +1,4 @@
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { isDevBypassToken } from './_lib/devBypassUsers.js'
 import { getAllTeams } from './_lib/teams.js'
 import { getAllLists, saveAllLists } from './_lib/listStore.js'
@@ -38,7 +39,7 @@ export default async function handler(req, res) {
   const { user, allowDevBypass, idToken } = await authenticate(req)
 
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   const { method, body = {} } = req
@@ -56,15 +57,15 @@ export default async function handler(req, res) {
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(lists, req.query || {})
       if (page.paginated) {
-        return res.status(200).json({ lists: page.items, nextCursor: page.nextCursor })
+        return sendJson(res, 200, { lists: page.items, nextCursor: page.nextCursor })
       }
-      return res.status(200).json({ lists })
+      return sendJson(res, 200, { lists })
     }
 
     if (method === 'POST') {
       const { name, parcels = [] } = body
       if (!name || !name.trim()) {
-        return res.status(400).json({ error: 'List name is required' })
+        return sendJson(res, 400, { error: 'List name is required' })
       }
       const idem = await beginIdempotent(req, res, 'lists')
       if (idem.replay) return
@@ -78,7 +79,7 @@ export default async function handler(req, res) {
       try {
         tags = mergeEntityTags(body, null, tagRegistry, 'lists')
       } catch (e) {
-        return res.status(400).json({ error: e.message })
+        return sendJson(res, 400, { error: e.message })
       }
 
       let newList = {
@@ -102,7 +103,7 @@ export default async function handler(req, res) {
         const arr = Array.isArray(body.sharedWith) ? body.sharedWith : []
         const emails = arr.map((e) => (e && String(e).trim()).toLowerCase()).filter(Boolean)
         const uniqueEmails = [...new Set(emails)]
-        if (uniqueEmails.length > 50) return res.status(400).json({ error: 'Maximum 50 share emails allowed' })
+        if (uniqueEmails.length > 50) return sendJson(res, 400, { error: 'Maximum 50 share emails allowed' })
         newList.sharedWith = uniqueEmails
       }
 
@@ -111,12 +112,12 @@ export default async function handler(req, res) {
         const unique = [...new Set(arr.filter(Boolean))]
         for (const tid of unique) {
           const team = ctx.teamsIndex[tid]
-          if (!team) return res.status(400).json({ error: `Team not found: ${tid}` })
+          if (!team) return sendJson(res, 400, { error: `Team not found: ${tid}` })
           const isMember =
             team.ownerId === user.uid ||
             (Array.isArray(team.members) && team.members.some((m) => m.uid === user.uid))
           if (!isMember) {
-            return res.status(403).json({ error: 'You must be a member of each team you share with' })
+            return sendJson(res, 403, { error: 'You must be a member of each team you share with' })
           }
         }
         newList.teamShares = unique
@@ -130,7 +131,7 @@ export default async function handler(req, res) {
           newList.sharedMemberUids = patched.sharedMemberUids
           if (patched.teamShares?.length) newList.teamShares = patched.teamShares
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
@@ -155,33 +156,33 @@ export default async function handler(req, res) {
 
       const createdBody = { list: newList }
       await finishIdempotent(idem.key, 201, createdBody)
-      return res.status(201).json(createdBody)
+      return sendJson(res, 201, createdBody)
     }
 
     if (method === 'PATCH') {
       const { listId, parcels: newParcels, removeParcels, sharedWith, teamShares, name } = body
-      if (!listId) return res.status(400).json({ error: 'listId is required' })
+      if (!listId) return sendJson(res, 400, { error: 'listId is required' })
       const idem = await beginIdempotent(req, res, 'lists')
       if (idem.replay) return
 
       const [all, allTeams] = await Promise.all([getAllLists(), getAllTeams()])
       const idx = all.findIndex((l) => l.id === listId)
-      if (idx === -1) return res.status(404).json({ error: 'List not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'List not found' })
 
       const list = all[idx]
       const ctx = buildAccessContext(allTeams, user)
       const access = getResourceAccess(list, user, ctx)
       if (!canEdit(access)) {
-        return res.status(403).json({ error: 'You do not have access to this list' })
+        return sendJson(res, 403, { error: 'You do not have access to this list' })
       }
       const isOwner = canChangeVisibility(access)
 
       if (!isOwner) {
         if (name !== undefined || sharedWith !== undefined || teamShares !== undefined || body.visibility !== undefined || body.sharedMemberUids !== undefined) {
-          return res.status(403).json({ error: 'Only the list owner can change name or sharing' })
+          return sendJson(res, 403, { error: 'Only the list owner can change name or sharing' })
         }
         if (newParcels === undefined && removeParcels === undefined) {
-          return res.status(400).json({ error: 'No permitted updates' })
+          return sendJson(res, 400, { error: 'No permitted updates' })
         }
       }
 
@@ -197,7 +198,7 @@ export default async function handler(req, res) {
         const arr = Array.isArray(sharedWith) ? sharedWith : []
         const emails = arr.map((e) => (e && String(e).trim()).toLowerCase()).filter(Boolean)
         const uniqueEmails = [...new Set(emails)]
-        if (uniqueEmails.length > 50) return res.status(400).json({ error: 'Maximum 50 share emails allowed' })
+        if (uniqueEmails.length > 50) return sendJson(res, 400, { error: 'Maximum 50 share emails allowed' })
         if (uniqueEmails.length > 0) {
           const knownEmails = new Set()
           all.forEach((l) => {
@@ -213,7 +214,7 @@ export default async function handler(req, res) {
           } else {
             const unknown = uniqueEmails.filter((e) => !knownEmails.has(e))
             if (unknown.length > 0) {
-              return res.status(400).json({ error: `No user found with email: ${unknown[0]}` })
+              return sendJson(res, 400, { error: `No user found with email: ${unknown[0]}` })
             }
           }
         }
@@ -226,12 +227,12 @@ export default async function handler(req, res) {
         const unique = [...new Set(arr.filter(Boolean))]
         for (const tid of unique) {
           const team = ctx.teamsIndex[tid]
-          if (!team) return res.status(400).json({ error: `Team not found: ${tid}` })
+          if (!team) return sendJson(res, 400, { error: `Team not found: ${tid}` })
           const isMember =
             team.ownerId === user.uid ||
             (Array.isArray(team.members) && team.members.some((m) => m.uid === user.uid))
           if (!isMember) {
-            return res.status(403).json({ error: 'You must be a member of each team you share with' })
+            return sendJson(res, 403, { error: 'You must be a member of each team you share with' })
           }
         }
         list.teamShares = unique
@@ -249,13 +250,13 @@ export default async function handler(req, res) {
             newlyAddedTeamShares = prevTeamShares.has(ctx.team.id) ? newlyAddedTeamShares : [...newlyAddedTeamShares, ctx.team.id]
           }
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
       if (name !== undefined) {
         const trimmed = (name || '').trim()
-        if (!trimmed) return res.status(400).json({ error: 'List name cannot be empty' })
+        if (!trimmed) return sendJson(res, 400, { error: 'List name cannot be empty' })
         list.name = trimmed
       }
 
@@ -275,7 +276,7 @@ export default async function handler(req, res) {
           list.tagIds = tags.tagIds
           list.tagMeta = tags.tagMeta
         } catch (e) {
-          return res.status(400).json({ error: e.message })
+          return sendJson(res, 400, { error: e.message })
         }
       }
 
@@ -347,33 +348,34 @@ export default async function handler(req, res) {
 
       const patchedBody = { list }
       await finishIdempotent(idem.key, 200, patchedBody)
-      return res.status(200).json(patchedBody)
+      return sendJson(res, 200, patchedBody)
     }
 
     if (method === 'DELETE') {
       const { listId } = body
-      if (!listId) return res.status(400).json({ error: 'listId is required' })
+      if (!listId) return sendJson(res, 400, { error: 'listId is required' })
       const idem = await beginIdempotent(req, res, 'lists')
       if (idem.replay) return
 
       const [all, allTeams] = await Promise.all([getAllLists(), getAllTeams()])
       const ctx = buildAccessContext(allTeams, user)
       const idx = all.findIndex((l) => l.id === listId)
-      if (idx === -1) return res.status(404).json({ error: 'List not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'List not found' })
       const access = getResourceAccess(all[idx], user, ctx)
       if (!canDelete(access)) {
-        return res.status(403).json({ error: 'Only the list owner can delete this list' })
+        return sendJson(res, 403, { error: 'Only the list owner can delete this list' })
       }
       all.splice(idx, 1)
       await saveAllLists(all)
       const deletedBody = { message: 'List deleted' }
       await finishIdempotent(idem.key, 200, deletedBody)
-      return res.status(200).json(deletedBody)
+      return sendJson(res, 200, deletedBody)
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('lists API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

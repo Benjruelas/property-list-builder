@@ -3,6 +3,19 @@
  * (Capacitor KeyboardResize.None — WebView does not shrink).
  */
 
+/**
+ * Height to keep clear when the native keyboard plugin has not reported yet.
+ * visualViewport does not shrink while KeyboardResize is None.
+ */
+export function resolveKeyboardInset({ reportedHeight = 0, viewportHeight = 0, native = false } = {}) {
+  const reported = Number(reportedHeight)
+  if (Number.isFinite(reported) && reported > 0) return reported
+  if (!native) return 0
+  const height = Number(viewportHeight) || 0
+  if (!(height > 0)) return 320
+  return Math.max(300, Math.round(height * 0.42))
+}
+
 export function isKeyboardFocusableField(el) {
   if (!el || typeof el.getBoundingClientRect !== 'function') return false
   const tag = el.tagName
@@ -130,21 +143,21 @@ export function scrollFocusedFieldAboveKeyboard(keyboardHeight, opts = {}) {
   if (rectBottom > safeBottom) {
     const result = applyScrollDelta(parents, rectBottom - safeBottom)
     scrolled = result.scrolled || scrolled
-    if (result.remaining > 0.5) {
+    // Padding on the dialog body creates the room; scrollIntoView uses it
+    // even when the parent could not absorb the whole delta.
+    try {
+      el.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+        behavior: 'auto',
+      })
+      scrolled = true
+    } catch {
       try {
-        el.scrollIntoView({
-          block: isLongTextField(el) ? 'end' : 'center',
-          inline: 'nearest',
-          behavior: 'auto',
-        })
+        el.scrollIntoView(false)
         scrolled = true
       } catch {
-        try {
-          el.scrollIntoView(false)
-          scrolled = true
-        } catch {
-          /* ignore */
-        }
+        /* ignore */
       }
     }
   }

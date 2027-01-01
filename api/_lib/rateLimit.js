@@ -6,6 +6,7 @@
  *   const rl = await rateLimit({ key: `skiptrace:${uid}`, limit: 200, windowSec: 86400 })
  *   if (!rl.allowed) return res.status(429).json({ error: 'Rate limit exceeded', retryAfter: rl.retryAfter })
  */
+import { sendJson } from './sendJson.js'
 import { kv, kvAvailable } from './kvBootstrap.js'
 
 const memory = new Map()
@@ -21,6 +22,7 @@ function memoryLimit(key, limit, windowSec, increment = 1) {
       allowed,
       remaining: Math.max(0, limit - increment),
       retryAfter: allowed ? 0 : Math.ceil(windowMs / 1000),
+      count: increment,
     }
   }
   entry.count += increment
@@ -29,6 +31,7 @@ function memoryLimit(key, limit, windowSec, increment = 1) {
     allowed,
     remaining: Math.max(0, limit - entry.count),
     retryAfter: allowed ? 0 : Math.ceil((entry.reset - now) / 1000),
+    count: entry.count,
   }
 }
 
@@ -63,7 +66,7 @@ export async function rateLimit({ key, limit, windowSec, increment = 1 }) {
       const ttl = await kv.ttl(bucketKey)
       retryAfter = ttl > 0 ? ttl : windowSec
     }
-    return { allowed, remaining: Math.max(0, limit - count), retryAfter }
+    return { allowed, remaining: Math.max(0, limit - count), retryAfter, count }
   } catch (e) {
     console.warn('[rateLimit] KV error, falling back to memory:', e?.message || e)
     return memoryLimit(bucketKey, limit, windowSec, delta)
@@ -87,7 +90,7 @@ export async function enforceIpRateLimit(req, res, { name, limit, windowSec }) {
   const rl = await rateLimit({ key: `ip:${name}:${ip}`, limit, windowSec })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    res.status(429).json({ error: 'Rate limit exceeded. Please slow down.', retryAfter: rl.retryAfter })
+    sendJson(res, 429, { error: 'Rate limit exceeded. Please slow down.', retryAfter: rl.retryAfter })
     return true
   }
   return false

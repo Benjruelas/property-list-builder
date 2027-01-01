@@ -3,10 +3,11 @@
  * Requires VITE_FIREBASE_PROJECT_ID in env.
  */
 
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 export default async function handler(req, res) {
   const projectId = process.env.VITE_FIREBASE_PROJECT_ID || process.env.FIREBASE_PROJECT_ID
   if (!projectId) {
-    return res.status(500).json({ error: 'Auth proxy misconfigured' })
+    return sendJson(res, 500, { error: 'Auth proxy misconfigured' })
   }
 
   const path = req.query.path || 'handler'
@@ -92,7 +93,8 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
     res.send(body)
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('Firebase auth proxy error:', err)
-    res.status(502).json({ error: 'Auth proxy failed' })
+    sendJson(res, 502, { error: 'Auth proxy failed' })
   }
 }

@@ -21,7 +21,7 @@ import { InlineDropdown } from './InlineDropdown'
 import { updateLead, toLeadPatchBody, isLeadPhotosOnlyPatch, isLeadStatusOnlyPatch, mergeLeadDetail, mergeLeadDetailFromPhotoApi, upsertLeadInLocalStore } from '@/utils/leads'
 import { templateToCreateDealPrefill } from '@/utils/dealTemplates'
 import { isLostDealStatus, isTerminalDealStatus, isWonDealStatus } from '@/utils/dealStatuses'
-import { canCollaborateOnPipeline, pipelinesUserCanWorkIn } from '@/utils/pipelines'
+import { canCollaborateOnPipeline, pipelinePickerLabel, pipelinesUserCanWorkIn } from '@/utils/pipelines'
 import { filterByTags, buildFilterableTags } from '@/utils/tags'
 import { PanelFilterMenu, toggleStatusFilterId } from './tags/PanelFilterMenu'
 import { StatusFilterChip } from './tags/StatusFilterChip'
@@ -714,7 +714,11 @@ export function DealsPanel({
                     onChange={(id) => onActivePipelineChange?.(id)}
                     options={switcherPipelines.map((p) => ({
                       id: p.id,
-                      label: p.title || 'Pipes',
+                      label: pipelinePickerLabel(p, {
+                        pipelines: switcherPipelines,
+                        teams,
+                        currentUser: currentUser || (currentUserId ? { uid: currentUserId } : null),
+                      }),
                     }))}
                     showLabel={false}
                     placeholder="Select pipe…"
@@ -974,6 +978,8 @@ export function DealsPanel({
         prefill={createDealPrefill}
         leads={leads}
         pipelines={createDealPipelines}
+        teams={teams}
+        currentUser={currentUser || (currentUserId ? { uid: currentUserId } : null)}
         saving={createDealSaving}
         onSubmit={handleCreateDealFormSubmit}
         nestedOverlay

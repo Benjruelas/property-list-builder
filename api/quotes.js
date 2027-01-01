@@ -1,3 +1,4 @@
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { requireAuth } from './_lib/apiAuth.js'
 import { resolveSenderBranding } from './_lib/senderBranding.js'
 import { getAllQuoteTemplates } from './_lib/quoteStore.js'
@@ -102,8 +103,8 @@ export default async function handler(req, res) {
 
       if (quoteId) {
         const q = quotes.find((x) => x.id === quoteId)
-        if (!q) return res.status(404).json({ error: 'Quote not found' })
-        return res.status(200).json({ quote: q })
+        if (!q) return sendJson(res, 404, { error: 'Quote not found' })
+        return sendJson(res, 200, { quote: q })
       }
 
       if (dealId) {
@@ -114,9 +115,9 @@ export default async function handler(req, res) {
       // Opt-in cursor pagination (?limit=&cursor=) — full array without limit.
       const page = paginateArray(quotes, req.query || {})
       if (page.paginated) {
-        return res.status(200).json({ quotes: page.items, nextCursor: page.nextCursor })
+        return sendJson(res, 200, { quotes: page.items, nextCursor: page.nextCursor })
       }
-      return res.status(200).json({ quotes })
+      return sendJson(res, 200, { quotes })
     }
 
     if (method === 'POST') {
@@ -125,7 +126,7 @@ export default async function handler(req, res) {
 
       if (body.leadId) {
         const { lead } = await getLeadWithAccess(user, body.leadId)
-        if (!lead) return res.status(404).json({ error: 'Lead not found' })
+        if (!lead) return sendJson(res, 404, { error: 'Lead not found' })
       }
 
       if (templateId || fromTemplate) {
@@ -150,21 +151,21 @@ export default async function handler(req, res) {
       const all = await getAllQuotes()
       all.push(quote)
       await saveAllQuotes(all)
-      return res.status(201).json({ quote })
+      return sendJson(res, 201, { quote })
     }
 
     if (method === 'PATCH') {
       const { quoteId } = body
-      if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
+      if (!quoteId) return sendJson(res, 400, { error: 'quoteId is required' })
 
       const { quote: existing, index, all } = await getQuoteById(quoteId)
       if (!existing || !(await canMutateLeadLinkedResource(user, existing))) {
-        return res.status(404).json({ error: 'Quote not found' })
+        return sendJson(res, 404, { error: 'Quote not found' })
       }
 
       const lockedStatuses = new Set(['paid'])
       if (lockedStatuses.has(existing.status) && body.status === undefined) {
-        return res.status(400).json({ error: 'Paid quotes cannot be edited' })
+        return sendJson(res, 400, { error: 'Paid quotes cannot be edited' })
       }
 
       const updated = buildQuoteFromBody(body, user, existing)
@@ -180,16 +181,16 @@ export default async function handler(req, res) {
 
       all[index] = updated
       await saveAllQuotes(all)
-      return res.status(200).json({ quote: updated })
+      return sendJson(res, 200, { quote: updated })
     }
 
     if (method === 'DELETE') {
       const { quoteId } = body
-      if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
+      if (!quoteId) return sendJson(res, 400, { error: 'quoteId is required' })
 
       const { quote: existing, index, all } = await getQuoteById(quoteId)
       if (!existing || !(await canMutateLeadLinkedResource(user, existing))) {
-        return res.status(404).json({ error: 'Quote not found' })
+        return sendJson(res, 404, { error: 'Quote not found' })
       }
 
       all.splice(index, 1)
@@ -199,12 +200,13 @@ export default async function handler(req, res) {
       } catch {
         /* ignore */
       }
-      return res.status(200).json({ message: 'Quote deleted' })
+      return sendJson(res, 200, { message: 'Quote deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('quotes API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

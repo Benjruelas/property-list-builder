@@ -22,6 +22,7 @@ export {
 } from './leadContact'
 
 import { getApiBase } from './apiBase'
+import { isAbortLikeError, isAuthSessionSignedOut, isIgnoredAuthSessionError, shouldIgnoreBootLoadError } from './authSession'
 import { mutateOrQueue, newTempId, flushOutbox } from './offlineMutate'
 import { IMPORT_BATCH_SIZE } from './leadCsvImport'
 import { nextImportBatchSize, withImportRetry } from './importRateLimit'
@@ -30,7 +31,7 @@ const LOCAL_LEADS_KEY = 'user_leads_local'
 const LOCAL_LEADS_UID_KEY = 'user_leads_local_uid'
 const DELETED_LEADS_KEY = 'user_leads_deleted_ids'
 const MAX_LEAD_ACTIVITY = 200
-let leadsListEtag = null
+let leadsListVersion = null
 let lastLeadsListOkAt = 0
 const inflightLeadLists = new Map()
 
@@ -38,7 +39,7 @@ const inflightLeadLists = new Map()
 export const SIGN_IN_LEADS_FRESH_MS = 15000
 
 export function resetLeadsListEtag() {
-  leadsListEtag = null
+  leadsListVersion = null
   lastLeadsListOkAt = 0
   inflightLeadLists.clear()
 }
@@ -441,55 +442,82 @@ export function collectLeadsNeedingPhotoHydrate(
   return ids
 }
 
+function leadsRequestAborted(error, signal) {
+  return signal?.aborted || shouldIgnoreBootLoadError(error)
+}
+
 /**
  * @param {() => Promise<string|null>} getToken
- * @param {{ view?: string, allowNotModified?: boolean }} [options]
- *   When `allowNotModified` is false (client has no leads), skip If-None-Match so a
- *   stale in-memory ETag cannot 304 and leave the UI empty.
+ * @param {{ view?: string, allowNotModified?: boolean, signal?: AbortSignal }} [options]
+ *   When `allowNotModified` is false (client has no leads), skip X-Data-Version so a
+ *   stale in-memory version cannot answer notModified and leave the UI empty.
+ *   null means the server list is unknown. [] is a successful empty list.
  */
-export async function fetchLeads(getToken, { view = 'list', allowNotModified = true } = {}) {
+export async function fetchLeads(getToken, { view = 'list', allowNotModified = true, signal } = {}) {
+  if (shouldIgnoreBootLoadError() || signal?.aborted) return null
   // Overlapping list reads (boot plus a sync tick) share one request.
-  // A finished read is not cached, so the next poll still hits the network.
+  // A caller with its own abort signal stays separate. A finished read
+  // is not cached, so the next poll still hits the network.
   const key = `${view || ''}|${allowNotModified ? '1' : '0'}`
-  if (inflightLeadLists.has(key)) return inflightLeadLists.get(key)
-  const run = fetchLeadsRequest(getToken, { view, allowNotModified })
-  inflightLeadLists.set(key, run)
-  run.finally(() => {
-    if (inflightLeadLists.get(key) === run) inflightLeadLists.delete(key)
-  })
+  if (!signal && inflightLeadLists.has(key)) return inflightLeadLists.get(key)
+  const run = fetchLeadsRequest(getToken, { view, allowNotModified, signal })
+  if (!signal) {
+    inflightLeadLists.set(key, run)
+    run.finally(() => {
+      if (inflightLeadLists.get(key) === run) inflightLeadLists.delete(key)
+    })
+  }
   return run
 }
 
-async function fetchLeadsRequest(getToken, { view = 'list', allowNotModified = true } = {}) {
+async function fetchLeadsRequest(getToken, { view = 'list', allowNotModified = true, signal } = {}) {
+  if (shouldIgnoreBootLoadError() || signal?.aborted) return null
   const token = await getToken()
-  if (!token) return loadLocalLeads()
+  if (isAuthSessionSignedOut() || signal?.aborted || !token) return null
   const headers = { Authorization: `Bearer ${token}` }
-  if (allowNotModified && leadsListEtag) headers['If-None-Match'] = leadsListEtag
+  if (allowNotModified && leadsListVersion) headers['X-Data-Version'] = leadsListVersion
   const query = view ? `?view=${encodeURIComponent(view)}` : ''
-  const res = await fetch(`${getApiBase()}/leads${query}`, {
-    method: 'GET',
-    headers,
-  })
-  if (res.status === 304) {
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/leads${query}`, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+      signal,
+    })
+  } catch (error) {
+    if (leadsRequestAborted(error, signal)) return null
+    throw error
+  }
+  if (leadsRequestAborted(null, signal) || res.status === 401) return null
+  if (!res.ok) throw new Error('Failed to fetch leads')
+  const version = res.headers.get('X-Data-Version')
+  if (version) leadsListVersion = version.trim()
+  const data = await res.json()
+  if (data?.notModified) {
     noteLeadsListFetched()
     return { notModified: true }
   }
-  if (!res.ok) throw new Error('Failed to fetch leads')
-  const etag = res.headers.get('ETag')
-  if (etag) leadsListEtag = etag.replace(/^W\//, '').replace(/"/g, '')
-  const data = await res.json()
   const leads = data.leads || []
   noteLeadsListFetched()
   return leads
 }
 
 export async function fetchLeadById(getToken, leadId) {
+  if (isAuthSessionSignedOut() || !leadId) return null
   const token = await getToken()
-  if (!token || !leadId) return null
-  const res = await fetch(`${getApiBase()}/leads?leadId=${encodeURIComponent(leadId)}`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  if (isAuthSessionSignedOut() || !token) return null
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/leads?leadId=${encodeURIComponent(leadId)}`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch (error) {
+    if (isAbortLikeError(error) || isIgnoredAuthSessionError(error) || isAuthSessionSignedOut()) return null
+    throw error
+  }
+  if (res.status === 401 || isAuthSessionSignedOut()) return null
   if (!res.ok) throw new Error('Failed to fetch lead')
   const data = await res.json()
   return data.lead || null

@@ -72,7 +72,34 @@ export function normalizePipelineList(pipelines) {
   return consolidateRedundantDefaultPipelines(pipelines)
 }
 
+function isTeamPipelineRecord(pipeline) {
+  return pipeline?.isTeamPipe === true || String(pipeline?.id || '').startsWith('pipe_team_')
+}
+
+/** Picker label so a personal Deals pipe and the team Deals pipe are not identical. */
+export function pipelinePickerLabel(pipeline, { pipelines = [], teams = [], currentUser } = {}) {
+  const title = String(pipeline?.title || '').trim() || 'Deals'
+  if (isTeamPipelineRecord(pipeline)) {
+    const team = (teams || []).find((candidate) => candidate?.id && (
+      candidate.id === pipeline?.teamId
+      || (pipeline?.teamShares || []).includes(candidate.id)
+    ))
+    const teamName = String(team?.name || '').trim()
+    return teamName ? `Team Pipe — ${teamName}` : 'Team Pipe'
+  }
+  const key = title.toLowerCase()
+  const duplicate = (pipelines || []).some((other) => (
+    other?.id
+    && other.id !== pipeline?.id
+    && String(other.title || '').trim().toLowerCase() === key
+  ))
+  const mine = Boolean(currentUser?.uid && pipeline?.ownerId === currentUser.uid)
+  if (mine && duplicate) return `${title} (mine)`
+  return title
+}
+
 import { getApiBase } from './apiBase'
+import { isAuthSessionSignedOut, shouldIgnoreBootLoadError } from './authSession'
 
 /**
  * Owner or collaborator may add/move deals on a pipeline (matches server canEdit).
@@ -99,31 +126,89 @@ export function canCollaborateOnPipeline(user, pipeline, teams = []) {
   return canAddDealsToPipeline(user, pipeline, teams)
 }
 
-let pipelinesListEtag = null
+let pipelinesListVersion = null
 
 export function resetPipelinesListEtag() {
-  pipelinesListEtag = null
+  pipelinesListVersion = null
 }
 
-export async function fetchPipelines(getToken) {
+function pipelinesRequestAborted(error, signal) {
+  return signal?.aborted || shouldIgnoreBootLoadError(error)
+}
+
+export async function fetchPipelines(getToken, { signal } = {}) {
+  // null means the list is unknown (cancelled, signed out, or unauthorized).
+  // [] is a successful 200 with no pipelines, which is the only signal that
+  // may create a default pipe.
+  if (shouldIgnoreBootLoadError() || signal?.aborted) return null
   const token = await getToken()
-  if (!token) return []
+  // getToken() can resolve after sign-out has cleared the session. Do not send
+  // that request: a missing or rejected Authorization header is a CORS failure
+  // on WebKit, not a useful 401.
+  if (isAuthSessionSignedOut() || signal?.aborted || !token) return null
   const headers = { Authorization: `Bearer ${token}` }
-  if (pipelinesListEtag) headers['If-None-Match'] = pipelinesListEtag
-  const res = await fetch(`${getApiBase()}/pipelines`, {
-    method: 'GET',
-    headers,
-  })
-  if (res.status === 304) return { notModified: true }
+  if (pipelinesListVersion) headers['X-Data-Version'] = pipelinesListVersion
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/pipelines`, {
+      method: 'GET',
+      headers,
+      cache: 'no-store',
+      signal,
+    })
+  } catch (error) {
+    if (pipelinesRequestAborted(error, signal)) return null
+    throw error
+  }
+  if (pipelinesRequestAborted(null, signal) || res.status === 401) return null
   if (!res.ok) throw new Error('Failed to fetch pipelines')
-  const etag = res.headers.get('ETag')
-  if (etag) pipelinesListEtag = etag.replace(/^W\//, '').replace(/"/g, '')
+  const version = res.headers.get('X-Data-Version')
+  if (version) pipelinesListVersion = version.trim()
   const data = await res.json()
+  if (data?.notModified) return { notModified: true }
   return normalizePipelineList(data.pipelines || []).map(normalizePipelineForClient)
 }
 
+/**
+ * Boot load. onEnsure runs only after a successful 200 with an empty list.
+ * A cancelled or failed read returns without creating.
+ */
+export async function runPipelineBoot(getToken, { onEnsure, signal } = {}) {
+  let result
+  try {
+    result = await fetchPipelines(getToken, { signal })
+  } catch (error) {
+    return { action: 'error', created: 0, error }
+  }
+  if (result == null) return { action: 'abort', created: 0 }
+  if (result?.notModified) return { action: 'unchanged', created: 0 }
+  if (!Array.isArray(result)) return { action: 'abort', created: 0 }
+  if (result.length > 0) return { action: 'loaded', pipelines: result, created: 0 }
+  if (typeof onEnsure !== 'function') return { action: 'ensure', created: 0, pipeline: null }
+  try {
+    const pipeline = await onEnsure()
+    if (!pipeline?.id) return { action: 'ensure', created: 0, pipeline: null }
+    return { action: 'ensure', created: 1, pipeline }
+  } catch (error) {
+    return { action: 'error', created: 0, error }
+  }
+}
+
+async function fetchPipelineApi(url, init) {
+  try {
+    const res = await fetch(url, init)
+    if (shouldIgnoreBootLoadError()) return null
+    return res
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return null
+    throw error
+  }
+}
+
 export async function createPipeline(getToken, input = {}) {
+  if (shouldIgnoreBootLoadError()) return null
   const token = await getToken()
+  if (isAuthSessionSignedOut()) return null
   if (!token) throw new Error('Sign in to create pipelines')
   const opts = typeof input === 'string' ? { title: input } : input
   const {
@@ -142,17 +227,24 @@ export async function createPipeline(getToken, input = {}) {
   if (teamShares !== undefined) body.teamShares = teamShares
   if (teamId !== undefined) body.teamId = teamId
   if (sharedWith !== undefined) body.sharedWith = sharedWith
-  const res = await fetch(`${getApiBase()}/pipelines`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(body)
-  })
+  let res
+  try {
+    res = await fetchPipelineApi(`${getApiBase()}/pipelines`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body)
+    })
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return null
+    throw error
+  }
+  if (!res) return null
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.error || 'Failed to create pipeline')
   }
   const data = await res.json()
-  return data.pipeline
+  return data?.pipeline?.id ? data.pipeline : null
 }
 
 export async function updatePipeline(getToken, pipelineId, updates = {}) {
@@ -179,11 +271,12 @@ export async function updatePipeline(getToken, pipelineId, updates = {}) {
   if (teamId !== undefined) body.teamId = teamId
   if (visibility !== undefined) body.visibility = visibility
   if (sharedMemberUids !== undefined) body.sharedMemberUids = sharedMemberUids
-  const res = await fetch(`${getApiBase()}/pipelines`, {
+  const res = await fetchPipelineApi(`${getApiBase()}/pipelines`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify(body)
   })
+  if (!res) return null
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.error || 'Failed to update pipeline')
@@ -195,11 +288,12 @@ export async function updatePipeline(getToken, pipelineId, updates = {}) {
 export async function deletePipeline(getToken, pipelineId) {
   const token = await getToken()
   if (!token) throw new Error('Sign in to delete pipelines')
-  const res = await fetch(`${getApiBase()}/pipelines`, {
+  const res = await fetchPipelineApi(`${getApiBase()}/pipelines`, {
     method: 'DELETE',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
     body: JSON.stringify({ pipelineId })
   })
+  if (!res) return
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
     throw new Error(err.error || 'Failed to delete pipeline')

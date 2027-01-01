@@ -142,7 +142,17 @@ export function ParcelPopupV1({
               Limited assessor data
             </span>
           )}
-          <OwnerOccupiedBadge ownerOccupied={popupData.ownerOccupied} inParcelPopup />
+          {popupData.detailsNotice && (
+            <p className="parcel-popup-card__muted text-[11px] leading-snug">{popupData.detailsNotice}</p>
+          )}
+          <OwnerOccupiedBadge
+            ownerOccupied={popupData.ownerOccupied}
+            label={popupData.occupancyLabel}
+            inParcelPopup
+          />
+          {popupData.occupancyNote ? (
+            <p className="parcel-popup-card__muted text-[11px] leading-snug">{popupData.occupancyNote}</p>
+          ) : null}
           {popupData.age !== null && popupData.age !== undefined && (
             <span className="parcel-popup-card__chip inline-flex items-center">
               {popupData.age} yrs

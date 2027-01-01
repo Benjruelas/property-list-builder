@@ -3,6 +3,7 @@
  */
 
 import { getApiBase } from './apiBase'
+import { shouldIgnoreBootLoadError } from './authSession'
 
 const LOCAL_SEEN_PREFIX = 'feed_seen_activity_v1_'
 
@@ -271,10 +272,16 @@ export async function fetchFeed(getToken, { teamId = null, limit = 50, uid = nul
   if (limit) params.set('limit', String(limit))
   const qs = params.toString()
 
-  const res = await fetch(`${getApiBase()}/feed${qs ? `?${qs}` : ''}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!res.ok) return { items: [], unreadCount: 0, teams: [] }
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/feed${qs ? `?${qs}` : ''}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return { items: [], unreadCount: 0, teams: [] }
+    throw error
+  }
+  if (shouldIgnoreBootLoadError() || !res.ok) return { items: [], unreadCount: 0, teams: [] }
 
   const data = await parseJsonSafe(res)
   let items = applyLocalSeen(data.items || [], uid)

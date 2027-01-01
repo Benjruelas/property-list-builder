@@ -105,14 +105,21 @@ But note that API calls will fail since serverless functions won't have environm
 
 ### Phone testing on the same Wi‑Fi (dev@localhost not on your team)
 
-When you open dev on your phone via your Mac’s LAN IP (e.g. `http://192.168.1.42:3000`), the UI still shows `dev@localhost`, but the API must accept the synthetic dev token for that host. Recent builds treat private LAN IPs the same as `localhost` for dev bypass.
+When you open dev on your phone via your Mac’s LAN IP (e.g. `http://192.168.1.42:3000`), the UI still shows `dev@localhost`. The API accepts the synthetic dev token only when a server-side flag is set (`DEV_BYPASS=1` or `ENABLE_DEV_BYPASS=true`) and the process is local (`NODE_ENV=development`, or `VERCEL_ENV` unset). Request `Origin` / `Host` headers are ignored, so a preview deploy cannot be unlocked by sending `Origin: http://localhost`.
+
+Add this to `.env.local` and restart the dev server:
+
+```
+DEV_BYPASS=1
+```
+
+`ENABLE_DEV_BYPASS=true` is still accepted as the same opt-in.
 
 If team membership still looks wrong on the phone:
 
 1. Confirm the phone URL uses the same dev server as your Mac (not a stale preview deploy).
 2. Restart `vercel dev` after pulling changes.
 3. Hard-refresh the phone browser (or clear site data for that host).
-4. Optional fallback: add `ENABLE_DEV_BYPASS=true` to `.env.local` and restart the dev server.
 
 Both Mac (`localhost`) and phone (`192.168.x.x`) must hit the **same** Redis/KV-backed team data — if one device uses `npm run dev` without the API proxy, team calls will fail silently.
 
@@ -120,9 +127,9 @@ Both Mac (`localhost`) and phone (`192.168.x.x`) must hit the **same** Redis/KV-
 - **Use `vercel dev`** not `npm run dev` – the API serverless functions only run under vercel dev
 - If using `vercel dev` and still getting 401, add to `.env.local`:
   ```
-  ENABLE_DEV_BYPASS=true
+  DEV_BYPASS=1
   ```
-  This forces the dev-bypass token to be accepted regardless of host
+  (`ENABLE_DEV_BYPASS=true` also works.) This opts the local server into the dev-bypass token. It has no effect on Vercel preview or production.
 
 ### "Skip tracing service not configured"
 - Make sure you're using `vercel dev` not `npm run dev`

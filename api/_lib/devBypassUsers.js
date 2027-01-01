@@ -1,5 +1,9 @@
 /**
- * Localhost-only dev bypass tokens → synthetic users (must stay aligned with src/utils/devPersona.js).
+ * Local-only dev bypass tokens → synthetic users (must stay aligned with src/utils/devPersona.js).
+ *
+ * The bypass is never decided from request headers. Origin and Host are client-controlled,
+ * so a preview deploy must not accept `dev-bypass` just because the caller sends
+ * `Origin: http://localhost`.
  */
 
 export const DEV_BYPASS_USER_A = { uid: 'dev-local', email: 'dev@localhost' }
@@ -10,57 +14,35 @@ const TOKEN_TO_USER = {
   'dev-bypass-2': DEV_BYPASS_USER_B,
 }
 
-/** @returns {string} */
-function hostnameFromHostHeader(host = '') {
-  const h = String(host).trim().toLowerCase()
-  if (!h) return ''
-  try {
-    return new URL(`http://${h}`).hostname
-  } catch {
-    return h.split(':')[0]
-  }
+function envFlagOn(name) {
+  const value = process.env[name]
+  return value === '1' || value === 'true'
 }
 
-/** @returns {string} */
-function hostnameFromOrigin(origin = '') {
-  const o = String(origin).trim().toLowerCase()
-  if (!o) return ''
-  try {
-    return new URL(o).hostname
-  } catch {
-    return ''
-  }
-}
-
-/** RFC1918 private LAN — phone testing against a Mac/PC dev server on the same Wi‑Fi. */
-function isPrivateLanHostname(hostname = '') {
-  const h = String(hostname).toLowerCase()
-  if (!h) return false
-  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true
-  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true
-  if (/^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(h)) return true
-  return false
+/** Explicit opt-in. Either name is accepted so existing local .env files keep working. */
+export function isDevBypassFlagEnabled() {
+  return envFlagOn('DEV_BYPASS') || envFlagOn('ENABLE_DEV_BYPASS')
 }
 
 /**
- * Whether synthetic dev-bypass tokens may be used for this request.
- * Matches localhost, loopback, private LAN IPs (phone → Mac dev), or ENABLE_DEV_BYPASS.
- *
- * Hard-disabled in Vercel production so a mis-set env var can never open a
- * total auth bypass across the API.
+ * Local process only: NODE_ENV=development, or no Vercel environment at all.
+ * Deployed production and preview always refuse, even if the flag is set.
  */
-export function isDevBypassAllowed(req) {
-  if (process.env.VERCEL_ENV === 'production' || process.env.NODE_ENV === 'production') {
-    return false
-  }
-  if (process.env.ENABLE_DEV_BYPASS === 'true') return true
-  const hostRaw = req?.headers?.host || req?.headers?.['x-forwarded-host'] || ''
-  const originRaw = req?.headers?.origin || ''
-  const combined = `${hostRaw} ${originRaw}`.toLowerCase()
-  if (/localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0/.test(combined)) return true
-  const hostName = hostnameFromHostHeader(hostRaw)
-  const originHost = hostnameFromOrigin(originRaw)
-  return isPrivateLanHostname(hostName) || isPrivateLanHostname(originHost)
+export function isDevBypassEnvironment() {
+  const vercelEnv = process.env.VERCEL_ENV || ''
+  if (vercelEnv === 'production' || vercelEnv === 'preview') return false
+  if (process.env.NODE_ENV === 'production') return false
+  if (process.env.NODE_ENV === 'development') return true
+  return !vercelEnv
+}
+
+/**
+ * Whether synthetic dev-bypass tokens may be used.
+ * Requires a server-side flag (DEV_BYPASS=1 or ENABLE_DEV_BYPASS=true) and a
+ * local environment. The request argument is ignored; headers are not consulted.
+ */
+export function isDevBypassAllowed(_req) {
+  return isDevBypassFlagEnabled() && isDevBypassEnvironment()
 }
 
 /** @returns {{ uid: string, email: string } | null} */

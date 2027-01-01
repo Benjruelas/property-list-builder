@@ -217,6 +217,22 @@ describe('nativeCameraPreview', () => {
     expect(document.documentElement.classList.contains(NATIVE_CAMERA_BODY_CLASS)).toBe(false)
   })
 
+  it('does not adopt a community plugin whose then() throws', async () => {
+    vi.mocked(isNativeApp).mockReturnValue(true)
+    appCamera.startPreview.mockRejectedValue(new Error('UNIMPLEMENTED'))
+    const plugin = {
+      start: vi.fn(async () => {}),
+      stop: vi.fn(async () => {}),
+      then() {
+        throw new Error('CameraPreview.then() is not implemented on ios')
+      },
+    }
+    __setCameraPreviewPluginForTests(plugin)
+    await expect(startNativeCameraPreview({ position: 'rear' })).resolves.toBe(true)
+    expect(plugin.start).toHaveBeenCalled()
+    expect(isNativeCameraPreviewStarted()).toBe(true)
+  })
+
   it('uses the App-target preview when startPreview is available', async () => {
     vi.mocked(isNativeApp).mockReturnValue(true)
     appCamera.startPreview.mockResolvedValue({ camera: 'granted' })

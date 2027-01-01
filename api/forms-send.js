@@ -1,3 +1,4 @@
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { Resend } from 'resend'
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
 import { requireAuth } from './_lib/apiAuth.js'
@@ -89,7 +90,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -97,12 +98,12 @@ export default async function handler(req, res) {
   const rl = await rateLimit({ key: `forms-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
     if (!process.env.RESEND_API_KEY) {
-      return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
+      return sendJson(res, 500, { error: 'Email service not configured. Please set RESEND_API_KEY.' })
     }
 
     const {
@@ -121,16 +122,16 @@ export default async function handler(req, res) {
     } = req.body || {}
 
     if (!pdfBase64 || typeof pdfBase64 !== 'string') {
-      return res.status(400).json({ error: 'pdfBase64 is required' })
+      return sendJson(res, 400, { error: 'pdfBase64 is required' })
     }
     if (!isValidEmail(recipientEmail)) {
-      return res.status(400).json({ error: 'Valid recipientEmail is required' })
+      return sendJson(res, 400, { error: 'Valid recipientEmail is required' })
     }
-    if (!templateId) return res.status(400).json({ error: 'templateId is required' })
+    if (!templateId) return sendJson(res, 400, { error: 'templateId is required' })
 
     const senderResult = await resolveSendAsSender({ actingUser: user, senderUid })
     if (senderResult.error) {
-      return res.status(senderResult.status || 400).json({ error: senderResult.error })
+      return sendJson(res, senderResult.status || 400, { error: senderResult.error })
     }
     const branding = senderResult.branding
 
@@ -138,10 +139,10 @@ export default async function handler(req, res) {
     // can't be attributed to someone else's template.
     const [templates, allTeams] = await Promise.all([getAllFormTemplates(), getAllTeams()])
     const template = templates.find((t) => t.id === String(templateId))
-    if (!template) return res.status(404).json({ error: 'Template not found' })
+    if (!template) return sendJson(res, 404, { error: 'Template not found' })
     const ctx = buildAccessContext(allTeams, user)
     if (!canView(getResourceAccess(template, user, ctx))) {
-      return res.status(403).json({ error: 'You do not have access to this template' })
+      return sendJson(res, 403, { error: 'You do not have access to this template' })
     }
 
     const cleaned = pdfBase64.replace(/^data:application\/pdf;base64,/, '')
@@ -149,10 +150,10 @@ export default async function handler(req, res) {
     try {
       buf = Buffer.from(cleaned, 'base64')
     } catch (e) {
-      return res.status(400).json({ error: 'Invalid base64 PDF' })
+      return sendJson(res, 400, { error: 'Invalid base64 PDF' })
     }
     if (!buf.length || buf.length > MAX_PDF_BYTES) {
-      return res.status(413).json({ error: `PDF must be between 1 byte and ${MAX_PDF_BYTES} bytes` })
+      return sendJson(res, 413, { error: `PDF must be between 1 byte and ${MAX_PDF_BYTES} bytes` })
     }
 
     const displayName = templateName || template.name || 'Form'
@@ -210,7 +211,7 @@ export default async function handler(req, res) {
 
     if (error) {
       console.error('Resend error:', error)
-      return res.status(500).json({ error: 'Failed to send email', message: error.message })
+      return sendJson(res, 500, { error: 'Failed to send email', message: error.message })
     }
 
     const submissionId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`
@@ -254,9 +255,10 @@ export default async function handler(req, res) {
     }
     appendSubmission(submission).catch(() => {})
 
-    return res.status(200).json({ success: true, id: data?.id, submissionId: submission.id })
+    return sendJson(res, 200, { success: true, id: data?.id, submissionId: submission.id })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('forms-send error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

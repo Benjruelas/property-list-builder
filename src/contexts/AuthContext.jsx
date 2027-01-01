@@ -23,6 +23,7 @@ import {
 } from '../utils/googleHandoff'
 import { nativeGoogleSignIn, nativeGoogleSignOut } from '../utils/nativeGoogleSignIn'
 import { applyFirebaseSessionAndReload } from '../utils/applyFirebaseSession'
+import { endAuthSession, resumeAuthSession, settleInFlightApiFetches } from '../utils/authSession'
 
 const AuthContext = createContext({})
 
@@ -104,6 +105,7 @@ export const AuthProvider = ({ children }) => {
   const [googleHandoffPending, setGoogleHandoffPending] = useState(false)
   const [googleHandoffSafariUrl, setGoogleHandoffSafariUrl] = useState('')
   const handoffAbortRef = useRef(null)
+  const signedInRef = useRef(isDev || Boolean(auth.currentUser))
 
   const cancelGoogleHandoff = useCallback(() => {
     handoffAbortRef.current?.abort()
@@ -324,7 +326,9 @@ export const AuthProvider = ({ children }) => {
 
   const logout = async () => {
     try {
+      endAuthSession()
       cancelGoogleHandoff()
+      await settleInFlightApiFetches()
       if (isNativeApp()) {
         await nativeGoogleSignOut()
       }
@@ -340,8 +344,10 @@ export const AuthProvider = ({ children }) => {
   const resetPassword = async (email) => {
     try {
       const { requestPasswordResetEmail } = await import('../utils/authPasswordReset')
-      await requestPasswordResetEmail(email)
-      showToast('Password reset email sent! Check your inbox.', 'success')
+      const result = await requestPasswordResetEmail(email)
+      const message = result?.message || 'If an account exists for this email, a reset link has been sent.'
+      showToast(message, 'success')
+      return result
     } catch (error) {
       let errorMessage = 'Failed to send password reset email'
       switch (error.code) {
@@ -384,10 +390,15 @@ export const AuthProvider = ({ children }) => {
       setCurrentUser(auth.currentUser)
 
       unsubscribe = onAuthStateChanged(auth, (user) => {
+        if (user) resumeAuthSession()
+        else if (signedInRef.current) endAuthSession()
+        signedInRef.current = Boolean(user)
         setCurrentUser(user)
         setLoading(false)
       }, (error) => {
         console.error('Auth state change error:', error)
+        if (signedInRef.current) endAuthSession()
+        signedInRef.current = false
         setCurrentUser(null)
         setLoading(false)
       })

@@ -8,6 +8,7 @@ import { Button } from '../ui/button'
 import { LeadPickerField } from '../pickers/LeadPickerField'
 import { showToast } from '../ui/toast'
 import { displayLeadName, formatLeadAddress, fetchLeadById, leadNeedsPhotoHydrate } from '@/utils/leads'
+import { isAuthSessionSignedOut } from '@/utils/authSession'
 import {
   createPhotoReport,
   updatePhotoReport,
@@ -202,7 +203,7 @@ export function ReportBuilder({
   }, [open, isTemplate, getToken, savedReportId, initialReport?.id, effectiveLeadId, sections])
 
   useEffect(() => {
-    if (!open || isTemplate || !lead?.id || !getToken || !onLeadUpdate) return undefined
+    if (!open || isTemplate || !lead?.id || !getToken || !onLeadUpdate || isAuthSessionSignedOut()) return undefined
 
     const needsPhotoHydrate = leadNeedsPhotoHydrate(lead)
     if (!needsPhotoHydrate) return undefined
@@ -210,7 +211,7 @@ export function ReportBuilder({
     let cancelled = false
     fetchLeadById(getToken, lead.id)
       .then((full) => {
-        if (!cancelled && full?.id) onLeadUpdate(full)
+        if (!cancelled && !isAuthSessionSignedOut() && full?.id) onLeadUpdate(full)
       })
       .catch(() => {})
     return () => {
