@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { getModalPortalContainer } from './utils/modalPortal'
-import MapGL, { Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
+import MapGL, { AttributionControl, Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { CompassOrientation } from './components/CompassOrientation'
 import { PMTilesParcelLayer } from './components/PMTilesParcelLayer'
@@ -4761,12 +4761,13 @@ function App() {
           minZoom={1}
           maxZoom={20.5}
           maxPitch={0}
-          attributionControl={{ compact: true }}
+          attributionControl={false}
           dragRotate={true}
           touchZoomRotate={true}
           pitchWithRotate={false}
           touchPitch={false}
         >
+          <AttributionControl compact position="bottom-left" />
           <CompassOrientation
             isActive={isCompassActive}
             mapRef={mapInstanceRef}
