@@ -25,6 +25,7 @@ import {
   activityAudienceForResource,
 } from './_lib/resourceContext.js'
 import { loadTagRegistry, mergeEntityTags } from './_lib/tagHelpers.js'
+import { distanceMiles as milesBetween } from './_lib/pathDistance.js'
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -77,7 +78,7 @@ export default async function handler(req, res) {
         id: `path_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`,
         name: name.trim(),
         points,
-        distanceMiles: typeof distanceMiles === 'number' ? distanceMiles : 0,
+        distanceMiles: milesBetween(points) || (typeof distanceMiles === 'number' && distanceMiles > 0 ? Math.round(distanceMiles * 100) / 100 : 0),
         city,
         tagIds: tags.tagIds,
         tagMeta: tags.tagMeta,

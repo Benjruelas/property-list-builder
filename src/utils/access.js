@@ -73,8 +73,19 @@ function teamById(teams, teamId) {
   return teams.find((t) => t.id === teamId) || null
 }
 
+function nonEmptyId(id) {
+  if (id == null) return ''
+  return String(id).trim()
+}
+
+function sameNonEmptyId(a, b) {
+  const left = nonEmptyId(a)
+  const right = nonEmptyId(b)
+  return left !== '' && left === right
+}
+
 function isMemberOfTeam(team, uid) {
-  if (!team || !uid) return false
+  if (!team || !uid || !nonEmptyId(team.id)) return false
   return (
     team.ownerId === uid ||
     (team.members || []).some((m) => m.uid === uid)
@@ -90,21 +101,11 @@ function sharedWithUser(resource, uid, activeTeam, teams = []) {
     return true
   }
 
-  const resourceTeam = teamById(teams, r.teamId)
-  if (r.visibility === VISIBILITY.TEAM && resourceTeam && isMemberOfTeam(resourceTeam, uid)) {
-    return true
-  }
-
-  if (activeTeam && r.teamId === activeTeam.id) {
-    if (r.visibility === VISIBILITY.TEAM) return true
-    if (r.visibility === VISIBILITY.MEMBERS) return (r.sharedMemberUids || []).includes(uid)
-  }
-
-  if (Array.isArray(r.teamShares) && r.teamShares.length > 0) {
-    for (const tid of r.teamShares) {
-      const t = teamById(teams, tid)
-      if (t && isMemberOfTeam(t, uid)) return true
-    }
+  if (r.visibility === VISIBILITY.TEAM) {
+    if (!nonEmptyId(r.teamId)) return false
+    const resourceTeam = teamById(teams, r.teamId)
+      || (activeTeam && sameNonEmptyId(activeTeam.id, r.teamId) ? activeTeam : null)
+    return !!(resourceTeam && isMemberOfTeam(resourceTeam, uid))
   }
 
   return false
@@ -121,11 +122,13 @@ export function resolveResourceAccess(resource, user, team = null, teams = []) {
   const userEmail = (user.email || '').toLowerCase().trim()
   if (!ownerId && ownerEmail && userEmail && ownerEmail === userEmail) return 'owner'
 
-  const contextTeam = teamById(teams, r.teamId) || team
+  const contextTeam = nonEmptyId(r.teamId)
+    ? (teamById(teams, r.teamId) || (team && sameNonEmptyId(team.id, r.teamId) ? team : null))
+    : null
   const role = contextTeam ? getTeamMemberRole(contextTeam, user.uid) : null
   const isAdmin = role === 'admin'
 
-  if (contextTeam && r.teamId === contextTeam.id && isAdmin) {
+  if (contextTeam && role && isAdmin && sameNonEmptyId(r.teamId, contextTeam.id)) {
     if (r.visibility === VISIBILITY.PRIVATE) return 'admin_view'
     return 'admin'
   }

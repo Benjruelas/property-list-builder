@@ -5,7 +5,12 @@ import {
   saveAllQuoteInvites,
   escapeHtml,
 } from './_lib/quoteInvites.js'
-import { getQuoteById, updateQuoteAtIndex } from './_lib/quoteStore.js'
+import {
+  commitQuoteCheckoutSession,
+  commitQuoteClientResponse,
+  getQuoteById,
+  updateQuoteAtIndex,
+} from './_lib/quoteStore.js'
 import { parseQuotePreviewToken } from './_lib/previewToken.js'
 import { optionalAuth } from './_lib/apiAuth.js'
 import { shouldRecordQuoteView } from './_lib/quoteView.js'
@@ -295,7 +300,16 @@ export default async function handler(req, res) {
         })
 
         quote = { ...quote, stripeSessionId: session.id, updatedAt: now }
-        await updateQuoteAtIndex(all, index, quote)
+        const checkout = await commitQuoteCheckoutSession(quote)
+        if (!checkout.ok) {
+          const body = { error: checkout.error }
+          if (checkout.status === 410 && checkout.quote) {
+            body.status = checkout.quote.status
+            body.clientResponse = checkout.quote.clientResponse
+          }
+          return res.status(checkout.status).json(body)
+        }
+        quote = checkout.quote
 
         return res.status(200).json({ checkoutUrl: session.url })
       }
@@ -364,7 +378,15 @@ export default async function handler(req, res) {
         total: acceptedTotals?.total ?? quote.total,
         updatedAt: now,
       }
-      await updateQuoteAtIndex(all, index, quote)
+      const committed = await commitQuoteClientResponse(quote)
+      if (!committed.ok) {
+        return res.status(410).json({
+          error: 'This quote has already been responded to',
+          status: committed.quote?.status,
+          clientResponse: committed.quote?.clientResponse,
+        })
+      }
+      quote = committed.quote
 
       if (action === 'accept' && quote.pipelineId && quote.dealId) {
         try {
