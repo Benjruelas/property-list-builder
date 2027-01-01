@@ -9,6 +9,7 @@ export const upstreamCalls = {
 
 export const upstreamOverrides = {
   landRecordsStatus: 200,
+  landRecordsPostStatus: 200,
   googleTilesStatus: 200,
   mapboxStatus: 200,
   resendStatus: 200,
@@ -20,6 +21,7 @@ export function resetUpstreamMocks() {
   upstreamCalls.mapbox = 0
   upstreamCalls.resend = 0
   upstreamOverrides.landRecordsStatus = 200
+  upstreamOverrides.landRecordsPostStatus = 200
   upstreamOverrides.googleTilesStatus = 200
   upstreamOverrides.mapboxStatus = 200
   upstreamOverrides.resendStatus = 200

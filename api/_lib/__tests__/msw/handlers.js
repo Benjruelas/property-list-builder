@@ -5,8 +5,7 @@ import {
   upstreamOverrides,
 } from './upstreamState.js'
 
-function landRecordsFailure() {
-  const status = upstreamOverrides.landRecordsStatus
+function landRecordsFailure(status = upstreamOverrides.landRecordsStatus) {
   if (status === 200) return null
   return HttpResponse.json({ error: 'upstream' }, { status })
 }
@@ -30,7 +29,10 @@ function parcelFeatureCollection() {
 export const handlers = [
   http.post('https://api.landrecords.us/pro/wfs', () => {
     upstreamCalls.landRecords += 1
-    return landRecordsFailure() || HttpResponse.json(parcelFeatureCollection())
+    const postStatus = upstreamOverrides.landRecordsPostStatus !== 200
+      ? upstreamOverrides.landRecordsPostStatus
+      : upstreamOverrides.landRecordsStatus
+    return landRecordsFailure(postStatus) || HttpResponse.json(parcelFeatureCollection())
   }),
   http.get('https://api.landrecords.us/pro/wfs', () => {
     upstreamCalls.landRecords += 1

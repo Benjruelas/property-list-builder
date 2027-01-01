@@ -65,7 +65,7 @@ async function fetchWfsByBbox({ south, west, north, east, apiKey }) {
   })
   if (post.ok) {
     const features = parseGeoJsonFeatures(await readJson(post))
-    if (features.length) return { status: post.status, features }
+    if (features.length) return { status: post.status, features, ok: true }
   }
 
   const url = new URL(WFS_BASE)
@@ -78,7 +78,12 @@ async function fetchWfsByBbox({ south, west, north, east, apiKey }) {
   url.searchParams.set('count', String(MAX_COUNT))
   const get = await landRecordsFetch(url.toString(), { apiKey })
   const features = get.ok ? parseGeoJsonFeatures(await readJson(get)) : []
-  return { status: get.status, features }
+  return { status: get.status, features, ok: get.ok }
+}
+
+function upstreamOk(status) {
+  const code = Number(status)
+  return Number.isFinite(code) && code >= 200 && code < 300
 }
 
 async function fetchWfsByLrid(lrid, apiKey) {
@@ -88,9 +93,26 @@ async function fetchWfsByLrid(lrid, apiKey) {
     body: wfsGetFeatureByLridXml(lrid),
     contentType: 'application/xml',
   })
-  const properties = parseGeoJsonFeatureProperties(await readJson(post))
-  if (properties) return { status: post.status, properties }
-  return { status: post.status, properties: null }
+  const postProperties = parseGeoJsonFeatureProperties(await readJson(post))
+  if (postProperties) return { status: post.status, properties: postProperties, ok: true }
+
+  // LandRecords sometimes 405s WFS POST. Parcel detail already retries GET.
+  const url = new URL(WFS_BASE)
+  url.searchParams.set('service', 'WFS')
+  url.searchParams.set('version', '2.0.0')
+  url.searchParams.set('request', 'GetFeature')
+  url.searchParams.set('typeNames', 'pro:parcel_us')
+  url.searchParams.set('cql_filter', `lrid='${lrid.replace(/'/g, "''")}'`)
+  url.searchParams.set('outputFormat', 'application/json')
+  url.searchParams.set('count', '1')
+
+  const get = await landRecordsFetch(url.toString(), { apiKey })
+  const properties = parseGeoJsonFeatureProperties(await readJson(get))
+  return {
+    status: get.status,
+    properties,
+    ok: upstreamOk(get.status),
+  }
 }
 
 function occupancyPayloadFromProperties(properties) {
@@ -183,32 +205,35 @@ export default async function handler(req, res) {
 
     let status = ''
     let payload = null
+    let upstreamSucceeded = false
 
     if (lrid && !hasBbox) {
       const live = await fetchWfsByLrid(lrid, apiKey)
       status = String(live.status || '')
+      upstreamSucceeded = Boolean(live.ok)
       payload = occupancyPayloadFromProperties(live.properties)
     } else {
       const live = await fetchWfsByBbox({ south, west, north, east, apiKey })
       status = String(live.status || '')
+      upstreamSucceeded = Boolean(live.ok)
       payload = { occupancy: occupancyMapFromWfsFeatures(live.features) }
     }
 
     res.setHeader('X-Parcel-Wfs', status)
     res.setHeader('X-Parcel-Cache', parcelCacheEnabled() ? 'miss' : 'bypass')
 
-    // Uncached occupancy lookups always consume one daily miss, including empty
-    // upstream responses. Cache hits returned above never reach this line.
-    await recordOccupancyMiss(user.uid)
-
     const complete = cacheKind === 'occupancy'
       ? isCompleteOccupancyRecord(payload?.occupancy?.[lrid] || payload?.occupancy?.[Object.keys(payload?.occupancy || {})[0]])
       : isCompleteOccupancyMap(payload?.occupancy)
 
-    if (!complete) {
+    // Failed provider calls (405/429/5xx) and empty bodies are not cached and
+    // do not consume the 50/day occupancy cap. Cache hits never reach here.
+    if (!upstreamSucceeded || !complete) {
       res.setHeader('Cache-Control', 'private, no-store')
       return res.status(200).json({ occupancy: payload?.occupancy || {} })
     }
+
+    await recordOccupancyMiss(user.uid)
 
     if (cacheKind === 'occupancy') {
       const record = payload.occupancy[lrid] || Object.values(payload.occupancy)[0]

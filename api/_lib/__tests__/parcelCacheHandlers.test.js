@@ -3,6 +3,7 @@ import { SAMPLE_LRID, SAMPLE_PARCEL_PROPERTIES, upstreamCalls, upstreamOverrides
 import { resetParcelCacheForTests } from '../parcelCache.js'
 import {
   OCCUPANCY_DAILY_CAP,
+  readOccupancyMissCount,
   recordOccupancyMiss,
   resetOccupancyCapForTests,
 } from '../parcelOccupancyCap.js'
@@ -209,6 +210,56 @@ describe('parcel shared cache', () => {
     expect(cappedMiss.statusCode).toBe(429)
     expect(cappedMiss.body.code).toBe('OCCUPANCY_DAILY_CAP')
     expect(upstreamCalls.landRecords).toBe(callsAfterMiss)
+  })
+
+  it('retries occupancy-by-lrid with GET when WFS POST returns 405', async () => {
+    upstreamOverrides.landRecordsPostStatus = 405
+    const req = {
+      method: 'GET',
+      headers: AUTH_REQ,
+      query: { lrid: SAMPLE_LRID },
+    }
+
+    const res = mockRes()
+    await parcelBboxHandler(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.occupancy[SAMPLE_LRID].owneraddr).toBe('123 MAIN ST')
+    expect(res.headers['X-Parcel-Wfs']).toBe('200')
+    expect(upstreamCalls.landRecords).toBeGreaterThanOrEqual(2)
+    expect(await readOccupancyMissCount('user-1')).toBe(1)
+
+    const hit = mockRes()
+    await parcelBboxHandler(req, hit)
+    expect(hit.headers['X-Parcel-Cache']).toBe('hit')
+    expect(hit.body.occupancy[SAMPLE_LRID].owneraddr).toBe('123 MAIN ST')
+  })
+
+  it('does not cache or count a failed occupancy-by-lrid upstream call', async () => {
+    upstreamOverrides.landRecordsPostStatus = 405
+    upstreamOverrides.landRecordsStatus = 405
+    const req = {
+      method: 'GET',
+      headers: AUTH_REQ,
+      query: { lrid: SAMPLE_LRID },
+    }
+
+    const failed = mockRes()
+    await parcelBboxHandler(req, failed)
+    expect(failed.statusCode).toBe(200)
+    expect(failed.body.occupancy).toEqual({})
+    expect(failed.headers['Cache-Control']).toBe('private, no-store')
+    expect(await readOccupancyMissCount('user-1')).toBe(0)
+    const callsAfterFail = upstreamCalls.landRecords
+    expect(callsAfterFail).toBeGreaterThan(0)
+
+    upstreamOverrides.landRecordsPostStatus = 200
+    upstreamOverrides.landRecordsStatus = 200
+    const retry = mockRes()
+    await parcelBboxHandler(req, retry)
+    expect(retry.body.occupancy[SAMPLE_LRID].owneraddr).toBe('123 MAIN ST')
+    expect(retry.headers['X-Parcel-Cache']).toBe('miss')
+    expect(upstreamCalls.landRecords).toBeGreaterThan(callsAfterFail)
+    expect(await readOccupancyMissCount('user-1')).toBe(1)
   })
 
   it('blocks unauthorized users from cached occupancy', async () => {
