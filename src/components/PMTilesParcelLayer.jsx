@@ -1,8 +1,10 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { mapProperties } from '@/utils/parcelPropertyMap'
-import { safeGetLayer } from '@/utils/mapLayer'
 import { resolveFeatureLrid } from '@/utils/parcelLookup'
 import { parcelTileUrl } from '@/config/mapProviders'
+import { showToast } from '@/components/ui/toast'
+import { handleParcelTileBudgetError } from '@/utils/parcelBudget'
+import { safeGetLayer } from '@/utils/mapLayer'
 import {
   PARCEL_SOURCE_MIN_ZOOM,
   PARCEL_LAYER_MIN_ZOOM,
@@ -16,66 +18,86 @@ import {
   parcelPromoteId,
   parcelPromoteIdMatches,
 } from '@/config/parcelTiles'
-import { buildLabelGeoJSON, labelGeoJSONKey, labelLridsMissingOccupancy } from '@/utils/parcelLabels'
-import {
-  fetchViewportOccupancy,
-  occupancyCacheSnapshot,
-} from '@/utils/fetchParcelOccupancy'
+import { buildLabelGeoJSON, labelGeoJSONKey } from '@/utils/parcelLabels'
 import {
   buildLeadMapGeoJSON,
   buildParcelCentroidIndex,
 } from '@/utils/leadMapFeatures'
 
 // LandRecords is a sparse pyramid. Source minzoom is 14 so empty z15 tiles can
-// keep a parent; layers themselves stay hidden until z15. maxzoom is 17 because
-// some metros only have data at that level — above it MapLibre overzooms. Empty
-// or transient-failed levels inside the range must error (API 410/503) so
+// keep a parent; layers themselves stay hidden until z15. maxzoom is 16 so the
+// map overzooms that dataset. z17+ is an older extract and must not be drawn.
+// Empty or transient-failed levels inside the range must error (API 410/503) so
 // MapLibre keeps parents — see api/tiles.js.
 //
 // Tiles may use source-layer `parcel_us` OR `parcels` (Cedar Hill is mostly the
 // latter). Paint and hit-test both.
-const OO_ICON_YES_ID = 'parcel-owner-occupied'
-const OO_ICON_NO_ID = 'parcel-absentee'
-const OO_ICON_YES_COLOR = '#22c55e'
-const OO_ICON_NO_COLOR = '#eab308'
+const OO_YES_IMAGE = 'parcel-owner-occupied'
+const OO_NO_IMAGE = 'parcel-absentee'
+const KNOWN_OCCUPANCY = ['any', ['==', ['get', '_oo'], 1], ['==', ['get', '_oo'], 0]]
 
-/** Shared layout for house-number labels with ownership home glyph (green / yellow). */
+/** Local canvas glyph. Unknown occupancy leaves the icon image empty. */
+function createHomeIconImageData(color) {
+  if (typeof document === 'undefined') return null
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.clearRect(0, 0, 64, 64)
+  ctx.lineJoin = 'round'
+  ctx.lineWidth = 6
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)'
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.moveTo(32, 8)
+  ctx.lineTo(8, 30)
+  ctx.lineTo(16, 30)
+  ctx.lineTo(16, 56)
+  ctx.lineTo(26, 56)
+  ctx.lineTo(26, 40)
+  ctx.lineTo(38, 40)
+  ctx.lineTo(38, 56)
+  ctx.lineTo(48, 56)
+  ctx.lineTo(48, 30)
+  ctx.lineTo(56, 30)
+  ctx.closePath()
+  ctx.fill()
+  ctx.stroke()
+  return ctx.getImageData(0, 0, 64, 64)
+}
+
+function ensureOwnershipIcons(map) {
+  try {
+    const yes = createHomeIconImageData('#22c55e')
+    const no = createHomeIconImageData('#eab308')
+    if (yes && !map.hasImage?.(OO_YES_IMAGE)) map.addImage(OO_YES_IMAGE, yes, { pixelRatio: 2 })
+    if (no && !map.hasImage?.(OO_NO_IMAGE)) map.addImage(OO_NO_IMAGE, no, { pixelRatio: 2 })
+  } catch { /* canvas or addImage can be missing in tests */ }
+}
+
+/** House-number labels. A glyph appears only when _oo is already known. */
 function parcelLabelLayerLayout() {
   return {
     'text-field': ['get', '_label'],
     'text-font': ['Open Sans Semibold'],
     'text-size': ['interpolate', ['linear'], ['zoom'], 17, 10, 20, 14],
-    // Right-anchor when an OO icon is shown; center when occupancy is unknown.
-    'text-anchor': [
-      'case',
-      ['==', ['get', '_oo'], -1],
-      'center',
-      'right',
-    ],
-    'text-offset': [
-      'case',
-      ['==', ['get', '_oo'], -1],
-      ['literal', [0, 0]],
-      ['literal', [-0.15, 0]],
-    ],
+    'text-anchor': ['case', KNOWN_OCCUPANCY, 'right', 'center'],
+    'text-offset': ['case', KNOWN_OCCUPANCY, ['literal', [-0.15, 0]], ['literal', [0, 0]]],
     'text-allow-overlap': false,
     'text-ignore-placement': false,
     'text-padding': 2,
+    'symbol-placement': 'point',
     'icon-image': [
       'case',
-      ['==', ['get', '_oo'], 1],
-      OO_ICON_YES_ID,
-      ['==', ['get', '_oo'], 0],
-      OO_ICON_NO_ID,
+      ['==', ['get', '_oo'], 1], OO_YES_IMAGE,
+      ['==', ['get', '_oo'], 0], OO_NO_IMAGE,
       '',
     ],
-    'icon-size': ['interpolate', ['linear'], ['zoom'], 17, 0.45, 20, 0.7],
+    'icon-size': 0.45,
     'icon-anchor': 'left',
     'icon-offset': [2, 0],
     'icon-allow-overlap': false,
-    'icon-ignore-placement': false,
-    'icon-padding': 2,
-    'symbol-placement': 'point',
   }
 }
 
@@ -84,78 +106,6 @@ function parcelLabelLayerPaint() {
     'text-color': '#ffffff',
     'text-halo-color': 'rgba(0,0,0,0.8)',
     'text-halo-width': 1.5,
-  }
-}
-
-/** Home glyph for parcel labels — green when owner-occupied, yellow when not. */
-function createHomeIconImageData(size = 64, fillColor = OO_ICON_YES_COLOR) {
-  const canvas = document.createElement('canvas')
-  canvas.width = size
-  canvas.height = size
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.clearRect(0, 0, size, size)
-
-  const pad = size * 0.12
-  const roofPeakX = size * 0.5
-  const roofPeakY = pad
-  const roofLeftX = pad
-  const roofRightX = size - pad
-  const roofBaseY = size * 0.42
-  const bodyLeft = size * 0.22
-  const bodyRight = size * 0.78
-  const bodyTop = size * 0.38
-  const bodyBottom = size * 0.88
-  const doorW = size * 0.16
-  const doorH = size * 0.28
-  const doorLeft = roofPeakX - doorW / 2
-  const doorTop = bodyBottom - doorH
-
-  // Dark halo / outline
-  ctx.fillStyle = 'rgba(0,0,0,0.55)'
-  ctx.beginPath()
-  ctx.moveTo(roofPeakX, roofPeakY - 1)
-  ctx.lineTo(roofRightX + 1, roofBaseY + 1)
-  ctx.lineTo(bodyRight + 1, roofBaseY + 1)
-  ctx.lineTo(bodyRight + 1, bodyBottom + 1)
-  ctx.lineTo(bodyLeft - 1, bodyBottom + 1)
-  ctx.lineTo(bodyLeft - 1, roofBaseY + 1)
-  ctx.lineTo(roofLeftX - 1, roofBaseY + 1)
-  ctx.closePath()
-  ctx.fill()
-
-  // Roof + body
-  ctx.fillStyle = fillColor
-  ctx.beginPath()
-  ctx.moveTo(roofPeakX, roofPeakY)
-  ctx.lineTo(roofRightX, roofBaseY)
-  ctx.lineTo(roofLeftX, roofBaseY)
-  ctx.closePath()
-  ctx.fill()
-  ctx.fillRect(bodyLeft, bodyTop, bodyRight - bodyLeft, bodyBottom - bodyTop)
-
-  // Door
-  ctx.fillStyle = 'rgba(0,0,0,0.35)'
-  ctx.fillRect(doorLeft, doorTop, doorW, doorH)
-
-  return ctx.getImageData(0, 0, size, size)
-}
-
-function ensureOwnershipIcons(map) {
-  if (!map) return
-  const icons = [
-    [OO_ICON_YES_ID, OO_ICON_YES_COLOR],
-    [OO_ICON_NO_ID, OO_ICON_NO_COLOR],
-  ]
-  for (const [id, color] of icons) {
-    if (map.hasImage?.(id)) continue
-    const imageData = createHomeIconImageData(64, color)
-    if (!imageData) continue
-    try {
-      map.addImage(id, imageData, { pixelRatio: 2 })
-    } catch {
-      /* already added or map not ready */
-    }
   }
 }
 
@@ -265,6 +215,7 @@ function removeParcelStyle(map) {
 }
 
 function addParcelPaintLayers(map, { color, opacity }) {
+  if (!map?.style) return
   for (let i = 0; i < PARCEL_SOURCE_LAYERS.length; i++) {
     const sourceLayer = PARCEL_SOURCE_LAYERS[i]
     const fillId = PARCEL_FILL_LAYERS[i]
@@ -367,6 +318,8 @@ export function PMTilesParcelLayer({
   dealCountByLead = null,
   boundaryColor = '#2563eb',
   boundaryOpacity = 80,
+  /** lrid → 1 (owner-occupied) or 0 (absentee), already known this session. */
+  occupancyByLrid = null,
   onLayerReady,
 }) {
   const onParcelClickRef = useRef(onParcelClick)
@@ -374,6 +327,8 @@ export function PMTilesParcelLayer({
   const isMultiSelectRef = useRef(isMultiSelectActive)
   isMultiSelectRef.current = isMultiSelectActive
 
+  const occupancyRef = useRef(occupancyByLrid)
+  occupancyRef.current = occupancyByLrid
   const colorRef = useRef(boundaryColor || '#2563eb')
   const opacityRef = useRef(boundaryOpacity ?? 80)
   const clickedRef = useRef(clickedParcelId)
@@ -624,11 +579,17 @@ export function PMTilesParcelLayer({
   syncLeadFeatureStatesRef.current = syncLeadFeatureStates
 
   // Re-sync lead parcel fills when the color map / leads change; also rebuild labels
-  // so house numbers / OO icons disappear under lead icons immediately.
+  // so house numbers disappear under lead icons immediately.
   useEffect(() => {
     syncLeadFeatureStates()
     refreshLabelsForLeadsRef.current?.()
   }, [leadParcelColors, leads, leadStatuses, dealCountByLead, syncLeadFeatureStates, mapReady])
+
+  // A tap can learn occupancy after labels were drawn. Refresh from the
+  // session map only — never look up neighbors to decorate house numbers.
+  useEffect(() => {
+    refreshLabelsForLeadsRef.current?.()
+  }, [occupancyByLrid])
 
   // Reconcile feature-state with selectedParcels prop. This handles external
   // selection changes (list operations, etc.) and keeps the optimistic
@@ -675,26 +636,11 @@ export function PMTilesParcelLayer({
     let lastLabelKey = ''
     let lastLabelRefreshAt = 0
     let idleLabelHandler = null
-    let occupancyAbort = null
-    let iconPadding = 2
     const LABEL_DEBOUNCE_MS = 200
     const LABEL_MIN_INTERVAL_MS = 400
 
     const tileUrl = parcelTileUrl()
     const emptyGeoJSON = { type: 'FeatureCollection', features: [] }
-
-    function relayoutLabelIcons() {
-      if (!safeGetLayer(map, LABEL_LAYER)) return
-      // MapLibre only fully re-places symbols on zoom. Nudge a layout property
-      // so home icons appear as soon as occupancy arrives, not on the next zoom.
-      iconPadding = iconPadding === 2 ? 2.001 : 2
-      try {
-        map.setLayoutProperty(LABEL_LAYER, 'icon-padding', iconPadding)
-      } catch { /* ignore */ }
-      try {
-        map.triggerRepaint()
-      } catch { /* ignore */ }
-    }
 
     function currentLeadPoints() {
       try {
@@ -713,63 +659,19 @@ export function PMTilesParcelLayer({
       }
     }
 
-    function applyLabelGeoJSON(labelSrc, features, { force = false, relayout = false } = {}) {
+    function applyLabelGeoJSON(labelSrc, features, { force = false } = {}) {
       const geo = buildLabelGeoJSON(
         features,
-        occupancyCacheSnapshot(),
         leadParcelIdsRef.current,
         currentLeadPoints(),
+        occupancyRef.current,
       )
       const key = labelGeoJSONKey(geo)
       if (!force && key === lastLabelKey) return geo
       lastLabelKey = key
       labelSrc.setData(geo)
-      if (relayout) relayoutLabelIcons()
-      else {
-        try { map.triggerRepaint() } catch { /* ignore */ }
-      }
+      try { map.triggerRepaint() } catch { /* ignore */ }
       return geo
-    }
-
-    function currentLabelFeatures() {
-      if (map.getZoom() < 17) return null
-      const labelSrc = map.getSource(LABEL_SOURCE)
-      if (!labelSrc) return null
-      return {
-        labelSrc,
-        features: map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS }),
-      }
-    }
-
-    async function enrichLabelOccupancy(features, { restart = true } = {}) {
-      const preview = buildLabelGeoJSON(
-        features,
-        occupancyCacheSnapshot(),
-        leadParcelIdsRef.current,
-        currentLeadPoints(),
-      )
-      if (!labelLridsMissingOccupancy(preview, occupancyCacheSnapshot()).length) return
-      if (!restart && occupancyAbort && !occupancyAbort.signal.aborted) return
-      occupancyAbort?.abort()
-      const controller = new AbortController()
-      occupancyAbort = controller
-      try {
-        const bounds = map.getBounds()
-        if (!bounds) return
-        await fetchViewportOccupancy({
-          west: bounds.getWest(),
-          south: bounds.getSouth(),
-          east: bounds.getEast(),
-          north: bounds.getNorth(),
-          signal: controller.signal,
-        })
-        if (cancelled || controller.signal.aborted) return
-        const live = currentLabelFeatures()
-        if (!live) return
-        applyLabelGeoJSON(live.labelSrc, live.features, { force: true, relayout: true })
-      } catch (err) {
-        if (err?.name === 'AbortError') return
-      }
     }
 
     function refreshViewportOverlays() {
@@ -784,7 +686,6 @@ export function PMTilesParcelLayer({
           const labelSrc = map.getSource(LABEL_SOURCE)
           if (!labelSrc) return
           if (zoom < 17) {
-            occupancyAbort?.abort()
             if (lastLabelKey !== 'empty') {
               labelSrc.setData(emptyGeoJSON)
               lastLabelKey = 'empty'
@@ -793,15 +694,9 @@ export function PMTilesParcelLayer({
             return
           }
           const features = map.queryRenderedFeatures({ layers: PARCEL_FILL_LAYERS })
-          if (tooSoon) {
-            // House numbers can wait; still resolve occupancy so icons paint
-            // without a zoom. Do not abort a fetch that is already in flight.
-            enrichLabelOccupancy(features, { restart: false })
-            return
-          }
+          if (tooSoon) return
           applyLabelGeoJSON(labelSrc, features, { force: true })
           lastLabelRefreshAt = now
-          enrichLabelOccupancy(features)
         } catch { /* ignore */ }
       }, LABEL_DEBOUNCE_MS)
     }
@@ -880,23 +775,22 @@ export function PMTilesParcelLayer({
       map.once('idle', ensureLayers)
     }
 
-    const registerOoIcon = () => ensureOwnershipIcons(map)
-    registerOoIcon()
-    map.on('style.load', registerOoIcon)
-    map.on('load', registerOoIcon)
-
     const onStyleData = () => {
-      const styleSrc = map.getStyle()?.sources?.[SOURCE_ID]
-      if (!styleSrc || !parcelPromoteIdMatches(styleSrc.promoteId)) {
-        layersAddedRef.current = false
-        ensureLayers()
-        return
+      if (!map?.style) return
+      try {
+        const styleSrc = map.getStyle()?.sources?.[SOURCE_ID]
+        if (!styleSrc || !parcelPromoteIdMatches(styleSrc.promoteId)) {
+          layersAddedRef.current = false
+          ensureLayers()
+          return
+        }
+        addParcelPaintLayers(map, {
+          color: colorRef.current,
+          opacity: opacityRef.current ?? 80,
+        })
+      } catch {
+        /* style was removed while switching Home and Map */
       }
-      addParcelPaintLayers(map, {
-        color: colorRef.current,
-        opacity: opacityRef.current ?? 80,
-      })
-      ensureOwnershipIcons(map)
     }
     map.on('styledata', onStyleData)
 
@@ -960,9 +854,14 @@ export function PMTilesParcelLayer({
       map.on('mouseleave', fillId, onLeave)
     }
 
+    const onMapError = (event) => {
+      const message = handleParcelTileBudgetError(event?.error)
+      if (message) showToast(message, 'info', 6000)
+    }
+    map.on('error', onMapError)
+
     return () => {
       cancelled = true
-      occupancyAbort?.abort()
       if (labelUpdateTimer) clearTimeout(labelUpdateTimer)
       refreshLabelsForLeadsRef.current = null
       map.off('moveend', scheduleLabelRefreshAfterMove)
@@ -977,8 +876,7 @@ export function PMTilesParcelLayer({
         map.off('mouseleave', fillId, onLeave)
       }
       map.off('styledata', onStyleData)
-      map.off('style.load', registerOoIcon)
-      map.off('load', registerOoIcon)
+      map.off('error', onMapError)
       try {
         removeParcelStyle(map)
       } catch { /* ignore */ }
@@ -1084,7 +982,6 @@ export function PMTilesParcelLayer({
         color: colorRef.current,
         opacity: opacityRef.current ?? 80,
       })
-      ensureOwnershipIcons(map)
       map.addSource(LABEL_SOURCE, { type: 'geojson', data: emptyGeoJSON })
       map.addLayer({
         id: LABEL_LAYER,

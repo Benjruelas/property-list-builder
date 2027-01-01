@@ -121,7 +121,7 @@ function normAddr(s) {
  * Normalize an address for situs-vs-mailing comparison: expand cardinals,
  * drop unit designators and street-type words, then alphanumeric-fold.
  */
-function normalizeAddressCore(address) {
+export function normalizeAddressCore(address) {
   if (!address) return ''
   let s = String(address).trim().toLowerCase()
   s = expandDirectionals(s)

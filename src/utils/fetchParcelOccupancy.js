@@ -1,56 +1,47 @@
 import { resolveApiUrl } from './apiBase'
 
-const occupancyByLrid = new Map()
-const MAX_CACHE = 2500
+/**
+ * Viewport occupancy lookups are off. A bbox that requests owner mailing
+ * fields bills one details lookup per returned parcel, so this never calls
+ * /api/parcel-bbox.
+ */
+export async function fetchViewportOccupancy() {
+  return { occupancy: {}, key: '', fetched: false }
+}
 
-export function getCachedOccupancy(lrid) {
+/**
+ * One occupancy lookup for a parcel the user just tapped.
+ * Never calls /api/parcel-bbox.
+ */
+export async function fetchParcelOccupancy({ lat, lng, lrid, owner, token, signal } = {}) {
   if (!lrid) return null
-  return occupancyByLrid.get(String(lrid)) || null
-}
-
-export function occupancyCacheSize() {
-  return occupancyByLrid.size
-}
-
-export function rememberOccupancyMap(occupancy = {}) {
-  for (const [lrid, value] of Object.entries(occupancy)) {
-    if (!lrid || !value || typeof value !== 'object') continue
-    occupancyByLrid.set(String(lrid), {
-      owneraddr: value.owneraddr || '',
-      homestead_exemption: value.homestead_exemption || '',
+  const params = new URLSearchParams()
+  if (Number.isFinite(lat)) params.set('lat', String(lat))
+  if (Number.isFinite(lng)) params.set('lng', String(lng))
+  params.set('lrid', String(lrid))
+  if (owner) params.set('owner', String(owner))
+  let res
+  try {
+    res = await fetch(resolveApiUrl(`/api/parcel-occupancy?${params}`), {
+      signal,
+      cache: 'no-store',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
     })
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err
+    return null
   }
-  while (occupancyByLrid.size > MAX_CACHE) {
-    const oldest = occupancyByLrid.keys().next().value
-    occupancyByLrid.delete(oldest)
+  let data = null
+  try { data = await res.json() } catch { data = null }
+  if (!res.ok || !data) return null
+  const ownerOccupied = data.ownerOccupied === 'Yes' || data.ownerOccupied === 'No'
+    ? data.ownerOccupied
+    : null
+  return {
+    ownerOccupied,
+    limitReached: data.limitReached === true,
+    cached: data.cached === true,
+    stale: data.stale === true,
+    note: typeof data.note === 'string' ? data.note : '',
   }
-}
-
-export function occupancyCacheSnapshot() {
-  return occupancyByLrid
-}
-
-export function clearOccupancyCache() {
-  occupancyByLrid.clear()
-}
-
-function roundBound(n) {
-  return Math.round(Number(n) * 1e4) / 1e4
-}
-
-/** Fetch mailing/homestead for the viewport so house-number labels can show OO icons. */
-export async function fetchViewportOccupancy({ west, south, east, north, signal }) {
-  if (![west, south, east, north].every(Number.isFinite)) return {}
-  const params = new URLSearchParams({
-    west: String(roundBound(west)),
-    south: String(roundBound(south)),
-    east: String(roundBound(east)),
-    north: String(roundBound(north)),
-  })
-  const res = await fetch(resolveApiUrl(`/api/parcel-bbox?${params}`), { signal })
-  if (!res.ok) return {}
-  const data = await res.json()
-  const occupancy = data?.occupancy && typeof data.occupancy === 'object' ? data.occupancy : {}
-  rememberOccupancyMap(occupancy)
-  return occupancy
 }

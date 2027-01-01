@@ -10,8 +10,11 @@
 
 export const PARCEL_SOURCE_MIN_ZOOM = 14
 export const PARCEL_LAYER_MIN_ZOOM = 15
-/** Some metros (e.g. Duncanville) are empty at z16 but populated at z17. */
-export const PARCEL_TILE_MAXZOOM = 17
+/**
+ * Highest zoom requested from Landstats. z17+ is a different, older dataset
+ * (offset outlines and previous owners). MapLibre overzooms the z16 tile.
+ */
+export const PARCEL_TILE_MAXZOOM = 16
 
 export const PARCEL_SOURCE_ID = 'parcels'
 export const PARCEL_SOURCE_LAYERS = ['parcel_us', 'parcels']

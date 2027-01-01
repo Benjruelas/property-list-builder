@@ -46,8 +46,8 @@ export const CARTO_LABEL_TILES = {
 
 /** Parcel vector tiles (LandRecords via R2 cache). Absolute on native. */
 export function parcelTileUrl() {
-  // `v=4`: bust SW/browser caches after transient-403 / maxzoom-17 tile handling.
-  return resolveApiUrl('/api/tiles?z={z}&x={x}&y={y}&v=4')
+  // `v=5`: bust SW/browser caches after dropping the older z17 dataset.
+  return resolveApiUrl('/api/tiles?z={z}&x={x}&y={y}&v=5')
 }
 
 const MAPBOX_TOKEN = () => import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || ''
