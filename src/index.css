@@ -5629,9 +5629,23 @@ button:has(> svg:only-child):hover:not(:disabled):not(.map-controls-stack *):not
   to   { opacity: 1; }
 }
 
-/* MapLibre attribution hidden for cleaner look */
+/* Compact OSM / OpenFreeMap / Google attribution (license requirement). */
+.maplibregl-ctrl-bottom-right {
+  bottom: calc(var(--ui-action-bar-block, 72px) + env(safe-area-inset-bottom, 0px) + 6px);
+  z-index: 2;
+}
 .maplibregl-ctrl-attrib {
-  display: none !important;
+  font-size: 10px;
+  line-height: 1.3;
+  max-width: min(72vw, 280px);
+  background: rgba(15, 23, 42, 0.62) !important;
+  color: #f8fafc;
+}
+.maplibregl-ctrl-attrib a {
+  color: #e2e8f0;
+}
+.maplibregl-ctrl-attrib.maplibregl-compact {
+  background: rgba(15, 23, 42, 0.72) !important;
 }
 
 /* App boot splash — index.html #initial-loader + portaled AppLoadingScreen */

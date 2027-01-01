@@ -60,6 +60,13 @@ export function HailStormMapMarkers({ parcel, event, address }) {
 
 const RADAR_LAYER_ID = 'hail-storm-radar-layer'
 const BASEMAP_LAYER_IDS = ['basemap-layer', 'carto-labels-layer']
+const OPENFREEMAP_SOURCE_IDS = new Set(['openmaptiles', 'ne2_shaded'])
+
+function isOpenFreeMapBasemapLayer(layer) {
+  if (!layer?.id) return false
+  if (layer.id === 'background') return true
+  return OPENFREEMAP_SOURCE_IDS.has(layer.source)
+}
 
 /**
  * Light basemap polish while storm radar is up — keep streets/terrain readable.
@@ -72,7 +79,7 @@ export function HailStormBasemapDim({ active }) {
     const map = mapRef?.getMap?.() ?? mapRef
     if (!map) return undefined
 
-    const apply = () => {
+    const applyRaster = () => {
       for (const id of BASEMAP_LAYER_IDS) {
         if (!safeGetLayer(map, id)) continue
         try {
@@ -89,6 +96,58 @@ export function HailStormBasemapDim({ active }) {
           /* layer paint not ready */
         }
       }
+    }
+
+    const originalPaint = new Map()
+    const opacityPropFor = (type) => {
+      if (type === 'raster') return 'raster-opacity'
+      if (type === 'fill') return 'fill-opacity'
+      if (type === 'line') return 'line-opacity'
+      return null
+    }
+
+    const applyVector = () => {
+      let layers = []
+      try {
+        layers = map.getStyle?.()?.layers || []
+      } catch {
+        return
+      }
+      for (const layer of layers) {
+        const prop = opacityPropFor(layer.type)
+        if (!prop || !isOpenFreeMapBasemapLayer(layer) || !safeGetLayer(map, layer.id)) continue
+        try {
+          if (!originalPaint.has(layer.id)) {
+            originalPaint.set(layer.id, map.getPaintProperty(layer.id, prop))
+          }
+          const original = originalPaint.get(layer.id)
+          if (original == null || typeof original === 'number') {
+            const base = typeof original === 'number' ? original : 1
+            map.setPaintProperty(layer.id, prop, active ? base * 0.82 : base)
+          }
+        } catch {
+          /* some layers use data-driven opacity */
+        }
+      }
+    }
+
+    const restoreVector = () => {
+      for (const [id, value] of originalPaint.entries()) {
+        if (!safeGetLayer(map, id)) continue
+        const layer = map.getStyle?.()?.layers?.find((item) => item.id === id)
+        const prop = opacityPropFor(layer?.type)
+        if (!prop) continue
+        try {
+          map.setPaintProperty(id, prop, value ?? 1)
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    const apply = () => {
+      applyRaster()
+      applyVector()
     }
 
     apply()
@@ -109,6 +168,7 @@ export function HailStormBasemapDim({ active }) {
           /* ignore */
         }
       }
+      restoreVector()
     }
   }, [mapRef, active])
 

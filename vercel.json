@@ -234,7 +234,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://apis.google.com; worker-src 'self' blob:; child-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss: blob:; font-src 'self' data: https://fonts.gstatic.com; frame-src 'self' blob: https:"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://apis.google.com; worker-src 'self' blob:; child-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss: blob:; font-src 'self' data: https://fonts.gstatic.com https://tiles.openfreemap.org https://demotiles.maplibre.org; frame-src 'self' blob: https:"
         },
         {
           "key": "Permissions-Policy",
@@ -259,7 +259,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://apis.google.com; worker-src 'self' blob:; child-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss: blob:; font-src 'self' data: https://fonts.gstatic.com; frame-src 'self' blob: https:"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://apis.google.com; worker-src 'self' blob:; child-src 'self' blob: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; style-src-elem 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss: blob:; font-src 'self' data: https://fonts.gstatic.com https://tiles.openfreemap.org https://demotiles.maplibre.org; frame-src 'self' blob: https:"
         },
         {
           "key": "Permissions-Policy",
