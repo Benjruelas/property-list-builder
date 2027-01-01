@@ -32,6 +32,12 @@ dist-ssr
 # Local agent debug logs
 .cursor/debug-*.log
 
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+
 # Large data files (hosted separately)
 *.pmtiles
 *.geojson

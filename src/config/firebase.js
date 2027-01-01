@@ -50,7 +50,10 @@ const firebaseConfig = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 }
 
-const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig)
+const e2eBuild = import.meta.env.VITE_E2E === '1'
+const app = e2eBuild
+  ? null
+  : (getApps().length ? getApps()[0] : initializeApp(firebaseConfig))
 
 /**
  * Capacitor WKWebView: getAuth()+setPersistence can leave signInWithCustomToken
@@ -68,4 +71,6 @@ function createAuth(firebaseApp) {
   return getAuth(firebaseApp)
 }
 
-export const auth = createAuth(app)
+export const auth = e2eBuild
+  ? { currentUser: null, authStateReady: async () => {} }
+  : createAuth(app)
