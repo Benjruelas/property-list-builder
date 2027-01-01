@@ -2,6 +2,7 @@ import { isDevBypassToken } from './_lib/devBypassUsers.js'
 import { getAllTeams } from './_lib/teams.js'
 import { getAllLists, mutateLists } from './_lib/listStore.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { authenticate } from './_lib/auth.js'
 import { beginIdempotent, finishIdempotent } from './_lib/idempotency.js'
 import {
@@ -390,6 +391,7 @@ export default async function handler(req, res) {
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('lists API error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }

@@ -1,11 +1,12 @@
 import { requireAuth } from './_lib/apiAuth.js'
 import {
   getAllPhotoReports,
-  saveAllPhotoReports,
+  mutatePhotoReports,
   getPhotoReportById,
   updatePhotoReportAtIndex,
   getAllReportTemplates,
 } from './_lib/reportStore.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
 import {
   canAccessLeadLinkedResource,
@@ -178,9 +179,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ error: e.message })
       }
 
-      const all = await getAllPhotoReports()
-      all.push(report)
-      await saveAllPhotoReports(all)
+      await mutatePhotoReports((current) => [...current, report])
       return res.status(201).json({ report })
     }
 
@@ -213,19 +212,19 @@ export default async function handler(req, res) {
       const { reportId } = body
       if (!reportId) return res.status(400).json({ error: 'reportId is required' })
 
-      const { report, index, all } = await getPhotoReportById(reportId)
+      const { report } = await getPhotoReportById(reportId)
       if (!report || !(await canMutateLeadLinkedResource(user, report))) {
         return res.status(404).json({ error: 'Report not found' })
       }
 
-      const next = all.filter((_, i) => i !== index)
-      await saveAllPhotoReports(next)
+      await mutatePhotoReports((current) => current.filter((row) => row.id !== reportId))
       await deleteReportInvitesForReport(report.id)
       return res.status(200).json({ message: 'Deleted' })
     }
 
     return res.status(405).json({ error: 'Method not allowed' })
   } catch (err) {
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('photo-reports error', err)
     return res.status(500).json({ error: 'Internal server error', message: err.message })
   }
