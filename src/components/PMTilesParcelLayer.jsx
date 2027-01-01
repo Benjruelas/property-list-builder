@@ -42,7 +42,8 @@ const OO_ICON_NO_COLOR = '#eab308'
 function parcelLabelLayerLayout() {
   return {
     'text-field': ['get', '_label'],
-    'text-font': ['Open Sans Semibold'],
+    // Noto Sans Bold is on both MapLibre demotiles (satellite/hybrid) and OpenFreeMap (street).
+    'text-font': ['Noto Sans Bold'],
     'text-size': ['interpolate', ['linear'], ['zoom'], 17, 10, 20, 14],
     // Right-anchor when an OO icon is shown; center when occupancy is unknown.
     'text-anchor': [

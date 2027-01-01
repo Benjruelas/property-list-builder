@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { getModalPortalContainer } from './utils/modalPortal'
-import MapGL, { Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
+import MapGL, { AttributionControl, Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { CompassOrientation } from './components/CompassOrientation'
 import { PMTilesParcelLayer } from './components/PMTilesParcelLayer'
@@ -744,10 +744,24 @@ function App() {
       if (mapReady) setMapReady(false)
     }
   }
-  const { mapStyle: basemapStyle, basemapStatus, retryBasemap } = useBasemapStyle(settings.mapStyle, {
+  const {
+    mapStyle: basemapStyle,
+    basemapStatus,
+    retryBasemap,
+    basemapProvider,
+    fallbackStreetBasemap,
+    reportBasemapError,
+  } = useBasemapStyle(settings.mapStyle, {
     onTileUrlRefresh: refreshBasemapTiles,
     enabled: showMap,
   })
+  useEffect(() => {
+    if (!showMap || basemapProvider !== 'openfreemap' || mapReady) return undefined
+    const timer = window.setTimeout(() => {
+      fallbackStreetBasemap?.()
+    }, 12_000)
+    return () => window.clearTimeout(timer)
+  }, [showMap, basemapProvider, mapReady, fallbackStreetBasemap])
   // Keep the logo splash up until the shell is painted — avoid black map → tiles → leads.
   // Desktop Home does not mount the map, so the splash must not wait on basemap tiles.
   const bootAppReady = isBootAppReady({
@@ -4710,6 +4724,7 @@ function App() {
             const status = err.status
             const url = String(err.url || err.message || '')
             if ((status === 410 || status === 503) && url.includes('/api/tiles')) return
+            reportBasemapError?.(err)
             console.error(err)
           }}
           onLoad={(evt) => {
@@ -4752,6 +4767,7 @@ function App() {
           pitchWithRotate={false}
           touchPitch={false}
         >
+          <AttributionControl compact position="bottom-left" />
           <CompassOrientation
             isActive={isCompassActive}
             mapRef={mapInstanceRef}
