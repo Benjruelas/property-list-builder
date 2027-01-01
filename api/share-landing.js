@@ -18,6 +18,14 @@ function resolveOrigin(req) {
   return req.headers.origin || 'https://knockscout.app'
 }
 
+/** Share pages include the lead name, so the CDN must not keep a revoked copy. */
+export function setShareLandingCacheHeaders(res) {
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0')
+  res.setHeader('CDN-Cache-Control', 'no-store')
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store')
+  res.setHeader('Pragma', 'no-cache')
+}
+
 function htmlPage({ title, description, imageUrl, claimUrl, canonicalUrl }) {
   const t = escapeHtml(title)
   const d = escapeHtml(description)
@@ -63,6 +71,7 @@ function htmlPage({ title, description, imageUrl, claimUrl, canonicalUrl }) {
 }
 
 export default async function handler(req, res) {
+  setShareLandingCacheHeaders(res)
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
@@ -108,7 +117,6 @@ export default async function handler(req, res) {
     const desc = description || preview?.address || 'Shared on KnockScout'
 
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
-    res.setHeader('Cache-Control', 'public, s-maxage=300, stale-while-revalidate=600')
     return res.status(200).send(htmlPage({
       title,
       description: desc,

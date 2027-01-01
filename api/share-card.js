@@ -219,6 +219,9 @@ export const config = {
 }
 
 export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0')
+  res.setHeader('CDN-Cache-Control', 'no-store')
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store')
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   if (req.method === 'OPTIONS') return res.status(200).end()
@@ -281,8 +284,10 @@ export default async function handler(req, res) {
     const out = await sharp(base).composite(composites).png({ compressionLevel: 6 }).toBuffer()
 
     res.setHeader('Content-Type', 'image/png')
-    // Short cache so layout fixes show up quickly after deploys.
-    res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300')
+    // The card draws the lead name, so a revoked /s/ link must not keep a CDN copy.
+    res.setHeader('Cache-Control', 'private, no-store, no-cache, must-revalidate, max-age=0')
+    res.setHeader('CDN-Cache-Control', 'no-store')
+    res.setHeader('Vercel-CDN-Cache-Control', 'no-store')
     return res.status(200).send(out)
   } catch (err) {
     console.error('share-card error', err)
