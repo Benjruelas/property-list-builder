@@ -5,6 +5,7 @@ import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import { viteApiDevPlugin } from './scripts/viteApiDevPlugin.js'
 import { resolveAuthDomainFromHost } from './api/_lib/resolveAuthDomain.js'
+import { firebaseBuildShouldFail, firebaseStartupMessage } from './src/config/firebaseEnv.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const devHttps = process.env.VITE_DEV_HTTPS === '1' || process.env.VITE_DEV_HTTPS === 'true'
@@ -40,6 +41,14 @@ export default defineConfig({
     include: ['src/**/*.test.{js,jsx}', 'api/**/*.test.js'],
   },
   plugins: [
+    {
+      name: 'require-firebase-env',
+      configResolved(config) {
+        if (config.command !== 'build') return
+        if (!firebaseBuildShouldFail({ env: config.env || {}, ci: process.env.CI })) return
+        throw new Error(firebaseStartupMessage(config.env || {}))
+      },
+    },
     react(),
     viteApiDevPlugin({ apiDir: path.join(__dirname, 'api') }),
     VitePWA({

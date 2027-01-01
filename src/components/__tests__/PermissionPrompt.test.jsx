@@ -10,6 +10,7 @@ vi.mock('../../utils/geolocation', () => ({ requestLocationAccess }))
 import {
   PermissionPrompt,
   hasCompletedPermissionOnboarding,
+  markPermissionOnboardingComplete,
 } from '../PermissionPrompt'
 
 describe('PermissionPrompt', () => {
@@ -28,6 +29,9 @@ describe('PermissionPrompt', () => {
     expect(hasCompletedPermissionOnboarding()).toBe(true)
     localStorage.clear()
     localStorage.setItem('location_permission_onboarding_complete', '1')
+    expect(hasCompletedPermissionOnboarding()).toBe(true)
+    localStorage.clear()
+    markPermissionOnboardingComplete()
     expect(hasCompletedPermissionOnboarding()).toBe(true)
   })
 

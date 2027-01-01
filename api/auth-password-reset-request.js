@@ -14,6 +14,10 @@ import {
   getAuthFromAddress,
 } from './_lib/authEmail.js'
 import { createHash } from 'crypto'
+import {
+  PASSWORD_RESET_AMBIGUOUS_MESSAGE,
+  passwordResetDeliveryError,
+} from './_lib/passwordResetDelivery.js'
 
 const resend = new Resend(process.env.RESEND_API_KEY)
 
@@ -67,29 +71,32 @@ export default async function handler(req, res) {
   try {
     const resetLink = await createPasswordResetLink(email)
 
-    const { error } = await resend.emails.send({
+    const { data, error } = await resend.emails.send({
       from: getAuthFromAddress(),
       to: [email],
       subject: buildPasswordResetSubject(),
       html: buildPasswordResetEmailHtml({ resetLink, recipientEmail: email }),
     })
 
-    if (error) {
-      console.error('Password reset email error:', error)
+    const deliveryError = passwordResetDeliveryError({ error, data })
+    if (deliveryError) {
+      console.error('Password reset email error:', { emailHash: emailHash(email), deliveryError })
       return res.status(500).json({ error: 'Failed to send password reset email.' })
     }
 
+    console.info('password reset accepted', { emailHash: emailHash(email), id: data.id })
     return res.status(200).json({
       success: true,
-      message: 'If an account exists for this email, a reset link has been sent.',
+      message: PASSWORD_RESET_AMBIGUOUS_MESSAGE,
     })
   } catch (err) {
     const code = err?.code || err?.errorInfo?.code || ''
 
     if (code === 'auth/user-not-found') {
+      console.info('password reset no user', { emailHash: emailHash(email) })
       return res.status(200).json({
         success: true,
-        message: 'If an account exists for this email, a reset link has been sent.',
+        message: PASSWORD_RESET_AMBIGUOUS_MESSAGE,
       })
     }
 

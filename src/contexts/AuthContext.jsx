@@ -340,8 +340,10 @@ export const AuthProvider = ({ children }) => {
   const resetPassword = async (email) => {
     try {
       const { requestPasswordResetEmail } = await import('../utils/authPasswordReset')
-      await requestPasswordResetEmail(email)
-      showToast('Password reset email sent! Check your inbox.', 'success')
+      const result = await requestPasswordResetEmail(email)
+      const message = result?.message || 'If an account exists for this email, a reset link has been sent.'
+      showToast(message, 'success')
+      return result
     } catch (error) {
       let errorMessage = 'Failed to send password reset email'
       switch (error.code) {

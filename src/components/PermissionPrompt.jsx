@@ -6,6 +6,10 @@ import { requestLocationAccess } from '../utils/geolocation'
 const ONBOARDING_KEY = 'location_permission_onboarding_complete'
 const LEGACY_KEY = 'permissions_granted'
 
+export function markPermissionOnboardingComplete() {
+  try { localStorage.setItem(ONBOARDING_KEY, '1') } catch { /* ignore */ }
+}
+
 export function hasCompletedPermissionOnboarding() {
   try {
     return localStorage.getItem(ONBOARDING_KEY) === '1' ||
@@ -53,7 +57,7 @@ export function PermissionPrompt({ onComplete }) {
     // returned to App so startup does not immediately ask for it again.
     const location = await requestLocationAccess()
 
-    try { localStorage.setItem(ONBOARDING_KEY, '1') } catch { /* ignore */ }
+    markPermissionOnboardingComplete()
     onComplete({
       orientationGranted,
       locationState: location.state,

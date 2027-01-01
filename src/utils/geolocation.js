@@ -187,8 +187,22 @@ export async function getCurrentPositionWithFallback() {
   })
 }
 
+export function isLocationWatchTimeout(error) {
+  const code = error?.code
+  if (code === 3 || code === 10 || code === 'OS-PLUG-GLOC-0010') return true
+  return /could not obtain location in time|timeout/i.test(String(error?.message || ''))
+}
+
 /** Continuous updates: prefer low accuracy on non-touch devices to avoid flaky watch on desktop. */
 export function getWatchPositionOptions() {
+  if (Capacitor.isNativePlatform()) {
+    // Omit timeout. iOS applies it to watchPosition and stops the location
+    // manager when it fires (180s), so a path records 0 points until relaunch.
+    return {
+      enableHighAccuracy: true,
+      maximumAge: 10000,
+    }
+  }
   const touch =
     typeof navigator !== 'undefined' &&
     (navigator.maxTouchPoints > 0 ||
@@ -200,23 +214,93 @@ export function getWatchPositionOptions() {
   }
 }
 
+/** Ask for foreground location without waiting on a position fix. */
+export async function ensureNativeLocationGranted() {
+  const state = await checkLocationPermission()
+  if (state === LOCATION_PERMISSION.GRANTED) return true
+  if (state !== LOCATION_PERMISSION.PROMPT) return false
+  const next = normalizeNativeLocationPermission(
+    await Geolocation.requestPermissions({ permissions: ['location', 'coarseLocation'] })
+  )
+  syncLocationAccessAttained(next)
+  return next === LOCATION_PERMISSION.GRANTED
+}
+
+/**
+ * Seed a fix, then watch. On native the watch starts without waiting for the
+ * one-shot request: that request can time out for a minute on iOS 27 while
+ * CLLocationManager is already producing the route.
+ */
+export async function startLocationUpdates({ isNative, hasFix, seed, onPosition, onError }) {
+  if (isNative) {
+    if (!hasFix && typeof seed === 'function') void seed()
+  } else if (!hasFix && typeof seed === 'function') {
+    await seed()
+  }
+  return watchLocation(onPosition, onError)
+}
+
 /**
  * Start native or browser tracking and return an idempotent cleanup callback.
  */
 export async function watchLocation(onPosition, onError) {
   if (Capacitor.isNativePlatform()) {
-    const id = await Geolocation.watchPosition(
-      getWatchPositionOptions(),
-      (position, error) => {
-        if (error) onError?.(error)
-        else if (position) onPosition(position)
-      }
-    )
+    const granted = await ensureNativeLocationGranted()
+    if (!granted) {
+      const error = Object.assign(new Error('Location permission denied'), { code: 1 })
+      onError?.(error)
+      throw error
+    }
     let cleared = false
+    let currentId = null
+    let watchGen = 0
+
+    const startWatch = async () => {
+      const gen = ++watchGen
+      const id = await Geolocation.watchPosition(
+        getWatchPositionOptions(),
+        (position, error) => {
+          if (cleared || gen !== watchGen) return
+          if (position) {
+            onPosition(position)
+            return
+          }
+          if (error && isLocationWatchTimeout(error)) {
+            void restartAfterTimeout(gen)
+            return
+          }
+          if (error) onError?.(error)
+        }
+      )
+      if (cleared || gen !== watchGen) {
+        void Geolocation.clearWatch({ id })
+        return
+      }
+      currentId = id
+    }
+
+    const restartAfterTimeout = async (fromGen) => {
+      if (cleared || fromGen !== watchGen) return
+      const previous = currentId
+      watchGen += 1
+      currentId = null
+      if (previous != null) {
+        try { await Geolocation.clearWatch({ id: previous }) } catch { /* already cleared */ }
+      }
+      if (cleared) return
+      try {
+        await startWatch()
+      } catch (error) {
+        if (!cleared) onError?.(error)
+      }
+    }
+
+    await startWatch()
     return () => {
       if (cleared) return
       cleared = true
-      void Geolocation.clearWatch({ id })
+      watchGen += 1
+      if (currentId != null) void Geolocation.clearWatch({ id: currentId })
     }
   }
 
@@ -233,5 +317,77 @@ export async function watchLocation(onPosition, onError) {
     if (cleared) return
     cleared = true
     navigator.geolocation.clearWatch(id)
+  }
+}
+
+/**
+ * One location watch that can be torn down and started again.
+ * Recording start and app resume call restart() so a watch that began
+ * before the device had a fix is not left running for the rest of the process.
+ */
+export function createLocationWatchController({
+  isNative,
+  hasFix,
+  seed,
+  onPosition,
+  onError,
+}) {
+  let generation = 0
+  let stop = null
+  let stopped = false
+  let running = false
+  let pending = false
+
+  async function startOnce() {
+    const gen = ++generation
+    const previous = stop
+    stop = null
+    try { previous?.() } catch { /* already stopped */ }
+    if (stopped || gen !== generation) return
+    const next = await startLocationUpdates({
+      isNative,
+      hasFix: Boolean(typeof hasFix === 'function' ? hasFix() : hasFix),
+      seed,
+      onPosition: (position) => {
+        if (stopped || gen !== generation) return
+        onPosition?.(position)
+      },
+      onError: (error) => {
+        if (stopped || gen !== generation) return
+        onError?.(error)
+      },
+    })
+    if (stopped || gen !== generation) {
+      try { next?.() } catch { /* ignore */ }
+      return
+    }
+    stop = next
+  }
+
+  return {
+    async restart() {
+      if (stopped) return
+      if (running) {
+        pending = true
+        return
+      }
+      running = true
+      try {
+        do {
+          pending = false
+          await startOnce()
+        } while (pending && !stopped)
+      } finally {
+        running = false
+      }
+    },
+    stop() {
+      stopped = true
+      generation += 1
+      pending = false
+      const previous = stop
+      stop = null
+      try { previous?.() } catch { /* ignore */ }
+    },
   }
 }

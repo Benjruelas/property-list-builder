@@ -34,6 +34,14 @@ describe('onboarding sequence', () => {
     })).toBe(false)
   })
 
+  it('skips the location card when permission is already granted', () => {
+    expect(shouldShowLocationOnboarding({
+      ...signedIn,
+      permissionsReady: false,
+      locationGranted: true,
+    })).toBe(false)
+  })
+
   it('keeps the location card off desktop Home and shows it on the map', () => {
     expect(shouldShowLocationOnboarding({
       ...signedIn,

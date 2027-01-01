@@ -1,0 +1,73 @@
+diff --git a/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationCallbackManager.swift b/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationCallbackManager.swift
+index bad47b0..e513941 100644
+--- a/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationCallbackManager.swift
++++ b/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationCallbackManager.swift
+@@ -58,6 +58,10 @@ final class GeolocationCallbackManager {
+     }
+ 
+     func addWatchCallback(_ watchId: String, capacitorCall call: CAPPluginCall) {
++        // Retain the callback for the life of the watch. Setting this only when a
++        // result is sent lets iOS 27 release the call before the first fix, so
++        // CLLocationManager updates never reach JavaScript.
++        call.keepAlive = true
+         capacitorBridge?.saveCall(call)
+         watchCallbacks[watchId] = call
+         let timeout = call.getInt(Constants.Arguments.timeout)
+@@ -113,11 +117,17 @@ final class GeolocationCallbackManager {
+     }
+ 
+     func sendError(_ error: GeolocationError) {
+-        createPluginResult(status: .error(error.toCodeMessagePair()))
+-
+         if case .timeout = error {
+-            watchCallbacks.keys.forEach { clearWatchCallbackIfExists($0) }
++            // A one-shot request can time out. An active watch must stay
++            // registered: iOS 27 keeps delivering CLLocationManager updates
++            // after the wait expires, and releasing the callback here records
++            // a path with 0 points.
++            if let group = allCallbackGroups.first(where: { $0.type == .location }) {
++                send(.error(error.toCodeMessagePair()), to: group)
++            }
++            return
+         }
++        createPluginResult(status: .error(error.toCodeMessagePair()))
+     }
+ }
+ 
+diff --git a/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationPlugin.swift b/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationPlugin.swift
+index c9252d5..992d6eb 100644
+--- a/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationPlugin.swift
++++ b/node_modules/@capacitor/geolocation/ios/Sources/GeolocationPlugin/GeolocationPlugin.swift
+@@ -22,6 +22,7 @@ public class GeolocationPlugin: CAPPlugin, CAPBridgedPlugin {
+     private var callbackManager: GeolocationCallbackManager?
+     private var statusInitialized = false
+     private var locationInitialized: Bool = false
++    private var didRelaxWatchAccuracy = false
+ 
+     override public func load() {
+         self.locationService = IONGLOCManagerWrapper()
+@@ -167,10 +168,22 @@ private extension GeolocationPlugin {
+ 
+         timeoutCancellable = locationService?.locationTimeoutPublisher
+             .sink(receiveValue: { [weak self] error in
++                guard let self else { return }
+                 if case .timeout = error {
+-                    self?.callbackManager?.sendError(.timeout)
++                    let watchesActive = self.callbackManager?.watchCallbacks.isEmpty == false
++                    if watchesActive && !self.didRelaxWatchAccuracy {
++                        // High accuracy can stall on iOS 27 while CLLocationManager
++                        // is already delivering a coarser route. Keep the watch and
++                        // accept that route.
++                        self.didRelaxWatchAccuracy = true
++                        self.locationService?.updateConfiguration(IONGLOCConfigurationModel(enableHighAccuracy: false))
++                        self.locationService?.startMonitoringLocation(
++                            options: IONGLOCRequestOptionsModel(timeout: self.callbackManager?.timeout)
++                        )
++                    }
++                    self.callbackManager?.sendError(.timeout)
+                 } else {
+-                    self?.callbackManager?.sendError(.positionUnavailable)
++                    self.callbackManager?.sendError(.positionUnavailable)
+                 }
+             })
+     }
