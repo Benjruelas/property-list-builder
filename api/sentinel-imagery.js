@@ -1,3 +1,4 @@
+import { sendJson } from './_lib/sendJson.js'
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3'
 import sharp from 'sharp'
 import { enforceIpRateLimit } from './_lib/rateLimit.js'
@@ -161,7 +162,7 @@ export default async function handler(req, res) {
 
   const { lat, lng, from_year, to_year } = req.query
   if (!lat || !lng) {
-    return res.status(400).json({ error: 'lat and lng required' })
+    return sendJson(res, 400, { error: 'lat and lng required' })
   }
 
   const latF = parseFloat(lat)
@@ -176,7 +177,7 @@ export default async function handler(req, res) {
     versions = await fetchWaybackVersions()
   } catch (e) {
     console.error('Wayback versions error:', e.message)
-    return res.status(502).json({ error: 'Could not fetch imagery versions' })
+    return sendJson(res, 502, { error: 'Could not fetch imagery versions' })
   }
 
   const images = []
@@ -233,5 +234,5 @@ export default async function handler(req, res) {
   }
 
   res.setHeader('Cache-Control', 'public, max-age=86400')
-  return res.status(200).json({ lat: latF, lng: lngF, images })
+  return sendJson(res, 200, { lat: latF, lng: lngF, images })
 }

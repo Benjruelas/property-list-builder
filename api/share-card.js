@@ -6,6 +6,7 @@
  * has no usable fonts on Vercel serverless, which produced tiny glyph blobs.
  */
 
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import sharp from 'sharp'
 import satori from 'satori'
 import { Resvg } from '@resvg/resvg-js'
@@ -222,18 +223,18 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const token = String(req.query?.token || '').trim()
   if (!token || token.length < 8) {
-    return res.status(404).json({ error: 'Not found' })
+    return sendJson(res, 404, { error: 'Not found' })
   }
 
   const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || 'unknown'
   const rl = await rateLimit({ key: `share-card:${ip}`, limit: 120, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many requests' })
+    return sendJson(res, 429, { error: 'Too many requests' })
   }
 
   try {
@@ -285,13 +286,14 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300')
     return res.status(200).send(out)
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('share-card error', err)
     try {
       const fallback = await sharp(fallbackBackground()).png().toBuffer()
       res.setHeader('Content-Type', 'image/png')
       return res.status(200).send(fallback)
     } catch {
-      return res.status(500).json({ error: 'Failed to render card' })
+      return sendJson(res, 500, { error: 'Failed to render card' })
     }
   }
 }

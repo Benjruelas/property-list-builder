@@ -9,6 +9,7 @@
  * Set FIREBASE_API_KEY (Firebase Web API key) for token verification.
  */
 
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { authenticate } from './_lib/auth.js'
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { withKvLock } from './_lib/kvLock.js'
@@ -70,14 +71,14 @@ export default async function handler(req, res) {
   const { user } = await authenticate(req)
 
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   try {
     if (req.method === 'GET') {
       const data = await getUserData(user.uid)
       const version = Number(data?.__version) || 0
-      return res.status(200).json({ data: stripSecretsForClient(data || {}), version })
+      return sendJson(res, 200, { data: stripSecretsForClient(data || {}), version })
     }
 
     if (req.method === 'PATCH') {
@@ -147,7 +148,7 @@ export default async function handler(req, res) {
       const result = locked !== null ? locked : await applyMerge()
 
       if (result.conflict) {
-        return res.status(409).json({
+        return sendJson(res, 409, {
           error: 'Version conflict',
           version: result.currentVersion,
           data: stripSecretsForClient(result.data),
@@ -184,15 +185,16 @@ export default async function handler(req, res) {
         }))
       }
 
-      return res.status(200).json({
+      return sendJson(res, 200, {
         data: stripSecretsForClient(result.data),
         version: result.currentVersion,
       })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('user-data API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

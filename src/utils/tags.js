@@ -12,6 +12,7 @@ export const DEFAULT_TAG_COLORS = [
 const LOCAL_TAGS_KEY = 'user_tags_local'
 
 import { getApiBase } from './apiBase'
+import { isAuthSessionSignedOut, shouldIgnoreBootLoadError } from './authSession'
 
 export function emptyTagRegistry() {
   return { leads: [], deals: [], paths: [], lists: [] }
@@ -50,13 +51,26 @@ export function saveLocalTagRegistry(registry) {
   }
 }
 
-export async function fetchTagRegistry(getToken) {
+function tagsRequestAborted(error, signal) {
+  return signal?.aborted || shouldIgnoreBootLoadError(error)
+}
+
+export async function fetchTagRegistry(getToken, { signal } = {}) {
+  if (shouldIgnoreBootLoadError()) return emptyTagRegistry()
   const token = await getToken()
-  if (!token) return loadLocalTagRegistry()
-  const res = await fetch(`${getApiBase()}/tags`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` },
-  })
+  if (isAuthSessionSignedOut() || signal?.aborted || !token) return loadLocalTagRegistry()
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/tags`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      signal,
+    })
+  } catch (error) {
+    if (tagsRequestAborted(error, signal)) return loadLocalTagRegistry()
+    throw error
+  }
+  if (signal?.aborted || res.status === 401) return loadLocalTagRegistry()
   if (!res.ok) throw new Error('Failed to fetch tags')
   const data = await res.json()
   return data.registry || emptyTagRegistry()

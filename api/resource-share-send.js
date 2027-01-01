@@ -3,6 +3,7 @@
  * Body: { type, leadId|dealId, pipelineId?, recipientEmail, subject?, message?, generateOnly? }
  */
 
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { Resend } from 'resend'
 import { requireAuth } from './_lib/apiAuth.js'
 import { rateLimit } from './_lib/rateLimit.js'
@@ -89,7 +90,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -97,7 +98,7 @@ export default async function handler(req, res) {
   const rl = await rateLimit({ key: `resource-share-send:${user.uid}`, limit: 60, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
@@ -108,13 +109,13 @@ export default async function handler(req, res) {
     const senderUid = body.senderUid
 
     if (type !== 'lead' && type !== 'deal') {
-      return res.status(400).json({ error: 'type must be lead or deal' })
+      return sendJson(res, 400, { error: 'type must be lead or deal' })
     }
     if (!generateOnly && !isValidShareEmail(recipientEmail)) {
-      return res.status(400).json({ error: 'Valid recipientEmail is required' })
+      return sendJson(res, 400, { error: 'Valid recipientEmail is required' })
     }
     if (!generateOnly && !process.env.RESEND_API_KEY) {
-      return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
+      return sendJson(res, 500, { error: 'Email service not configured. Please set RESEND_API_KEY.' })
     }
 
     let resourceId = ''
@@ -125,10 +126,10 @@ export default async function handler(req, res) {
 
     if (type === 'lead') {
       const leadId = String(body.leadId || body.id || '').trim()
-      if (!leadId) return res.status(400).json({ error: 'leadId is required' })
+      if (!leadId) return sendJson(res, 400, { error: 'leadId is required' })
       const { lead, access } = await getLeadWithAccess(user, leadId)
       // Any user with access to the lead (owner or collaborator) can send a share link.
-      if (!lead || !access) return res.status(404).json({ error: 'Lead not found' })
+      if (!lead || !access) return sendJson(res, 404, { error: 'Lead not found' })
       resourceId = lead.id
       ownerId = lead.ownerId || user.uid
       ownerEmail = (lead.ownerEmail || user.email || '').toLowerCase()
@@ -136,11 +137,11 @@ export default async function handler(req, res) {
     } else {
       const dealId = String(body.dealId || body.id || '').trim()
       const pipeId = String(body.pipelineId || '').trim() || null
-      if (!dealId) return res.status(400).json({ error: 'dealId is required' })
+      if (!dealId) return sendJson(res, 400, { error: 'dealId is required' })
       const { deal, pipeline, access } = await resolveDeal(user, dealId, pipeId)
-      if (!deal || !pipeline || !access) return res.status(404).json({ error: 'Deal not found' })
+      if (!deal || !pipeline || !access) return sendJson(res, 404, { error: 'Deal not found' })
       if (!canChangeVisibility(access)) {
-        return res.status(403).json({ error: 'Only the pipeline owner can share this deal' })
+        return sendJson(res, 403, { error: 'Only the pipeline owner can share this deal' })
       }
       resourceId = deal.id
       pipelineId = pipeline.id
@@ -161,7 +162,7 @@ export default async function handler(req, res) {
     const shareLink = buildResourceSharePublicUrl(origin, invite.token)
 
     if (generateOnly) {
-      return res.status(200).json({
+      return sendJson(res, 200, {
         shareLink,
         token: invite.token,
         expiresAt: invite.expiresAt,
@@ -171,7 +172,7 @@ export default async function handler(req, res) {
 
     const sendAs = await resolveSendAsSender({ actingUser: user, senderUid })
     if (sendAs.error) {
-      return res.status(sendAs.status || 403).json({ error: sendAs.error })
+      return sendJson(res, sendAs.status || 403, { error: sendAs.error })
     }
     const branding = sendAs.branding
     const safeMessage = String(body.message || '').slice(0, 4000)
@@ -218,10 +219,10 @@ export default async function handler(req, res) {
     })
     if (error) {
       console.error('Resend resource share error:', error)
-      return res.status(502).json({ error: 'Failed to send email', details: error.message || String(error) })
+      return sendJson(res, 502, { error: 'Failed to send email', details: error.message || String(error) })
     }
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       shareLink,
       token: invite.token,
       expiresAt: invite.expiresAt,
@@ -229,7 +230,8 @@ export default async function handler(req, res) {
       sentTo: recipientEmail,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('resource-share-send error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

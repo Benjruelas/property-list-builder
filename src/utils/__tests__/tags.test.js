@@ -1,10 +1,11 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
 import {
   buildFilterableTags,
   collectTagMetaFromEntities,
   mergeTagDefinitionLists,
   filterByTags,
   emptyTagRegistry,
+  fetchTagRegistry,
 } from '../tags.js'
 
 describe('collectTagMetaFromEntities', () => {
@@ -49,6 +50,34 @@ describe('filterByTags with shared tag ids', () => {
     ]
     const filtered = filterByTags(items, ['shared'])
     expect(filtered.map((i) => i.id)).toEqual(['1'])
+  })
+})
+
+describe('fetchTagRegistry after sign-out', () => {
+  const originalFetch = globalThis.fetch
+  const originalStorage = globalThis.localStorage
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    if (originalStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = originalStorage
+  })
+
+  it('returns the local registry on 401 and when the request is aborted', async () => {
+    globalThis.localStorage = { getItem: () => null, setItem: () => {} }
+    globalThis.fetch = async () => ({ ok: false, status: 401 })
+    await expect(fetchTagRegistry(async () => 'token')).resolves.toEqual(emptyTagRegistry())
+
+    globalThis.fetch = async () => {
+      const error = new Error('The operation was aborted')
+      error.name = 'AbortError'
+      throw error
+    }
+    const controller = new AbortController()
+    controller.abort()
+    await expect(
+      fetchTagRegistry(async () => 'token', { signal: controller.signal }),
+    ).resolves.toEqual(emptyTagRegistry())
   })
 })
 

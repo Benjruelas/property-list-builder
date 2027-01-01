@@ -8,6 +8,7 @@
  * DELETE -> delete team (admin only)
  */
 
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { authenticate } from './_lib/auth.js'
 import { normalizeEmailBranding } from './_lib/senderBranding.js'
 import {
@@ -19,9 +20,11 @@ import {
   saveAllTeams,
   loadTeamsForUser,
   lookupFirebaseUidByEmail,
+  addTeamMemberAtomic,
   DEFAULT_SEAT_LIMIT,
 } from './_lib/teams.js'
 import { isTeamAdmin, getTeamMemberRole, userHasTeamMembership } from './_lib/access.js'
+import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
 import {
   createInvite,
   findInviteById,
@@ -182,7 +185,7 @@ export default async function handler(req, res) {
   const { user, allowDevBypass, idToken } = await authenticate(req)
 
   if (!user) {
-    return res.status(401).json({ error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
+    return sendJson(res, 401, { error: 'Unauthorized. Sign in and send Authorization: Bearer <token>.' })
   }
 
   const { method, body = {} } = req
@@ -197,7 +200,7 @@ export default async function handler(req, res) {
         ? (membership.members || []).find((m) => m.uid === user.uid)
         : null
       const memberRole = membership ? getTeamMemberRole(membership, user.uid) : null
-      return res.status(200).json({
+      return sendJson(res, 200, {
         teams,
         membership: membership
           ? {
@@ -229,8 +232,8 @@ export default async function handler(req, res) {
     if (method === 'POST') {
       const { name } = body
       const trimmed = (name || '').trim()
-      if (!trimmed) return res.status(400).json({ error: 'Team name is required' })
-      if (trimmed.length > 80) return res.status(400).json({ error: 'Team name is too long' })
+      if (!trimmed) return sendJson(res, 400, { error: 'Team name is required' })
+      if (trimmed.length > 80) return sendJson(res, 400, { error: 'Team name is too long' })
 
       try {
         const { ensureTrialStarted } = await import('./_lib/billingStore.js')
@@ -240,7 +243,7 @@ export default async function handler(req, res) {
         })
         const effective = resolveEffectivePlan(billing)
         if (!planAllows(effective.plan, 'teams')) {
-          return res.status(403).json({
+          return sendJson(res, 403, {
             error: 'Teams require a Team or Business subscription. Manage your plan on knockscout.com.',
           })
         }
@@ -250,7 +253,7 @@ export default async function handler(req, res) {
 
       const all = await getAllTeams()
       if (userHasTeamMembership(all, user.uid)) {
-        return res.status(400).json({ error: 'You can only belong to one team. Leave your current team first.' })
+        return sendJson(res, 400, { error: 'You can only belong to one team. Leave your current team first.' })
       }
 
       const now = new Date().toISOString()
@@ -293,12 +296,12 @@ export default async function handler(req, res) {
       } catch (e) {
         console.warn('clearPersonalGbpIfAny failed', e.message)
       }
-      return res.status(201).json({ team: normalizeTeamForWire(newTeam, user.uid) })
+      return sendJson(res, 201, { team: normalizeTeamForWire(newTeam, user.uid) })
     }
 
     if (method === 'PATCH') {
       const { teamId, action, inviteId } = body
-      if (!action) return res.status(400).json({ error: 'action is required' })
+      if (!action) return sendJson(res, 400, { error: 'action is required' })
 
       const all = await getAllTeams()
 
@@ -307,71 +310,72 @@ export default async function handler(req, res) {
           ? await findInviteById(inviteId)
           : (await getInvitesForEmail(user.email)).find((i) => i.teamId === teamId)
         if (!inv || inv.status !== 'pending') {
-          return res.status(404).json({ error: 'Invite not found or expired' })
+          return sendJson(res, 404, { error: 'Invite not found or expired' })
         }
         if (inv.email !== (user.email || '').toLowerCase().trim()) {
-          return res.status(403).json({ error: 'This invite is for a different email' })
+          return sendJson(res, 403, { error: 'This invite is for a different email' })
         }
         if (userHasTeamMembership(all, user.uid)) {
-          return res.status(400).json({ error: 'Leave your current team before accepting a new invite' })
-        }
-        const idx = all.findIndex((t) => t.id === inv.teamId)
-        if (idx === -1) return res.status(404).json({ error: 'Team not found' })
-        const team = all[idx]
-        const seatLimit = team.seatLimit || DEFAULT_SEAT_LIMIT
-        if ((team.members || []).length >= seatLimit) {
-          return res.status(400).json({ error: `Seat limit reached (${seatLimit})` })
+          return sendJson(res, 400, { error: 'Leave your current team before accepting a new invite' })
         }
         const now = new Date().toISOString()
-        team.members = [
-          ...(team.members || []),
-          { uid: user.uid, email: user.email, role: 'member', joinedAt: now, addedBy: inv.invitedByUid },
-        ]
-        team.updatedAt = now
-        all[idx] = team
-        await saveAllTeams(all)
+        const added = await addTeamMemberAtomic(inv.teamId, {
+          uid: user.uid,
+          email: user.email,
+          role: 'member',
+          joinedAt: now,
+          addedBy: inv.invitedByUid,
+        })
+        if (!added.ok && added.code === 'not_found') {
+          return sendJson(res, 404, { error: 'Team not found' })
+        }
+        if (!added.ok) {
+          const seatLimit = added.seatLimit || DEFAULT_SEAT_LIMIT
+          return sendJson(res, 400, { error: `Seat limit reached (${seatLimit})` })
+        }
+        const team = added.team
         await updateInviteStatus(inv.id, 'accepted')
         try {
           await clearPersonalGbpIfAny(user.uid)
         } catch (e) {
           console.warn('clearPersonalGbpIfAny failed', e.message)
         }
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'decline-invite') {
         const inv = inviteId
           ? await findInviteById(inviteId)
           : (await getInvitesForEmail(user.email)).find((i) => i.teamId === teamId)
-        if (!inv) return res.status(404).json({ error: 'Invite not found' })
+        if (!inv) return sendJson(res, 404, { error: 'Invite not found' })
         if (inv.email !== (user.email || '').toLowerCase().trim()) {
-          return res.status(403).json({ error: 'Not your invite' })
+          return sendJson(res, 403, { error: 'Not your invite' })
         }
         await updateInviteStatus(inv.id, 'declined')
-        return res.status(200).json({ message: 'Invite declined' })
+        return sendJson(res, 200, { message: 'Invite declined' })
       }
 
-      if (!teamId) return res.status(400).json({ error: 'teamId is required' })
+      if (!teamId) return sendJson(res, 400, { error: 'teamId is required' })
 
       const idx = all.findIndex((t) => t.id === teamId)
-      if (idx === -1) return res.status(404).json({ error: 'Team not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Team not found' })
       const team = all[idx]
       const isAdmin = requireAdmin(team, user)
       const selfMember = (team.members || []).find((m) => m.uid === user.uid)
 
       if (action === 'rename') {
-        if (!isAdmin) return res.status(403).json({ error: 'Only admins can rename the team' })
+        if (!isAdmin) return sendJson(res, 403, { error: 'Only admins can rename the team' })
         const newName = (body.name || '').trim()
-        if (!newName) return res.status(400).json({ error: 'Name cannot be empty' })
+        if (!newName) return sendJson(res, 400, { error: 'Name cannot be empty' })
         team.name = newName
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'update-settings') {
-        if (!isAdmin) return res.status(403).json({ error: 'Only admins can update team settings' })
+        if (!isAdmin) return sendJson(res, 403, { error: 'Only admins can update team settings' })
         if (body.allowExternalSharing !== undefined) {
           team.allowExternalSharing = body.allowExternalSharing === true
         }
@@ -427,18 +431,18 @@ export default async function handler(req, res) {
             }
           }))
         }
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'update-member-features') {
-        if (!isAdmin) return res.status(403).json({ error: 'Only admins can update member features' })
+        if (!isAdmin) return sendJson(res, 403, { error: 'Only admins can update member features' })
         const targetUid = body.uid
-        if (!targetUid) return res.status(400).json({ error: 'uid is required' })
+        if (!targetUid) return sendJson(res, 400, { error: 'uid is required' })
         const targetIdx = (team.members || []).findIndex((m) => m.uid === targetUid)
-        if (targetIdx === -1) return res.status(404).json({ error: 'Member not found' })
+        if (targetIdx === -1) return sendJson(res, 404, { error: 'Member not found' })
         const target = team.members[targetIdx]
         if (isTeamAdminMember(target, team, targetUid)) {
-          return res.status(400).json({ error: 'Admins always have full access' })
+          return sendJson(res, 400, { error: 'Admins always have full access' })
         }
         team.members[targetIdx] = {
           ...target,
@@ -447,23 +451,23 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'invite-member' || action === 'add-member') {
-        if (!isAdmin) return res.status(403).json({ error: 'Only admins can invite members' })
+        if (!isAdmin) return sendJson(res, 403, { error: 'Only admins can invite members' })
         const email = (body.email || '').toLowerCase().trim()
         if (!email || !email.includes('@')) {
-          return res.status(400).json({ error: 'Valid email is required' })
+          return sendJson(res, 400, { error: 'Valid email is required' })
         }
         if ((team.members || []).some((m) => (m.email || '').toLowerCase() === email)) {
-          return res.status(400).json({ error: 'That user is already on the team' })
+          return sendJson(res, 400, { error: 'That user is already on the team' })
         }
         const resolved = await lookupFirebaseUidByEmail(email, { allowDevBypass, idToken })
         if (resolved) {
           const existingTeam = userHasTeamMembership(all, resolved.uid)
           if (existingTeam && existingTeam.id !== teamId) {
-            return res.status(400).json({ error: 'User is already on another team' })
+            return sendJson(res, 400, { error: 'User is already on another team' })
           }
         }
         const invite = await createInvite({
@@ -484,30 +488,30 @@ export default async function handler(req, res) {
           /* ignore */
         }
         const pending = await getInvitesForTeam(team.id)
-        return res.status(200).json({ invite, pendingInvites: pending, team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { invite, pendingInvites: pending, team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'promote-admin') {
-        if (!isAdmin) return res.status(403).json({ error: 'Only admins can promote members' })
+        if (!isAdmin) return sendJson(res, 403, { error: 'Only admins can promote members' })
         const targetUid = body.uid
-        if (!targetUid) return res.status(400).json({ error: 'uid is required' })
+        if (!targetUid) return sendJson(res, 400, { error: 'uid is required' })
         team.members = (team.members || []).map((m) =>
           m.uid === targetUid ? { ...m, role: 'admin' } : m
         )
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'demote-admin') {
-        if (!isAdmin) return res.status(403).json({ error: 'Only admins can demote members' })
+        if (!isAdmin) return sendJson(res, 403, { error: 'Only admins can demote members' })
         const targetUid = body.uid
         if (targetUid === team.ownerId) {
-          return res.status(400).json({ error: 'Cannot demote the team creator' })
+          return sendJson(res, 400, { error: 'Cannot demote the team creator' })
         }
         if (targetUid === user.uid) {
-          return res.status(400).json({ error: 'Cannot demote yourself' })
+          return sendJson(res, 400, { error: 'Cannot demote yourself' })
         }
         team.members = (team.members || []).map((m) =>
           m.uid === targetUid ? { ...m, role: 'member' } : m
@@ -515,21 +519,21 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'remove-member') {
         const targetUid = body.uid
-        if (!targetUid) return res.status(400).json({ error: 'uid is required' })
+        if (!targetUid) return sendJson(res, 400, { error: 'uid is required' })
         const selfRemove = targetUid === user.uid
         if (!isAdmin && !selfRemove) {
-          return res.status(403).json({ error: 'Only admins can remove other members' })
+          return sendJson(res, 403, { error: 'Only admins can remove other members' })
         }
         if (targetUid === team.ownerId) {
-          return res.status(400).json({ error: 'Cannot remove the team creator' })
+          return sendJson(res, 400, { error: 'Cannot remove the team creator' })
         }
         const removedMember = (team.members || []).find((m) => m.uid === targetUid)
-        if (!removedMember) return res.status(404).json({ error: 'Member not found' })
+        if (!removedMember) return sendJson(res, 404, { error: 'Member not found' })
         team.members = (team.members || []).filter((m) => m.uid !== targetUid)
         team.updatedAt = new Date().toISOString()
         all[idx] = team
@@ -551,16 +555,16 @@ export default async function handler(req, res) {
         } catch {
           /* ignore */
         }
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (action === 'transfer-owner') {
         if (team.ownerId !== user.uid) {
-          return res.status(403).json({ error: 'Only the team creator can transfer ownership' })
+          return sendJson(res, 403, { error: 'Only the team creator can transfer ownership' })
         }
         const toUid = body.toUid
         const target = (team.members || []).find((m) => m.uid === toUid)
-        if (!target) return res.status(404).json({ error: 'Member not found' })
+        if (!target) return sendJson(res, 404, { error: 'Member not found' })
         team.ownerId = target.uid
         team.ownerEmail = target.email
         team.members = (team.members || []).map((m) => {
@@ -570,34 +574,36 @@ export default async function handler(req, res) {
         team.updatedAt = new Date().toISOString()
         all[idx] = team
         await saveAllTeams(all)
-        return res.status(200).json({ team: normalizeTeamForWire(team, user.uid) })
+        return sendJson(res, 200, { team: normalizeTeamForWire(team, user.uid) })
       }
 
       if (!selfMember && !isAdmin) {
-        return res.status(403).json({ error: 'Not a team member' })
+        return sendJson(res, 403, { error: 'Not a team member' })
       }
-      return res.status(400).json({ error: `Unknown action: ${action}` })
+      return sendJson(res, 400, { error: `Unknown action: ${action}` })
     }
 
     if (method === 'DELETE') {
       const { teamId } = body
-      if (!teamId) return res.status(400).json({ error: 'teamId is required' })
+      if (!teamId) return sendJson(res, 400, { error: 'teamId is required' })
       const all = await getAllTeams()
       const idx = all.findIndex((t) => t.id === teamId)
-      if (idx === -1) return res.status(404).json({ error: 'Team not found' })
+      if (idx === -1) return sendJson(res, 404, { error: 'Team not found' })
       const team = all[idx]
       if (!requireAdmin(team, user)) {
-        return res.status(403).json({ error: 'Only admins can delete this team' })
+        return sendJson(res, 403, { error: 'Only admins can delete this team' })
       }
       await stripTeamIdFromAllResources(team.id)
       all.splice(idx, 1)
       await saveAllTeams(all)
-      return res.status(200).json({ message: 'Team deleted' })
+      return sendJson(res, 200, { message: 'Team deleted' })
     }
 
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
+    if (isKvLockUnavailable(err)) return respondKvLockUnavailable(res, err)
     console.error('teams API error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

@@ -4,6 +4,7 @@
  * Redirects back to the app with ?gbp=ok|select|error.
  */
 
+import { sendJson } from './_lib/sendJson.js'
 import {
   gbpConfigured,
   resolveRedirectUri,
@@ -34,7 +35,7 @@ function redirect(res, origin, params) {
 
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const origin = resolveAppOrigin(req)

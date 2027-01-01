@@ -180,6 +180,7 @@ export function CreateTaskPanel({
         }}
         pipelines={pipePickerState?.eligiblePipelines ?? []}
         currentUser={currentUser}
+        teams={teams}
         topLayer
         title="Pick a pipe for this task"
         description="Everyone the pipe is shared with will see this task."

@@ -2,6 +2,7 @@
  * Cron: scan synced user data for upcoming task deadlines and send Web Push.
  * Secured via CRON_SECRET header (Vercel cron) or Authorization Bearer.
  */
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { notifyTaskDeadline } from './_lib/pushUtils.js'
 import { assertProductionSecrets } from './_lib/productionSecrets.js'
 
@@ -131,17 +132,18 @@ export default async function handler(req, res) {
   try {
     assertProductionSecrets(['CRON_SECRET'])
   } catch (e) {
+    if (replyIfInvalidJsonBody(res, e)) return
     console.error('cron-task-reminders config error', e.message)
-    return res.status(503).json({ error: 'Cron not configured' })
+    return sendJson(res, 503, { error: 'Cron not configured' })
   }
   if (req.method !== 'GET' && req.method !== 'POST') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
   if (!isAuthorized(req)) {
-    return res.status(401).json({ error: 'Unauthorized' })
+    return sendJson(res, 401, { error: 'Unauthorized' })
   }
   if (!kvAvailable || !kv) {
-    return res.status(503).json({ error: 'KV unavailable' })
+    return sendJson(res, 503, { error: 'KV unavailable' })
   }
 
   const now = Date.now()
@@ -187,9 +189,10 @@ export default async function handler(req, res) {
       }
     }
 
-    return res.status(200).json({ ok: true, scanned, sent })
+    return sendJson(res, 200, { ok: true, scanned, sent })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('cron-task-reminders error', err)
-    return res.status(500).json({ error: err.message })
+    return sendJson(res, 500, { error: err.message })
   }
 }

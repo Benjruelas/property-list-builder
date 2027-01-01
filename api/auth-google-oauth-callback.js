@@ -9,6 +9,7 @@
  * returns and drops the OAuth code.
  */
 
+import { sendJson } from './_lib/sendJson.js'
 import {
   HANDOFF_TTL_SEC,
   exchangeGoogleAuthCode,
@@ -242,7 +243,7 @@ function sendHtml(res, status, html) {
 export default async function handler(req, res) {
   if (req.method !== 'GET') {
     res.setHeader('Allow', 'GET')
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const appOrigin = getAppOrigin()

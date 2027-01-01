@@ -5,14 +5,22 @@
 
 import { getApiBase } from './apiBase'
 import { mutateOrQueue, newTempId } from './offlineMutate'
+import { shouldIgnoreBootLoadError } from './authSession'
 
 export async function fetchLists(getToken) {
   const token = await getToken()
-  if (!token) return []
-  const res = await fetch(`${getApiBase()}/lists`, {
-    method: 'GET',
-    headers: { Authorization: `Bearer ${token}` }
-  })
+  if (!token || shouldIgnoreBootLoadError()) return []
+  let res
+  try {
+    res = await fetch(`${getApiBase()}/lists`, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` }
+    })
+  } catch (error) {
+    if (shouldIgnoreBootLoadError(error)) return []
+    throw error
+  }
+  if (shouldIgnoreBootLoadError()) return []
   if (!res.ok) throw new Error('Failed to fetch lists')
   const data = await res.json()
   return data.lists || []

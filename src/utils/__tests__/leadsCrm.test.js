@@ -488,14 +488,13 @@ describe('fetchLeads conditional GET', () => {
     vi.unstubAllGlobals()
   })
 
-  it('skips If-None-Match when allowNotModified is false', async () => {
+  it('skips X-Data-Version when allowNotModified is false', async () => {
     const { fetchLeads, resetLeadsListEtag } = await import('../leads')
     resetLeadsListEtag()
-    // Seed an etag via a successful fetch first
     fetch.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      headers: { get: (h) => (h === 'ETag' ? '"42"' : null) },
+      headers: { get: (h) => (h === 'X-Data-Version' ? '42' : null) },
       json: async () => ({ leads: [{ id: 'l1' }] }),
     })
     await fetchLeads(async () => 'tok')
@@ -509,28 +508,31 @@ describe('fetchLeads conditional GET', () => {
     await fetchLeads(async () => 'tok', { allowNotModified: false })
 
     const headers = fetch.mock.calls.at(-1)[1].headers
+    expect(headers['X-Data-Version']).toBeUndefined()
     expect(headers['If-None-Match']).toBeUndefined()
     expect(headers.Authorization).toBe('Bearer tok')
   })
 
-  it('sends If-None-Match when allowNotModified is true and etag is set', async () => {
+  it('sends X-Data-Version when allowNotModified is true and a version is set', async () => {
     const { fetchLeads, resetLeadsListEtag } = await import('../leads')
     resetLeadsListEtag()
     fetch.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      headers: { get: (h) => (h === 'ETag' ? '"99"' : null) },
+      headers: { get: (h) => (h === 'X-Data-Version' ? '99' : null) },
       json: async () => ({ leads: [{ id: 'l1' }] }),
     })
     await fetchLeads(async () => 'tok')
 
     fetch.mockResolvedValueOnce({
       ok: true,
-      status: 304,
-      headers: { get: () => null },
+      status: 200,
+      headers: { get: (h) => (h === 'X-Data-Version' ? '99' : null) },
+      json: async () => ({ notModified: true }),
     })
     const result = await fetchLeads(async () => 'tok', { allowNotModified: true })
     expect(result).toEqual({ notModified: true })
-    expect(fetch.mock.calls.at(-1)[1].headers['If-None-Match']).toBe('99')
+    expect(fetch.mock.calls.at(-1)[1].headers['X-Data-Version']).toBe('99')
+    expect(fetch.mock.calls.at(-1)[1].headers['If-None-Match']).toBeUndefined()
   })
 })

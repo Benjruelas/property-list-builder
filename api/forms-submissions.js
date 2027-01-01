@@ -1,3 +1,4 @@
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { S3Client, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3'
 import { requireAuth } from './_lib/apiAuth.js'
 import { getAllTeams } from './_lib/teams.js'
@@ -65,7 +66,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
   if (req.method !== 'GET' && req.method !== 'DELETE') {
-    return res.status(405).json({ error: 'Method not allowed' })
+    return sendJson(res, 405, { error: 'Method not allowed' })
   }
 
   const user = await requireAuth(req, res)
@@ -101,7 +102,7 @@ export default async function handler(req, res) {
       if (sub) {
         const allowed = await canDeleteFormSubmission(sub, user, ctx, templateById)
         if (!allowed) {
-          return res.status(403).json({ error: 'You do not have permission to delete this submission' })
+          return sendJson(res, 403, { error: 'You do not have permission to delete this submission' })
         }
         if (sub.pdfKey) await deleteR2Key(sub.pdfKey)
         await saveAllSubmissions(submissions.filter((s) => s.id !== sub.id))
@@ -111,7 +112,7 @@ export default async function handler(req, res) {
           const invites = await getAllInvites()
           await saveAllInvites(invites.filter((inv) => inv.id !== linkedInviteId))
         }
-        return res.status(200).json({ ok: true, id: sub.id })
+        return sendJson(res, 200, { ok: true, id: sub.id })
       }
 
       // Invite-only row (pending/viewed/sent with no submission yet).
@@ -119,7 +120,7 @@ export default async function handler(req, res) {
       if (inviteKey) {
         const invites = await getAllInvites()
         const invite = invites.find((inv) => inv.id === inviteKey)
-        if (!invite) return res.status(404).json({ error: 'Form not found' })
+        if (!invite) return sendJson(res, 404, { error: 'Form not found' })
         // Reuse submission delete rules against a synthetic record with the invite's lead/template.
         const allowed = await canDeleteFormSubmission(
           { templateId: invite.templateId, leadId: invite.leadId || null },
@@ -128,13 +129,13 @@ export default async function handler(req, res) {
           templateById,
         )
         if (!allowed) {
-          return res.status(403).json({ error: 'You do not have permission to delete this form' })
+          return sendJson(res, 403, { error: 'You do not have permission to delete this form' })
         }
         await saveAllInvites(invites.filter((inv) => inv.id !== invite.id))
-        return res.status(200).json({ ok: true, id: invite.id, kind: 'invite' })
+        return sendJson(res, 200, { ok: true, id: invite.id, kind: 'invite' })
       }
 
-      return res.status(400).json({ error: 'submissionId, pdfKey, or inviteId is required' })
+      return sendJson(res, 400, { error: 'submissionId, pdfKey, or inviteId is required' })
     }
 
     const visibleTemplateIds = new Set(
@@ -144,11 +145,11 @@ export default async function handler(req, res) {
     const pdfKey = String(req.query.pdfKey || '').trim()
     if (pdfKey) {
       if (!isWellFormedFormSubmissionPdfKey(pdfKey)) {
-        return res.status(400).json({ error: 'Invalid pdfKey' })
+        return sendJson(res, 400, { error: 'Invalid pdfKey' })
       }
       const sub = submissions.find((s) => s.pdfKey === pdfKey)
       if (!sub || !(await canViewFormSubmission(sub, user, ctx, templateById))) {
-        return res.status(403).json({ error: 'You do not have access to this submission' })
+        return sendJson(res, 403, { error: 'You do not have access to this submission' })
       }
       try {
         const r = await s3().send(new GetObjectCommand({
@@ -165,7 +166,7 @@ export default async function handler(req, res) {
         return res.status(200).send(body)
       } catch (e) {
         if (e.name === 'NoSuchKey' || e.$metadata?.httpStatusCode === 404) {
-          return res.status(404).json({ error: 'PDF not found' })
+          return sendJson(res, 404, { error: 'PDF not found' })
         }
         throw e
       }
@@ -175,9 +176,9 @@ export default async function handler(req, res) {
     if (inviteId) {
       const sub = submissions.find((s) => s.inviteId === inviteId)
       if (!sub || !(await canViewFormSubmission(sub, user, ctx, templateById))) {
-        return res.status(404).json({ error: 'Submission not found' })
+        return sendJson(res, 404, { error: 'Submission not found' })
       }
-      return res.status(200).json({
+      return sendJson(res, 200, {
         submission: {
           ...summarizeSubmission(sub),
           templateName: templateById.get(sub.templateId)?.name || 'Form',
@@ -189,9 +190,9 @@ export default async function handler(req, res) {
     if (submissionId) {
       const sub = submissions.find((s) => s.id === submissionId)
       if (!sub || !(await canViewFormSubmission(sub, user, ctx, templateById))) {
-        return res.status(404).json({ error: 'Submission not found' })
+        return sendJson(res, 404, { error: 'Submission not found' })
       }
-      return res.status(200).json({
+      return sendJson(res, 200, {
         submission: {
           ...summarizeSubmission(sub),
           templateName: templateById.get(sub.templateId)?.name || 'Form',
@@ -201,10 +202,10 @@ export default async function handler(req, res) {
 
     const templateId = String(req.query.templateId || '').trim()
     if (!templateId) {
-      return res.status(400).json({ error: 'templateId, submissionId, or pdfKey is required' })
+      return sendJson(res, 400, { error: 'templateId, submissionId, or pdfKey is required' })
     }
     if (!visibleTemplateIds.has(templateId)) {
-      return res.status(403).json({ error: 'You do not have access to this template' })
+      return sendJson(res, 403, { error: 'You do not have access to this template' })
     }
 
     const items = submissions
@@ -212,12 +213,13 @@ export default async function handler(req, res) {
       .map(summarizeSubmission)
       .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')))
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       submissions: items,
       templateName: templateById.get(templateId)?.name || 'Form',
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('forms-submissions error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

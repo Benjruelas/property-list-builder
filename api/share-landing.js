@@ -2,6 +2,7 @@
  * GET /api/share-landing?token=… — OG HTML for /s/{token} crawlers + browser redirect.
  */
 
+import { sendJson } from './_lib/sendJson.js'
 import { rateLimit } from './_lib/rateLimit.js'
 import { resolveSharePreview } from './_lib/resourceShareResolve.js'
 import {
@@ -67,7 +68,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const token = String(req.query?.token || '').trim()
   if (!token || token.length < 8) {

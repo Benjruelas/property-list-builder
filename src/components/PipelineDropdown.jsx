@@ -1,5 +1,5 @@
 import { InlineDropdown } from './InlineDropdown'
-import { normalizePipelineList } from '@/utils/pipelines'
+import { normalizePipelineList, pipelinePickerLabel } from '@/utils/pipelines'
 
 /**
  * Inline pipeline picker — expands below trigger (no native select; safe inside transformed dialogs).
@@ -13,10 +13,13 @@ export function PipelineDropdown({
   showLabel = true,
   label = 'Pipeline',
   className,
+  teams = [],
+  currentUser = null,
 }) {
-  const options = normalizePipelineList(pipelines).map((p) => ({
+  const list = normalizePipelineList(pipelines)
+  const options = list.map((p) => ({
     id: p.id,
-    label: p.title || 'Pipeline',
+    label: pipelinePickerLabel(p, { pipelines: list, teams, currentUser }),
   }))
 
   return (

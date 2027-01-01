@@ -1,3 +1,4 @@
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { Resend } from 'resend'
 import { requireAuth } from './_lib/apiAuth.js'
 import {
@@ -56,7 +57,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -64,22 +65,22 @@ export default async function handler(req, res) {
   const rl = await rateLimit({ key: `quotes-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
     const { quoteId, recipientEmail, subject, message, recipientPhone, generateOnly, senderUid, token: preferToken } = body
-    if (!quoteId) return res.status(400).json({ error: 'quoteId is required' })
+    if (!quoteId) return sendJson(res, 400, { error: 'quoteId is required' })
 
     const { quote, index, all } = await getQuoteById(quoteId)
     if (!quote || !(await canMutateLeadLinkedResource(user, quote))) {
-      return res.status(404).json({ error: 'Quote not found' })
+      return sendJson(res, 404, { error: 'Quote not found' })
     }
 
     const sendAs = await resolveSendAsSender({ actingUser: user, senderUid })
     if (sendAs.error) {
-      return res.status(sendAs.status || 403).json({ error: sendAs.error })
+      return sendJson(res, sendAs.status || 403, { error: sendAs.error })
     }
     const branding = sendAs.branding
     const senderSnapshot = {
@@ -92,7 +93,7 @@ export default async function handler(req, res) {
     // Link/preview minting (View as client, copy link) sends generateOnly without an email.
     const linkOnlyMode = generateOnly === true || generateOnly === 'true' || generateOnly === 1
     if (!linkOnlyMode && !isValidEmail(trimmedRecipient)) {
-      return res.status(400).json({ error: 'Valid recipientEmail is required' })
+      return sendJson(res, 400, { error: 'Valid recipientEmail is required' })
     }
 
     const now = new Date()
@@ -117,7 +118,7 @@ export default async function handler(req, res) {
       if (quote.publicToken !== token) {
         await updateQuoteAtIndex(all, index, updatedQuote)
       }
-      return res.status(200).json({
+      return sendJson(res, 200, {
         inviteId: reusable.id,
         expiresAt: null,
         recipientEmail: reusable.recipientEmail || '',
@@ -130,7 +131,7 @@ export default async function handler(req, res) {
     }
 
     if (!linkOnlyMode && !process.env.RESEND_API_KEY) {
-      return res.status(500).json({ error: 'Email service not configured. Please set RESEND_API_KEY.' })
+      return sendJson(res, 500, { error: 'Email service not configured. Please set RESEND_API_KEY.' })
     }
 
     const token = reusable?.token || generateToken()
@@ -195,7 +196,7 @@ export default async function handler(req, res) {
     await updateQuoteAtIndex(all, index, updatedQuote)
 
     if (linkOnlyMode) {
-      return res.status(200).json({
+      return sendJson(res, 200, {
         inviteId: invite.id,
         expiresAt: null,
         recipientEmail: trimmedRecipient,
@@ -236,7 +237,7 @@ export default async function handler(req, res) {
 
     if (error) {
       console.error('Resend quote error:', error)
-      return res.status(500).json({ error: 'Failed to send quote email', message: error.message })
+      return sendJson(res, 500, { error: 'Failed to send quote email', message: error.message })
     }
 
     try {
@@ -252,7 +253,7 @@ export default async function handler(req, res) {
       /* ignore */
     }
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       inviteId: invite.id,
       expiresAt: null,
       recipientEmail: trimmedRecipient,
@@ -263,7 +264,8 @@ export default async function handler(req, res) {
       quote: updatedQuote,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('quotes-send error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }

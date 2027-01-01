@@ -3,6 +3,7 @@
  * Callers should map this to 503 + Retry-After (never perform unlocked writes).
  */
 
+import { sendJson } from './sendJson.js'
 export class KvLockUnavailableError extends Error {
   constructor(lockKey, { retryAfterSec = 2 } = {}) {
     super(`KV lock unavailable: ${lockKey}`)
@@ -20,5 +21,5 @@ export function isKvLockUnavailable(err) {
 export function respondKvLockUnavailable(res, err) {
   const retry = err?.retryAfterSec ?? 2
   res.setHeader('Retry-After', String(retry))
-  return res.status(503).json({ error: 'Resource busy, retry shortly', code: 'lock_unavailable' })
+  return sendJson(res, 503, { error: 'Resource busy, retry shortly', code: 'lock_unavailable' })
 }

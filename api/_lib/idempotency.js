@@ -3,11 +3,8 @@
  */
 
 import { createHash } from 'crypto'
+import { sendJson } from './sendJson.js'
 import { kv, kvAvailable } from './kvBootstrap.js'
-
-function sendJson(res, status, body) {
-  return res.status(status).json(body)
-}
 
 /** Replay blobs larger than this are stored as a summary, not the full body. */
 export const MAX_IDEMPOTENT_BYTES = 8192

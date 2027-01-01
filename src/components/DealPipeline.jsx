@@ -23,7 +23,7 @@ import { showToast } from './ui/toast'
 import { showConfirm } from './ui/confirm-dialog'
 import { DealDetails } from './DealDetails'
 import { LeadDetails } from './LeadDetails'
-import { canCollaborateOnPipeline, pipelinesUserCanWorkIn } from '@/utils/pipelines'
+import { canCollaborateOnPipeline, pipelinePickerLabel, pipelinesUserCanWorkIn } from '@/utils/pipelines'
 import { CreatePipelineDialog } from './CreatePipelineDialog'
 import { updateLead, toLeadPatchBody, isLeadPhotosOnlyPatch, isLeadStatusOnlyPatch, mergeLeadDetail, mergeLeadDetailFromPhotoApi, upsertLeadInLocalStore } from '@/utils/leads'
 import { LeadSharingIcon, TeamSharedIcon } from './ResourceSharePicker'
@@ -1218,7 +1218,7 @@ export function DealPipeline({
                   <span className="w-4 flex-shrink-0 inline-block" aria-hidden />
                 )}
                 <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                  <span className="truncate font-medium text-left">{p.title?.trim() || 'Pipes'}</span>
+                  <span className="truncate font-medium text-left">{pipelinePickerLabel(p, { pipelines: switcherPipelines, teams, currentUser })}</span>
                   <LeadSharingIcon resource={p} collaboratorHint={p.ownerId !== currentUser?.uid} />
                 </div>
               </button>

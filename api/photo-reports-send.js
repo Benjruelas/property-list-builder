@@ -1,3 +1,4 @@
+import { sendJson, replyIfInvalidJsonBody } from './_lib/sendJson.js'
 import { Resend } from 'resend'
 import { requireAuth } from './_lib/apiAuth.js'
 import {
@@ -77,7 +78,7 @@ export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' })
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -85,7 +86,7 @@ export default async function handler(req, res) {
   const rl = await rateLimit({ key: `reports-send:${user.uid}`, limit: 100, windowSec: 3600 })
   if (!rl.allowed) {
     res.setHeader('Retry-After', String(rl.retryAfter))
-    return res.status(429).json({ error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
+    return sendJson(res, 429, { error: 'Too many sends. Please try again later.', retryAfter: rl.retryAfter })
   }
 
   try {
@@ -101,16 +102,16 @@ export default async function handler(req, res) {
       token: preferToken,
       senderUid,
     } = body
-    if (!reportId) return res.status(400).json({ error: 'reportId is required' })
+    if (!reportId) return sendJson(res, 400, { error: 'reportId is required' })
 
     const { report, index, all } = await getPhotoReportById(reportId)
     if (!report || !(await canAccessLeadLinkedResource(user, report))) {
-      return res.status(404).json({ error: 'Report not found' })
+      return sendJson(res, 404, { error: 'Report not found' })
     }
 
     const sendAs = await resolveSendAsSender({ actingUser: user, senderUid })
     if (sendAs.error) {
-      return res.status(sendAs.status || 403).json({ error: sendAs.error })
+      return sendJson(res, sendAs.status || 403, { error: sendAs.error })
     }
     const branding = sendAs.branding
     const senderSnapshot = {
@@ -121,7 +122,7 @@ export default async function handler(req, res) {
 
     const trimmedRecipient = String(recipientEmail || '').trim().toLowerCase()
     if (!generateOnly && !isValidReportEmail(trimmedRecipient)) {
-      return res.status(400).json({ error: 'Valid recipientEmail is required' })
+      return sendJson(res, 400, { error: 'Valid recipientEmail is required' })
     }
 
     const now = new Date()
@@ -159,7 +160,7 @@ export default async function handler(req, res) {
       } catch (pdfErr) {
         console.warn('report pdf pre-generate failed', pdfErr?.message || pdfErr)
       }
-      return res.status(200).json({
+      return sendJson(res, 200, {
         report: reportOut,
         publicUrl,
         token,
@@ -244,7 +245,7 @@ export default async function handler(req, res) {
     }
 
     if (generateOnly) {
-      return res.status(200).json({
+      return sendJson(res, 200, {
         report: reportForPdf,
         publicUrl,
         token,
@@ -254,7 +255,7 @@ export default async function handler(req, res) {
     }
 
     if (!process.env.RESEND_API_KEY) {
-      return res.status(500).json({ error: 'Email service not configured' })
+      return sendJson(res, 500, { error: 'Email service not configured' })
     }
 
     const senderLabel = branding.senderName
@@ -295,7 +296,7 @@ export default async function handler(req, res) {
       headers: { 'X-Entity-Ref-ID': invite.id },
     })
 
-    return res.status(200).json({
+    return sendJson(res, 200, {
       report: reportForPdf,
       publicUrl,
       token,
@@ -305,7 +306,8 @@ export default async function handler(req, res) {
       expiresAt: invite.expiresAt,
     })
   } catch (err) {
+    if (replyIfInvalidJsonBody(res, err)) return
     console.error('photo-reports-send error', err)
-    return res.status(500).json({ error: 'Internal server error', message: err.message })
+    return sendJson(res, 500, { error: 'Internal server error', message: err.message })
   }
 }
