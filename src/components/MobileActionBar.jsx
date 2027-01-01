@@ -98,6 +98,7 @@ export function MobileActionBar({
   currentUser,
   onLogin,
   activityUnreadCount = 0,
+  hiddenFeatureIds = [],
 }) {
   const elevateBar = useDesktopActionBarElevated()
   const { barIds, overflowPrimaryIds, isDesktop } = useActionBarLayout()
@@ -161,6 +162,8 @@ export function MobileActionBar({
   }
 
   const computedActiveId = showMenu && barIds.includes('menu') ? 'menu' : activeId
+  const hidden = new Set(hiddenFeatureIds)
+  const visibleBarIds = barIds.filter((id) => id === 'menu' || !hidden.has(id))
 
   const chrome = (
     <>
@@ -187,16 +190,17 @@ export function MobileActionBar({
         currentUser={currentUser}
         onLogin={onLogin}
         activityUnreadCount={activityUnreadCount}
+        hiddenFeatureIds={hiddenFeatureIds}
         anchor={menuAnchor}
       />
       <nav
         className={cn('mobile-action-bar', elevateBar && 'mobile-action-bar--elevated')}
         role="navigation"
         aria-label="Primary actions"
-        data-action-bar-count={barIds.length}
+        data-action-bar-count={visibleBarIds.length}
       >
         <div className="mobile-action-bar-inner">
-          {barIds.map((id) => {
+          {visibleBarIds.map((id) => {
             const resolvedId = id === 'settings' && !currentUser ? 'login' : id
             const def = ITEM_DEFS[resolvedId]
             if (!def) return null

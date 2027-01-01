@@ -11,6 +11,7 @@ import {
 } from './_lib/resourceContext.js'
 import { getAllOutreachTemplates, mutateOutreachTemplates } from './_lib/outreachTemplateStore.js'
 import { isKvLockUnavailable, respondKvLockUnavailable } from './_lib/kvLockErrors.js'
+import { denyMemberFeature } from './_lib/memberFeatureGate.js'
 
 function normalizeChannel(v) {
   return v === 'text' ? 'text' : 'email'
@@ -45,6 +46,7 @@ export default async function handler(req, res) {
 
   const user = await requireAuth(req, res)
   if (!user) return
+  if (await denyMemberFeature(user, res, 'outreach')) return
 
   const { method, body = {} } = req
 

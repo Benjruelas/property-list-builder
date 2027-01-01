@@ -96,7 +96,7 @@ import { buildPathColorMap } from './utils/pathColors'
 import { shareTemplate as shareTemplateApi, shareTemplateWithTeams as shareTemplateWithTeamsApi } from './utils/forms'
 import { fetchTeamContext } from './utils/teams'
 import { getAllTeamMembers } from './utils/teamTaskUtils'
-import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEAM_FEATURE_ACCESS_DENIED_MESSAGE, featureIdForFeedNav } from './utils/teamFeatures'
+import { resolveTeamMemberFeatures, canAccessTeamFeature, canSeeDealAmounts, TEAM_FEATURE_ACCESS_DENIED_MESSAGE, featureIdForFeedNav, hiddenMenuFeatureIds } from './utils/teamFeatures'
 import { useBilling } from './hooks/useBilling'
 import { DesktopHome } from './components/home/DesktopHome'
 import { DesktopShell } from './components/home/DesktopShell'
@@ -4975,6 +4975,7 @@ function App() {
           activityUnreadCount={notificationInbox.unreadCount}
           selectedListIds={selectedListIds}
           isPathTrackingActive={isPathTrackingActive}
+          hiddenFeatureIds={hiddenMenuFeatureIds(teamMembership, teamMemberFeatures)}
         />
       )}
 

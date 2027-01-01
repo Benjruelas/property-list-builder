@@ -57,5 +57,7 @@ describe('resourceSharePreview', () => {
     expect(preview.address).toBe('9 Oak Ave')
     expect(previewDescription(preview)).toContain('Roof replacement')
     expect(previewDescription(preview)).toContain('9 Oak Ave')
+    expect(previewDescription(preview)).not.toContain('555')
+    expect(previewDescription(preview)).not.toContain('ben@example.com')
   })
 })

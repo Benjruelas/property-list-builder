@@ -126,6 +126,7 @@ export default async function handler(req, res) {
           return res.status(400).json({ error: e.message })
         }
       }
+      if (!newPath.teamId && ctx.team?.id) newPath.teamId = ctx.team.id
 
       await mutatePaths((current) => [...current, newPath])
 

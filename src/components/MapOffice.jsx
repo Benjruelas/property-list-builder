@@ -57,6 +57,7 @@ export function MapOffice({
   activityUnreadCount = 0,
   selectedListIds = [],
   isPathTrackingActive = false,
+  hiddenFeatureIds = [],
 }) {
   const sheetOpen = open && !faded
 
@@ -111,7 +112,7 @@ export function MapOffice({
           </div>
 
           <div className="map-office-grid" role="navigation" aria-label="Office actions">
-            {OFFICE_ACTIONS.map(({ id, label, Icon, tour, prefetch }) => {
+            {OFFICE_ACTIONS.filter((item) => item.id === 'settings' || !hiddenFeatureIds.includes(item.id)).map(({ id, label, Icon, tour, prefetch }) => {
               const resolvedLabel = id === 'settings' && !currentUser ? 'Sign In' : label
               const ResolvedIcon = id === 'settings' && !currentUser ? User : Icon
               return (

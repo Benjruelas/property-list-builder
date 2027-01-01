@@ -1,6 +1,7 @@
 /**
  * POST — mint or reuse an external Lead/Deal share link (/s/{token}).
  * Body: { type: 'lead'|'deal', leadId?, dealId?, pipelineId? }
+ * DELETE or POST { action: 'revoke', token } — revoke a share link.
  */
 
 import { requireAuth } from './_lib/apiAuth.js'
@@ -10,11 +11,12 @@ import {
   saveAllResourceShareInvites,
   generateResourceShareToken,
   findActiveResourceShareInvite,
+  revokeResourceShareInvites,
   RESOURCE_SHARE_INVITE_EXPIRY_DAYS,
 } from './_lib/resourceShareInvites.js'
 import { buildResourceSharePublicUrl } from './_lib/publicLinks.js'
 import { getLeadWithAccess } from './_lib/leadAccess.js'
-import { canChangeVisibility, getResourceAccess, buildAccessContext } from './_lib/resourceContext.js'
+import { canChangeVisibility, getResourceAccess, buildAccessContext, externalShareLinkBlock } from './_lib/resourceContext.js'
 import { getAllTeams } from './_lib/teams.js'
 import { findPipelineById } from './_lib/pipelineRepo.js'
 import { getAllPipelines } from './_lib/pipelineStoreFull.js'
@@ -46,10 +48,12 @@ async function resolveDeal(user, dealId, pipelineId) {
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Methods', 'POST, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
   if (req.method === 'OPTIONS') return res.status(200).end()
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
+  if (req.method !== 'POST' && req.method !== 'DELETE') {
+    return res.status(405).json({ error: 'Method not allowed' })
+  }
 
   const user = await requireAuth(req, res)
   if (!user) return
@@ -62,6 +66,14 @@ export default async function handler(req, res) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {})
+    if (req.method === 'DELETE' || body.action === 'revoke') {
+      const token = String(body.token || '').trim()
+      if (!token) return res.status(400).json({ error: 'token is required' })
+      const result = await revokeResourceShareInvites({ token, ownerId: user.uid })
+      if (!result.found) return res.status(404).json({ error: 'Share link not found' })
+      return res.status(200).json({ revoked: true })
+    }
+
     const type = String(body.type || '').trim()
     if (type !== 'lead' && type !== 'deal') {
       return res.status(400).json({ error: 'type must be lead or deal' })
@@ -71,6 +83,7 @@ export default async function handler(req, res) {
     let pipelineId = null
     let ownerId = user.uid
     let ownerEmail = (user.email || '').toLowerCase()
+    let shareResource = null
 
     if (type === 'lead') {
       const leadId = String(body.leadId || body.id || '').trim()
@@ -81,6 +94,7 @@ export default async function handler(req, res) {
       resourceId = lead.id
       ownerId = lead.ownerId || user.uid
       ownerEmail = (lead.ownerEmail || user.email || '').toLowerCase()
+      shareResource = lead
     } else {
       const dealId = String(body.dealId || body.id || '').trim()
       const pipeId = String(body.pipelineId || '').trim() || null
@@ -95,7 +109,11 @@ export default async function handler(req, res) {
       pipelineId = pipeline.id
       ownerId = pipeline.ownerId || user.uid
       ownerEmail = (pipeline.ownerEmail || user.email || '').toLowerCase()
+      shareResource = pipeline
     }
+
+    const shareBlock = externalShareLinkBlock(await getAllTeams(), user, shareResource)
+    if (shareBlock) return res.status(403).json({ error: shareBlock })
 
     const origin = resolveOrigin(req)
     const allInvites = await getAllResourceShareInvites()

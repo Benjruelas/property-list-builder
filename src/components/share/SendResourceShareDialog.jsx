@@ -14,6 +14,7 @@ import { showToast } from '../ui/toast'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   createResourceShareLink,
+  revokeResourceShareLink,
   sendResourceShareEmail,
 } from '@/utils/resourceShare'
 import { displayLeadName, formatLeadAddress } from '@/utils/leads'
@@ -51,6 +52,7 @@ export function SendResourceShareDialog({
   const [sending, setSending] = useState(false)
   const [linkBusy, setLinkBusy] = useState(false)
   const [lastLink, setLastLink] = useState('')
+  const [lastToken, setLastToken] = useState('')
   const [sentTo, setSentTo] = useState('')
 
   const resourceLabel = type === 'deal'
@@ -68,6 +70,7 @@ export function SendResourceShareDialog({
     setSending(false)
     setLinkBusy(false)
     setLastLink('')
+    setLastToken('')
     setSentTo('')
     onClose?.()
   }, [onClose])
@@ -93,6 +96,7 @@ export function SendResourceShareDialog({
       })
       const link = res.shareLink || ''
       setLastLink(link)
+      setLastToken(res.token || '')
       return link
     } finally {
       setLinkBusy(false)
@@ -117,6 +121,7 @@ export function SendResourceShareDialog({
         message,
       })
       setLastLink(res.shareLink || '')
+      setLastToken(res.token || '')
       setSentTo(trimmed)
       showToast(`Share sent to ${trimmed}`, 'success')
     } catch (e) {
@@ -153,6 +158,21 @@ export function SendResourceShareDialog({
       showToast(e.message || 'Could not copy link', 'error')
     } finally {
       setSending(false)
+    }
+  }
+
+  const handleRevoke = async () => {
+    if (!lastToken) return
+    setLinkBusy(true)
+    try {
+      await revokeResourceShareLink(getToken, lastToken)
+      setLastLink('')
+      setLastToken('')
+      showToast('Share link revoked', 'success')
+    } catch (e) {
+      showToast(e.message || 'Could not revoke link', 'error')
+    } finally {
+      setLinkBusy(false)
     }
   }
 
@@ -194,6 +214,17 @@ export function SendResourceShareDialog({
                 {linkBusy ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Copy className="h-4 w-4 mr-2" />}
                 Copy link
               </Button>
+              {lastToken ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="send-form-btn w-full min-h-[44px]"
+                  onClick={handleRevoke}
+                  disabled={busy}
+                >
+                  Revoke link
+                </Button>
+              ) : null}
             </div>
             <DialogFooter
               className="px-6 pt-3 pb-6 border-t border-white/10 flex-shrink-0"
@@ -284,6 +315,17 @@ export function SendResourceShareDialog({
                 {linkBusy ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : <Copy className="h-4 w-4 mr-2" />}
                 Copy link
               </Button>
+              {lastToken ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="send-form-btn w-full min-h-[44px]"
+                  onClick={handleRevoke}
+                  disabled={busy}
+                >
+                  Revoke link
+                </Button>
+              ) : null}
             </div>
 
             <DialogFooter
