@@ -8,7 +8,7 @@ import { getAllTasks, saveAllTasks } from './_lib/taskStore.js'
 import { getAllTeams, fullTeamsIndex } from './_lib/teams.js'
 import { userHasTeamMembership } from './_lib/access.js'
 import { logTeamActivity, actorLabel, dealActivityLabel } from './_lib/activityLog.js'
-import { taskVisibleToUser, canManageTask, canDeleteTask, sharedViewerMayPatch } from './_lib/taskAccess.js'
+import { taskVisibleToUser, canManageTask, canDeleteTask, sharedViewerMayPatch, activityTeamIds } from './_lib/taskAccess.js'
 import { paginateArray } from './_lib/pagination.js'
 import { getAllLeads } from './_lib/leadStore.js'
 import { getAllPipelines } from './_lib/pipelineStoreFull.js'
@@ -110,10 +110,11 @@ export default async function handler(req, res) {
       all.push(task)
       await saveAllTasks(all)
 
-      if (membership) {
+      const createdTeamIds = activityTeamIds(membership)
+      if (createdTeamIds) {
         const label = actorLabel(user)
         await logTeamActivity({
-          teamIds: [membership.id],
+          teamIds: createdTeamIds,
           actor: user,
           type: 'task.created',
           summary: `${label} created task "${title}"`,
@@ -191,9 +192,10 @@ export default async function handler(req, res) {
       all[idx] = task
       await saveAllTasks(all)
 
-      if (body.completed === true) {
+      const completedTeamIds = activityTeamIds(membership)
+      if (body.completed === true && completedTeamIds) {
         await logTeamActivity({
-          teamIds: [membership.id],
+          teamIds: completedTeamIds,
           actor: user,
           type: 'task.completed',
           summary: `${actorLabel(user)} completed task "${task.title}"`,

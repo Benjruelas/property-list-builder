@@ -164,6 +164,43 @@ export default async function handler(req, res) {
         createdAt: now,
         updatedAt: now
       }
+      const allTeams = await getAllTeams()
+      const ctx = buildAccessContext(allTeams, user)
+      if (body.teamShares !== undefined) {
+        const unique = [...new Set((Array.isArray(body.teamShares) ? body.teamShares : []).filter(Boolean))]
+        for (const tid of unique) {
+          const team = ctx.teamsIndex[tid]
+          if (!team) return res.status(400).json({ error: `Team not found: ${tid}` })
+          const isMember =
+            team.ownerId === user.uid ||
+            (Array.isArray(team.members) && team.members.some((m) => m.uid === user.uid))
+          if (!isMember) {
+            return res.status(403).json({ error: 'You must be a member of each team you share with' })
+          }
+        }
+        newTemplate.teamShares = unique
+      }
+      if (body.visibility !== undefined || body.sharedMemberUids !== undefined || body.teamShares !== undefined) {
+        try {
+          const patched = applyResourceVisibilityPatch(newTemplate, body, ctx)
+          newTemplate.visibility = patched.visibility
+          newTemplate.teamId = patched.teamId
+          newTemplate.sharedMemberUids = patched.sharedMemberUids
+          if (patched.teamShares?.length) newTemplate.teamShares = patched.teamShares
+        } catch (e) {
+          return res.status(400).json({ error: e.message })
+        }
+      }
+      if (newTemplate.isTeamLibrary) {
+        if (!isTeamAdmin(ctx.team, user.uid)) {
+          return res.status(403).json({ error: 'Only team admins can publish to team library' })
+        }
+        if (ctx.team?.id) {
+          newTemplate.visibility = 'team'
+          newTemplate.teamId = ctx.team.id
+          if (!newTemplate.teamShares?.length) newTemplate.teamShares = [ctx.team.id]
+        }
+      }
       const all = await getAllFormTemplates()
       all.push(newTemplate)
       await saveAllFormTemplates(all)

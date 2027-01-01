@@ -27,13 +27,30 @@ export async function fetchTemplates(getToken) {
   return data.templates || []
 }
 
-export async function createTemplate(getToken, { name, fields = [], originalPdfKey = null, originalPdfUrl = null, pageCount = 0 }) {
+export async function createTemplate(getToken, {
+  name,
+  fields = [],
+  originalPdfKey = null,
+  originalPdfUrl = null,
+  pageCount = 0,
+  visibility,
+  teamId,
+  teamShares,
+  sharedMemberUids,
+  isTeamLibrary,
+} = {}) {
   const token = await getToken()
   if (!token) throw new Error('Sign in to create templates')
+  const body = { name, fields, originalPdfKey, originalPdfUrl, pageCount }
+  if (visibility !== undefined) body.visibility = visibility
+  if (teamId !== undefined) body.teamId = teamId
+  if (teamShares !== undefined) body.teamShares = teamShares
+  if (sharedMemberUids !== undefined) body.sharedMemberUids = sharedMemberUids
+  if (isTeamLibrary !== undefined) body.isTeamLibrary = isTeamLibrary
   const res = await fetch(`${getApiBase()}/forms`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify({ name, fields, originalPdfKey, originalPdfUrl, pageCount })
+    body: JSON.stringify(body)
   })
   if (!res.ok) {
     const err = await parseJsonSafe(res)

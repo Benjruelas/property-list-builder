@@ -12,8 +12,8 @@ function dedupeAddressDetails(details) {
   const out = []
   const seen = new Set()
   for (const detail of details) {
-    if (!detail?.value) continue
-    const key = normalizeAddressKey(detail.value)
+    if (!detail?.value && !detail?.parcelId) continue
+    const key = normalizeAddressKey(detail.value) || `parcel:${detail.parcelId}`
     if (!key || seen.has(key)) continue
     seen.add(key)
     out.push(detail)
@@ -21,16 +21,22 @@ function dedupeAddressDetails(details) {
   return out
 }
 
+export function sameParcelId(a, b) {
+  if (a == null || a === '' || b == null || b === '') return false
+  return String(a) === String(b)
+}
+
 function normalizeAddressDetail(detail) {
   const value = String(detail?.value ?? detail?.address ?? '').trim()
-  if (!value) return null
+  const parcelId = detail?.parcelId == null || detail?.parcelId === '' ? null : String(detail.parcelId)
+  if (!value && !parcelId) return null
   const latRaw = detail?.lat ?? null
   const lngRaw = detail?.lng ?? null
   const lat = latRaw == null || latRaw === '' ? null : Number(latRaw)
   const lng = lngRaw == null || lngRaw === '' ? null : Number(lngRaw)
   return {
     value,
-    parcelId: detail?.parcelId || null,
+    parcelId,
     lat: Number.isFinite(lat) ? lat : null,
     lng: Number.isFinite(lng) ? lng : null,
     properties: detail?.properties ?? null,
