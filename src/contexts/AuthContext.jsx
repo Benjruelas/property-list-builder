@@ -23,6 +23,14 @@ import {
 } from '../utils/googleHandoff'
 import { nativeGoogleSignIn, nativeGoogleSignOut } from '../utils/nativeGoogleSignIn'
 import { applyFirebaseSessionAndReload } from '../utils/applyFirebaseSession'
+import {
+  clearE2EUser,
+  e2eUserFromEmail,
+  E2E_TOKEN,
+  isE2EAuthEnabled,
+  readE2EUser,
+  writeE2EUser,
+} from '../e2eAuth'
 
 const AuthContext = createContext({})
 
@@ -36,6 +44,8 @@ export const useAuth = () => {
 
 const DEV_USER = { uid: 'dev-local', email: 'dev@localhost', displayName: 'Dev User' }
 const isDev = import.meta.env.DEV
+const isE2E = isE2EAuthEnabled()
+const skipFirebaseAuth = isDev || isE2E
 
 /** Codes that are expected on cold open (no pending redirect) — do not toast. */
 const SILENT_REDIRECT_CODES = new Set([
@@ -99,8 +109,12 @@ function googleSignInErrorMessage(error) {
 export { googleSignInErrorMessage }
 
 export const AuthProvider = ({ children }) => {
-  const [currentUser, setCurrentUser] = useState(isDev ? DEV_USER : null)
-  const [loading, setLoading] = useState(!isDev)
+  const [currentUser, setCurrentUser] = useState(() => {
+    if (isDev) return DEV_USER
+    if (isE2E) return readE2EUser()
+    return null
+  })
+  const [loading, setLoading] = useState(!skipFirebaseAuth)
   const [googleHandoffPending, setGoogleHandoffPending] = useState(false)
   const [googleHandoffSafariUrl, setGoogleHandoffSafariUrl] = useState('')
   const handoffAbortRef = useRef(null)
@@ -164,6 +178,13 @@ export const AuthProvider = ({ children }) => {
   }
 
   const login = async (email, password) => {
+    if (isE2E) {
+      const user = e2eUserFromEmail(email)
+      writeE2EUser(user)
+      setCurrentUser(user)
+      setLoading(false)
+      return { user }
+    }
     try {
       const userCredential = await signInWithEmailAndPassword(auth, email, password)
       return userCredential
@@ -237,11 +258,15 @@ export const AuthProvider = ({ children }) => {
       setLoading(false)
       return
     }
+    if (isE2E) {
+      setCurrentUser(readE2EUser())
+      setLoading(false)
+    }
   }, [])
 
   // Resume PWA handoff after returning from Google (not used on Capacitor native).
   useEffect(() => {
-    if (isDev) return undefined
+    if (skipFirebaseAuth) return undefined
     // Native uses Google Sign-In SDK; drop any leftover PWA handoff from older builds.
     if (isNativeApp()) {
       clearStoredHandoff()
@@ -280,7 +305,7 @@ export const AuthProvider = ({ children }) => {
 
   // Web-only: finish Firebase redirect OAuth. Capacitor never uses redirect.
   useEffect(() => {
-    if (isDev) return
+    if (skipFirebaseAuth) return
     if (isNativeApp()) return
     if (typeof window !== 'undefined' && /^\/auth\/google-handoff\/?$/.test(window.location.pathname)) {
       return
@@ -310,7 +335,7 @@ export const AuthProvider = ({ children }) => {
   }, [])
 
   useEffect(() => {
-    if (isDev) return
+    if (skipFirebaseAuth) return
     const timeout = window.setTimeout(() => {
       setLoading((prev) => {
         if (prev) {
@@ -325,6 +350,11 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     try {
       cancelGoogleHandoff()
+      if (isE2E) {
+        clearE2EUser()
+        setCurrentUser(null)
+        return
+      }
       if (isNativeApp()) {
         await nativeGoogleSignOut()
       }
@@ -363,7 +393,7 @@ export const AuthProvider = ({ children }) => {
   }
 
   useEffect(() => {
-    if (isDev) return undefined
+    if (skipFirebaseAuth) return undefined
     let cancelled = false
     let unsubscribe = () => {}
 
@@ -400,14 +430,23 @@ export const AuthProvider = ({ children }) => {
   }, [])
 
   const getToken = useCallback(
-    () => (isDev ? Promise.resolve('dev-bypass') : (auth.currentUser?.getIdToken?.() ?? Promise.resolve(null))),
-    [],
+    () => {
+      if (isDev) return Promise.resolve('dev-bypass')
+      if (isE2E) return Promise.resolve(currentUser ? E2E_TOKEN : null)
+      return auth.currentUser?.getIdToken?.() ?? Promise.resolve(null)
+    },
+    [currentUser],
   )
 
   const updateDisplayName = async (displayName) => {
     const trimmed = (displayName || '').trim()
-    if (isDev) {
-      setCurrentUser((prev) => (prev ? { ...prev, displayName: trimmed } : prev))
+    if (isDev || isE2E) {
+      setCurrentUser((prev) => {
+        if (!prev) return prev
+        const next = { ...prev, displayName: trimmed }
+        if (isE2E) writeE2EUser(next)
+        return next
+      })
       return
     }
     if (!auth.currentUser) throw new Error('Sign in required')
