@@ -55,6 +55,20 @@ describe('resolveResourceAccess', () => {
     expect(resolveResourceAccess(pipeline, user, teamA, teams)).toBe('collaborator')
   })
 
+  it('does not show another team\'s lists to a user on no team or a different team', () => {
+    const list = {
+      id: 'l1',
+      name: 'Grand Prairie knocking 6/18',
+      ownerId: 'other',
+      teamId: 'team_b',
+      visibility: 'team',
+    }
+    const stranger = { uid: 'brand-new', email: 'new@example.com' }
+    expect(resolveResourceAccess(list, stranger, null, teams)).toBeNull()
+    expect(resolveResourceAccess(list, user, teamA, teams)).toBeNull()
+    expect(resolveResourceAccess(list, admin, teamA, teams)).toBe('admin')
+  })
+
   it('team admin gets admin_view for private team resources', () => {
     const pipeline = {
       ownerId: 'other',
