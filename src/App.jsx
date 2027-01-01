@@ -3087,6 +3087,7 @@ function App() {
         signal: controller.signal,
       }).then((result) => {
         if (controller.signal.aborted || currentPopupRef.current !== requestId) return
+        parcelLayerRef.current?.refreshLabels?.()
         const parcelData = applyLandRecordsParcel(result)
         if (!parcelData) {
           // WFS/WMS often 404s while tiles still paint — keep tile attrs, drop "Loading…".
@@ -3502,6 +3503,7 @@ function App() {
     })
       .then((result) => {
         if (controller.signal.aborted) return
+        parcelLayerRef.current?.refreshLabels?.()
         const parcelData = parcelDataFromLandRecords(result, lat, lng)
         if (parcelData?.id) {
           setMapHighlightedParcelId(parcelData.id)

@@ -1,6 +1,8 @@
 import { mapProperties, canonicalParcelId } from './parcelPropertyMap'
 import { propertiesMatchRequestedLrid, normalizeParcelLookupLrid } from './parcelLookup.js'
 import { resolveApiUrl } from './apiBase'
+import { apiAuthHeaders } from './apiAuthHeaders'
+import { rememberOccupancyFromParcel } from './fetchParcelOccupancy'
 
 /**
  * Fetch full parcel attributes from LandRecords via /api/parcel (WMS/WFS proxy).
@@ -25,6 +27,7 @@ export async function fetchLandRecordsParcel({ lat, lng, lrid, signal }) {
     res = await fetch(resolveApiUrl(`/api/parcel?${params}`), {
       signal,
       cache: 'no-store',
+      headers: await apiAuthHeaders(),
     })
   } catch (err) {
     if (err?.name === 'AbortError') throw err
@@ -39,6 +42,8 @@ export async function fetchLandRecordsParcel({ lat, lng, lrid, signal }) {
 
   const properties = mapProperties(raw)
   const parcelId = canonicalParcelId(raw) || properties.PROP_ID || lookupLrid || ''
+
+  rememberOccupancyFromParcel({ raw, parcelId })
 
   return {
     properties,

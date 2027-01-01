@@ -38,6 +38,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.{js,jsx}', 'api/**/*.test.js'],
+    setupFiles: ['./api/_lib/__tests__/msw/setup.js'],
   },
   plugins: [
     react(),
