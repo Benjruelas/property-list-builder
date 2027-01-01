@@ -104,6 +104,7 @@ export function ActionBarMenu({
   currentUser,
   onLogin,
   activityUnreadCount = 0,
+  hiddenFeatureIds = [],
   /** { right, bottom } px from viewport edges — anchors menu above the Menu button */
   anchor = null,
   className = 'mobile-action-bar-menu',
@@ -127,20 +128,22 @@ export function ActionBarMenu({
 
   const onBarSet = new Set(barIds.filter((id) => id !== 'menu'))
   const overflowSet = new Set(overflowPrimaryIds)
+  const hidden = new Set(hiddenFeatureIds)
+  const allowed = (item) => !hidden.has(item.id)
 
   const overflowMenuItems = BAR_OVERFLOW_ONLY.filter(
-    (item) => overflowSet.has(item.id) && !onBarSet.has(item.id)
+    (item) => overflowSet.has(item.id) && !onBarSet.has(item.id) && allowed(item)
   )
   const overflowCrmItems = CRM_MENU.filter(
-    (item) => overflowSet.has(item.id) && !onBarSet.has(item.id)
+    (item) => overflowSet.has(item.id) && !onBarSet.has(item.id) && allowed(item)
   )
   const overflowDocItems = DOCUMENTS_MENU.filter(
-    (item) => overflowSet.has(item.id) && !onBarSet.has(item.id)
+    (item) => overflowSet.has(item.id) && !onBarSet.has(item.id) && allowed(item)
   )
 
-  const toolsMenuItems = TOOLS_MENU.filter((item) => !onBarSet.has(item.id))
+  const toolsMenuItems = TOOLS_MENU.filter((item) => !onBarSet.has(item.id) && allowed(item))
 
-  const showActivityInMenu = currentUser && !onBarSet.has('activity')
+  const showActivityInMenu = currentUser && !onBarSet.has('activity') && !hidden.has('activity')
   const showOverflowSection = overflowMenuItems.length > 0
   const showCrmOverflow = overflowCrmItems.length > 0
   const showDocOverflow = overflowDocItems.length > 0

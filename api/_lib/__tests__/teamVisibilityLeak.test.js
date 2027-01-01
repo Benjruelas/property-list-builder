@@ -141,6 +141,36 @@ describe('team visibility does not leak across teams', () => {
     expect(filterVisibleResources([membersList], otherMember, ctx(otherTeam))).toEqual([])
   })
 
+  it('lets a team admin view and edit a teammate private list with no teamId', () => {
+    const list = { id: 'private-list', ownerId: 'owner-1', visibility: 'private' }
+    expect(getResourceAccess(list, admin, ctx(team))).toBe('owner')
+    const teammateList = { id: 'private-list-2', ownerId: 'member-1', visibility: 'private' }
+    expect(getResourceAccess(teammateList, admin, ctx(team))).toBe('admin_view')
+    expect(canEdit(getResourceAccess(teammateList, admin, ctx(team)))).toBe(true)
+    expect(getResourceAccess(teammateList, sameMember, ctx(team))).toBe('owner')
+    const peer = { uid: 'member-2', email: 'peer@example.com' }
+    const teamWithPeer = {
+      ...team,
+      members: [...team.members, { uid: 'member-2', role: 'member' }],
+    }
+    const peerCtx = { team: teamWithPeer, teamsIndex: { [teamWithPeer.id]: teamWithPeer, [otherTeam.id]: otherTeam } }
+    expect(getResourceAccess(teammateList, peer, peerCtx)).toBeNull()
+    expect(getResourceAccess({ id: 'outside', ownerId: 'customer-9', visibility: 'private' }, admin, ctx(team))).toBeNull()
+  })
+
+  it('lets a team admin view a teammate private lead with no teamId', () => {
+    const lead = { id: 'private-lead', ownerId: 'member-1', visibility: 'private' }
+    expect(getResourceAccess(lead, admin, ctx(team))).toBe('admin_view')
+    expect(canEdit(getResourceAccess(lead, admin, ctx(team)))).toBe(true)
+    const peer = { uid: 'member-2', email: 'peer@example.com' }
+    const teamWithPeer = {
+      ...team,
+      members: [...team.members, { uid: 'member-2', role: 'member' }],
+    }
+    const peerCtx = { team: teamWithPeer, teamsIndex: { [teamWithPeer.id]: teamWithPeer, [otherTeam.id]: otherTeam } }
+    expect(getResourceAccess(lead, peer, peerCtx)).toBeNull()
+  })
+
   it('still lets an emailed collaborator read a shared record', () => {
     const shared = {
       id: 'shared-list',

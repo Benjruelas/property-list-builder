@@ -28,6 +28,9 @@ import {
   photoKeyPrefix,
 } from './_lib/photoEntity.js'
 import { photoLog, photoLogError } from './_lib/photoDebug.js'
+import { getAllTeams } from './_lib/teams.js'
+import { userHasTeamMembership } from './_lib/access.js'
+import { stripDealAmounts, viewerCanSeeDealAmounts } from './_lib/dealAmountVisibility.js'
 import {
   writeLocalPhotoBlob,
   readLocalPhotoBlob,
@@ -92,9 +95,11 @@ async function writePhotoBytes(key, buf, contentType = 'image/jpeg') {
   await writeLocalPhotoBlob(key, buf)
 }
 
-function entityResponse(ctx, entity) {
-  if (ctx.entityType === 'deal') return { deal: entity }
-  return { lead: entity }
+async function entityResponse(user, ctx, entity) {
+  if (ctx.entityType !== 'deal') return { lead: entity }
+  const team = userHasTeamMembership(await getAllTeams(), user.uid)
+  const deal = viewerCanSeeDealAmounts(team, user.uid) ? entity : stripDealAmounts(entity)
+  return { deal }
 }
 
 export const config = {
@@ -272,7 +277,7 @@ export default async function handler(req, res) {
         const result = await appendPhotoRecord(user, ctx, photoRecord)
         if (result.error) return res.status(result.error.status).json({ error: result.error.message })
         photoLog('complete', 'Photo record saved', { photoId: photoRecord.id, entityType: ctx.entityType })
-        return res.status(200).json({ photo: result.photo, ...entityResponse(ctx, result.entity) })
+        return res.status(200).json({ photo: result.photo, ...await entityResponse(user, ctx, result.entity) })
       }
 
       return res.status(400).json({
@@ -358,7 +363,7 @@ export default async function handler(req, res) {
         entityType: ctx.entityType,
         ms: Date.now() - patchStarted,
       })
-      return res.status(200).json({ photo: result.photo, ...entityResponse(ctx, result.entity) })
+      return res.status(200).json({ photo: result.photo, ...await entityResponse(user, ctx, result.entity) })
     }
 
     if (req.method === 'GET') {
@@ -426,7 +431,7 @@ export default async function handler(req, res) {
 
       const result = await deletePhotoRecord(user, ctx, photoId)
       if (result.error) return res.status(result.error.status).json({ error: result.error.message })
-      return res.status(200).json(entityResponse(ctx, result.entity))
+      return res.status(200).json(await entityResponse(user, ctx, result.entity))
     }
 
     return res.status(405).json({ error: 'Method not allowed' })

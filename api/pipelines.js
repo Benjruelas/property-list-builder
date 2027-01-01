@@ -24,6 +24,11 @@ import {
 import { kv, kvAvailable } from './_lib/kvBootstrap.js'
 import { paginateArray } from './_lib/pagination.js'
 import {
+  keepStoredDealFinances,
+  redactPipelineAmounts,
+  viewerCanSeeDealAmounts,
+} from './_lib/dealAmountVisibility.js'
+import {
   DEFAULT_DEAL_STATUSES,
   normalizeDealStatuses,
   resolveAllowedDealStatusIds,
@@ -291,12 +296,16 @@ export default async function handler(req, res) {
         ? ctx.team.dealStatuses
         : (ctx.team ? DEFAULT_DEAL_STATUSES : userAppSettings?.dealStatuses)
       const effectiveColumns = statusesToColumns(effectiveStatuses || DEFAULT_DEAL_STATUSES)
-      const pipelines = (await getPipelinesForUser(user, ctx)).map((raw) => ({
-        ...normalizePipelineDeals(raw),
-        columns: effectiveColumns,
-        title: 'Deals',
-        canonicalType: 'deals',
-      }))
+      const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
+      const pipelines = (await getPipelinesForUser(user, ctx)).map((raw) => {
+        const pipeline = {
+          ...normalizePipelineDeals(raw),
+          columns: effectiveColumns,
+          title: 'Deals',
+          canonicalType: 'deals',
+        }
+        return seeDealAmounts ? pipeline : redactPipelineAmounts(pipeline)
+      })
       if (kvAvailable && kv) {
         const dealTagMeta = pipelines.flatMap((p) => collectDealTagMetaFromPipeline(p))
         const byId = new Map()
@@ -330,7 +339,12 @@ export default async function handler(req, res) {
         pipeline.canonicalType === 'deals' &&
         (ctx.team ? pipeline.teamId === ctx.team.id : pipeline.ownerId === user.uid && !pipeline.teamId),
       )
-      if (existingCanonical) return res.status(200).json({ pipeline: existingCanonical })
+      const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
+      if (existingCanonical) {
+        return res.status(200).json({
+          pipeline: seeDealAmounts ? existingCanonical : redactPipelineAmounts(existingCanonical),
+        })
+      }
       const effectiveStatuses = ctx.team?.dealStatuses || userAppSettings?.dealStatuses || DEFAULT_DEAL_STATUSES
       const cols = statusesToColumns(effectiveStatuses)
       const allowedStatusIds = new Set(cols.map((column) => column.id))
@@ -341,7 +355,8 @@ export default async function handler(req, res) {
         if (coerced == null) {
           return res.status(400).json({ error: 'Invalid deal status' })
         }
-        normalizedDeals.push({ ...deal, status: coerced })
+        const nextDeal = { ...deal, status: coerced }
+        normalizedDeals.push(seeDealAmounts ? nextDeal : keepStoredDealFinances(nextDeal, null))
       }
 
       let newPipeline = {
@@ -420,7 +435,9 @@ export default async function handler(req, res) {
         console.warn('pipeline create share notify', e.message)
       }
 
-      return res.status(201).json({ pipeline: newPipeline })
+      return res.status(201).json({
+        pipeline: seeDealAmounts ? newPipeline : redactPipelineAmounts(newPipeline),
+      })
     }
 
     if (method === 'PATCH') {
@@ -477,6 +494,7 @@ export default async function handler(req, res) {
       if (columns !== undefined && canManageMeta) {
         pipeline.columns = normalizeColumns(columns)
       }
+      const seeDealAmounts = viewerCanSeeDealAmounts(ctx.team, user.uid)
       if (deals !== undefined && Array.isArray(deals)) {
         const fallbackStatus = [...allowedDealStatusIds][0] || 'open'
         const tagRegistry = await loadTagRegistry(kv, user.uid)
@@ -490,7 +508,8 @@ export default async function handler(req, res) {
               throw new Error(`Invalid deal status: ${incoming?.status || ''}`)
             }
             const prevDeal = prevDealsSnapshot.find((d) => d.id === incoming.id) || null
-            const tags = mergeEntityTags(incoming, prevDeal || {}, tagRegistry, 'deals')
+            const sourceDeal = seeDealAmounts ? incoming : keepStoredDealFinances(incoming, prevDeal)
+            const tags = mergeEntityTags(sourceDeal, prevDeal || {}, tagRegistry, 'deals')
             const coercedFromIncoming = coerced !== String(incoming?.status || '')
             const customFields = mergeCustomFieldValues(
               incoming.customFields,
@@ -498,7 +517,7 @@ export default async function handler(req, res) {
               dealFieldDefs,
             )
             let nextDeal = {
-              ...incoming,
+              ...sourceDeal,
               status: coerced,
               ...(coercedFromIncoming
                 ? { statusEnteredAt: Date.now(), cumulativeTimeByStatus: {} }
@@ -664,12 +683,13 @@ export default async function handler(req, res) {
       const effectiveStatuses = ctx.team?.dealStatuses?.length
         ? ctx.team.dealStatuses
         : (ctx.team ? DEFAULT_DEAL_STATUSES : userAppSettings?.dealStatuses)
+      const presented = {
+        ...pipeline,
+        columns: statusesToColumns(effectiveStatuses || DEFAULT_DEAL_STATUSES),
+        title: pipeline.canonicalType === 'deals' ? 'Deals' : pipeline.title,
+      }
       return res.status(200).json({
-        pipeline: {
-          ...pipeline,
-          columns: statusesToColumns(effectiveStatuses || DEFAULT_DEAL_STATUSES),
-          title: pipeline.canonicalType === 'deals' ? 'Deals' : pipeline.title,
-        },
+        pipeline: seeDealAmounts ? presented : redactPipelineAmounts(presented),
       })
     }
 

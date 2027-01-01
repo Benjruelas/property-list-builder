@@ -8,6 +8,7 @@ import { kvSAdd, kvSMembers, kvMSet } from './kvOps.js'
 import { withTiming } from './timing.js'
 import { getAllTeams } from './teams.js'
 import { buildAccessContext, filterVisibleResources } from './resourceContext.js'
+import { isTeamAdmin } from './access.js'
 import { collectAffectedUidsForResource, syncSharedOwnerIndex } from './shareIndex.js'
 
 export const LEAD_INDEX_PREFIX = 'lead-index:'
@@ -239,10 +240,26 @@ export async function writeLeadToShards(allLeads, { allTeams, removeLeadIds = []
   ])
 }
 
+/**
+ * Owner shards a user may read. Admins also read teammate shards so a private
+ * lead is visible, not only editable through the monolith write path.
+ */
+export function leadReadOwnerIds(user, ctx, sharedOwnerIds = []) {
+  const ids = new Set([user?.uid, ...(sharedOwnerIds || [])].filter(Boolean))
+  const team = ctx?.team
+  const teamId = team?.id == null ? '' : String(team.id).trim()
+  if (teamId && user?.uid && isTeamAdmin(team, user.uid)) {
+    if (team.ownerId) ids.add(team.ownerId)
+    for (const member of team.members || []) {
+      if (member?.uid) ids.add(member.uid)
+    }
+  }
+  return [...ids]
+}
+
 export async function getVisibleLeadsFromShards(user, ctx) {
-  const ownerIds = new Set([user.uid])
   const shared = await getSharedOwnerIds(user.uid)
-  for (const id of shared) ownerIds.add(id)
+  const ownerIds = new Set(leadReadOwnerIds(user, ctx, shared))
   const chunks = await Promise.all([...ownerIds].map((oid) => getOwnerLeads(oid)))
   const merged = chunks.flat()
   return filterVisibleResources(merged, user, ctx)
