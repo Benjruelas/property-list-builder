@@ -9,8 +9,12 @@ async function installChromeSampler(page) {
     const visible = (selector) => {
       const el = document.querySelector(selector)
       if (!el) return false
-      const style = getComputedStyle(el)
-      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.05) return false
+      let node = el
+      while (node && node.nodeType === 1) {
+        const style = getComputedStyle(node)
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.05) return false
+        node = node.parentElement
+      }
       const rect = el.getBoundingClientRect()
       return rect.width > 0 && rect.height > 0
     }
@@ -19,7 +23,7 @@ async function installChromeSampler(page) {
       const office = visible('.map-office-btn')
       window.__ksChromeSync.samples.push({ actionBar, office, t: performance.now() })
       if (actionBar !== office) window.__ksChromeSync.mismatch = true
-      if (window.__ksChromeSync.samples.length < 900) requestAnimationFrame(tick)
+      if (window.__ksChromeSync.samples.length < 2400) requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
   })
@@ -30,8 +34,12 @@ async function chromeVisibility(page) {
     const visible = (selector) => {
       const el = document.querySelector(selector)
       if (!el) return false
-      const style = getComputedStyle(el)
-      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.05) return false
+      let node = el
+      while (node && node.nodeType === 1) {
+        const style = getComputedStyle(node)
+        if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.05) return false
+        node = node.parentElement
+      }
       const rect = el.getBoundingClientRect()
       return rect.width > 0 && rect.height > 0
     }
@@ -64,14 +72,31 @@ test.describe('phone map chrome sync', () => {
     expect(untilFirstVisible.every((sample) => sample.actionBar === sample.office)).toBe(true)
 
     await openOffice(page)
+    await expect.poll(async () => chromeVisibility(page)).toEqual({ actionBar: false, office: false })
     await page.getByRole('dialog', { name: 'Office' }).getByRole('button', { name: 'Settings' }).click()
     const settings = page.getByRole('dialog', { name: 'Settings' })
     await expect(settings).toBeVisible()
     await settings.getByRole('button', { name: 'Map', exact: true }).click()
     await settings.getByRole('button', { name: 'Street', exact: true }).click()
+    await settings.getByRole('button', { name: 'Appearance', exact: true }).click()
+    await settings.getByRole('button', { name: 'Light', exact: true }).click()
     await settings.getByTitle('Back').click()
 
     await expect.poll(async () => chromeVisibility(page)).toEqual({ actionBar: true, office: true })
+    const after = await page.evaluate(() => window.__ksChromeSync)
+    expect(after.samples.filter((sample) => sample.actionBar !== sample.office)).toEqual([])
+  })
+
+  test('keeps chrome paired when Office opens before login', async ({ page }, testInfo) => {
+    test.skip(!isPhoneProject(testInfo), 'phone map chrome')
+    await installAppMocks(page, { user: null })
+    await installChromeSampler(page)
+    await page.goto('/')
+    await expect(page.getByRole('button', { name: 'Office' })).toBeVisible({ timeout: 25_000 })
+    await openOffice(page)
+    await expect.poll(async () => chromeVisibility(page)).toEqual({ actionBar: false, office: false })
+    const sync = await page.evaluate(() => window.__ksChromeSync)
+    expect(sync.samples.filter((sample) => sample.actionBar !== sample.office)).toEqual([])
   })
 
   test('does not change desktop map chrome', async ({ page }, testInfo) => {

@@ -59,7 +59,7 @@ export function MapOffice({
   isPathTrackingActive = false,
   hiddenFeatureIds = [],
 }) {
-  const sheetOpen = open && !faded
+  const sheetOpen = open
 
   const closeOffice = () => onOpenChange?.(false)
 
@@ -85,7 +85,7 @@ export function MapOffice({
 
   const chrome = (
     <div
-      className={cn('map-office', sheetOpen && 'is-open', faded && 'is-faded')}
+      className={cn('map-office', sheetOpen && 'is-open')}
       data-office-open={sheetOpen ? '1' : '0'}
     >
       {sheetOpen && (
@@ -149,7 +149,7 @@ export function MapOffice({
         </div>
       )}
 
-      <div className="map-office-dock">
+      <div className={cn('map-office-dock', faded && 'is-concealed')}>
         <button
           type="button"
           className={cn('map-office-btn', sheetOpen && 'is-active')}

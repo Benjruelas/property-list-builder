@@ -155,22 +155,24 @@ const PathTracker = forwardRef(function PathTracker({
           layout={{ 'line-cap': 'round', 'line-join': 'round' }}
         />
         {pathCasing ? (
-          <>
-            <Layer
-              id="path-live-casing"
-              type="line"
-              beforeId={labelBeforeId}
-              paint={{ 'line-color': pathCasing.outer, 'line-width': 9, 'line-opacity': 0.95 }}
-              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            />
-            <Layer
-              id="path-live-casing-inner"
-              type="line"
-              beforeId={labelBeforeId}
-              paint={{ 'line-color': pathCasing.inner, 'line-width': 7, 'line-opacity': 0.95 }}
-              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            />
-          </>
+          <Layer
+            id="path-live-casing"
+            type="line"
+            source="path-live"
+            beforeId={labelBeforeId}
+            paint={{ 'line-color': pathCasing.outer, 'line-width': 9, 'line-opacity': 0.95 }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
+        ) : null}
+        {pathCasing ? (
+          <Layer
+            id="path-live-casing-inner"
+            type="line"
+            source="path-live"
+            beforeId={labelBeforeId}
+            paint={{ 'line-color': pathCasing.inner, 'line-width': 7, 'line-opacity': 0.95 }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
         ) : null}
         <Layer
           id="path-live-stroke"
@@ -195,30 +197,32 @@ const PathTracker = forwardRef(function PathTracker({
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           />
           {pathCasing ? (
-            <>
-              <Layer
-                id="paths-saved-casing"
-                type="line"
-                beforeId={labelBeforeId}
-                paint={{
-                  'line-color': pathCasing.outer,
-                  'line-width': 9,
-                  'line-opacity': 0.95,
-                }}
-                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-              />
-              <Layer
-                id="paths-saved-casing-inner"
-                type="line"
-                beforeId={labelBeforeId}
-                paint={{
-                  'line-color': pathCasing.inner,
-                  'line-width': 7,
-                  'line-opacity': 0.95,
-                }}
-                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-              />
-            </>
+            <Layer
+              id="paths-saved-casing"
+              type="line"
+              source="paths-saved"
+              beforeId={labelBeforeId}
+              paint={{
+                'line-color': pathCasing.outer,
+                'line-width': 9,
+                'line-opacity': 0.95,
+              }}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            />
+          ) : null}
+          {pathCasing ? (
+            <Layer
+              id="paths-saved-casing-inner"
+              type="line"
+              source="paths-saved"
+              beforeId={labelBeforeId}
+              paint={{
+                'line-color': pathCasing.inner,
+                'line-width': 7,
+                'line-opacity': 0.95,
+              }}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            />
           ) : null}
           <Layer
             id="paths-saved-stroke"

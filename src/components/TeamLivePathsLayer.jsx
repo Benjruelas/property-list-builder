@@ -61,30 +61,32 @@ export function TeamLivePathsLayer({ sessions = [], mapStyle = 'satellite', uiTh
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           />
           {pathCasing ? (
-            <>
-              <Layer
-                id="team-live-paths-casing"
-                type="line"
-                beforeId={labelBeforeId}
-                paint={{
-                  'line-color': pathCasing.outer,
-                  'line-width': 9,
-                  'line-opacity': 0.95,
-                }}
-                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-              />
-              <Layer
-                id="team-live-paths-casing-inner"
-                type="line"
-                beforeId={labelBeforeId}
-                paint={{
-                  'line-color': pathCasing.inner,
-                  'line-width': 7,
-                  'line-opacity': 0.95,
-                }}
-                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-              />
-            </>
+            <Layer
+              id="team-live-paths-casing"
+              type="line"
+              source="team-live-paths"
+              beforeId={labelBeforeId}
+              paint={{
+                'line-color': pathCasing.outer,
+                'line-width': 9,
+                'line-opacity': 0.95,
+              }}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            />
+          ) : null}
+          {pathCasing ? (
+            <Layer
+              id="team-live-paths-casing-inner"
+              type="line"
+              source="team-live-paths"
+              beforeId={labelBeforeId}
+              paint={{
+                'line-color': pathCasing.inner,
+                'line-width': 7,
+                'line-opacity': 0.95,
+              }}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            />
           ) : null}
           <Layer
             id="team-live-paths-stroke"

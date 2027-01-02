@@ -838,6 +838,14 @@ function App() {
     desktopShell: desktopShell.enabled,
     phoneChromeReady: phoneMapChromeReady,
   })
+  const mapChromeConcealed = Boolean(mapOfficeOpen)
+  useLayoutEffect(() => {
+    if (mapChromeConcealed) document.documentElement.dataset.mapChromeConcealed = '1'
+    else delete document.documentElement.dataset.mapChromeConcealed
+    return () => {
+      delete document.documentElement.dataset.mapChromeConcealed
+    }
+  }, [mapChromeConcealed])
   const mapInitialViewState = useMemo(() => ({
     longitude: -96.7970,
     latitude: 32.7767,
@@ -5015,6 +5023,7 @@ function App() {
       {showMapOffice && (
         <MapOffice
           open={mapOfficeOpen}
+          faded={mapOfficeOpen}
           onOpenChange={setMapOfficeOpen}
           activeId={
             isDealPipelineOpen ? 'pipes'

@@ -534,6 +534,20 @@ html:has(.permission-prompt-overlay) .map-tool-orbit {
   color: #ef4444;
 }
 
+.map-tool-orbit,
+.map-office-dock {
+  transition: opacity 150ms ease-out;
+}
+
+html[data-map-chrome-concealed='1'] .map-tool-orbit,
+html[data-map-chrome-concealed='1'] .map-office-dock,
+html[data-map-chrome-concealed='1'] .map-office-btn {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
 .map-office-dock {
   pointer-events: none;
   position: absolute;
