@@ -1,7 +1,7 @@
 import { useEffect, useRef, useImperativeHandle, forwardRef, useMemo } from 'react'
 import { Source, Layer } from 'react-map-gl/maplibre'
 import { createKalmanFilter, smoothPath } from '../utils/pathSmoothing'
-import { getPathColor, pathGlowFromColor } from '../utils/pathColors'
+import { getPathColor, pathCasingForBasemap, pathGlowFromColor, pathStrokeForBasemap } from '../utils/pathColors'
 import { subscribeUserLocation } from '../utils/locationStore'
 
 const LIVE_COLOR = '#ef4444'
@@ -43,7 +43,11 @@ const PathTracker = forwardRef(function PathTracker({
   savedPathsToShow = [],
   pathColorMap,
   smoothingLevel = 'normal',
+  mapStyle = 'satellite',
+  uiTheme = 'dark',
 }, ref) {
+  const pathCasing = pathCasingForBasemap({ mapStyle, uiTheme })
+  const liveStroke = pathStrokeForBasemap(LIVE_COLOR, { mapStyle, uiTheme })
   const kalmanRef = useRef(null)
   const rawPointsRef = useRef([])
   const filteredPointsRef = useRef([])
@@ -104,7 +108,7 @@ const PathTracker = forwardRef(function PathTracker({
         smoothingLevel
       )
       if (smoothed.length < 2) return null
-      const color = getPathColor(path.id, pathColorMap)
+      const color = pathStrokeForBasemap(getPathColor(path.id, pathColorMap), { mapStyle, uiTheme })
       return {
         type: 'Feature',
         geometry: {
@@ -120,7 +124,7 @@ const PathTracker = forwardRef(function PathTracker({
     }).filter(Boolean)
 
     return { type: 'FeatureCollection', features }
-  }, [savedPathsToShow, pathColorMap, smoothingLevel])
+  }, [savedPathsToShow, pathColorMap, smoothingLevel, mapStyle, uiTheme])
 
   return (
     <>
@@ -132,10 +136,18 @@ const PathTracker = forwardRef(function PathTracker({
           paint={{ 'line-color': LIVE_GLOW, 'line-width': 10, 'line-opacity': 0.6 }}
           layout={{ 'line-cap': 'round', 'line-join': 'round' }}
         />
+        {pathCasing ? (
+          <Layer
+            id="path-live-casing"
+            type="line"
+            paint={{ 'line-color': pathCasing, 'line-width': 7, 'line-opacity': 0.9 }}
+            layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+          />
+        ) : null}
         <Layer
           id="path-live-stroke"
           type="line"
-          paint={{ 'line-color': LIVE_COLOR, 'line-width': 4, 'line-opacity': 1 }}
+          paint={{ 'line-color': liveStroke, 'line-width': 4, 'line-opacity': 1 }}
           layout={{ 'line-cap': 'round', 'line-join': 'round' }}
         />
       </Source>
@@ -152,6 +164,18 @@ const PathTracker = forwardRef(function PathTracker({
             }}
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           />
+          {pathCasing ? (
+            <Layer
+              id="paths-saved-casing"
+              type="line"
+              paint={{
+                'line-color': pathCasing,
+                'line-width': 7,
+                'line-opacity': 0.9,
+              }}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            />
+          ) : null}
           <Layer
             id="paths-saved-stroke"
             type="line"

@@ -5,8 +5,11 @@ import {
   buildPathColorMap,
   getPathColor,
   pathGlowFromColor,
+  pathCasingForBasemap,
+  pathStrokeForBasemap,
   sortPathsForColorAssignment,
 } from '../pathColors'
+import { contrastRatio } from '../contrast'
 
 describe('pathColors', () => {
   it('assigns unique colors for every path', () => {
@@ -58,5 +61,20 @@ describe('pathColors', () => {
   it('builds glow from stroke color', () => {
     const hex = colorAtIndex(3)
     expect(pathGlowFromColor(hex)).toBe(`${hex}4D`)
+  })
+
+  it('darkens yellow routes on street-light and leaves other basemaps unchanged', () => {
+    const yellow = '#f59e0b'
+    expect(contrastRatio(yellow, '#f8f4f0')).toBeLessThan(3)
+    const streetLight = pathStrokeForBasemap(yellow, { mapStyle: 'street', uiTheme: 'light' })
+    expect(streetLight).not.toBe(yellow)
+    expect(contrastRatio(streetLight, '#f8f4f0')).toBeGreaterThanOrEqual(3)
+    expect(pathCasingForBasemap({ mapStyle: 'street', uiTheme: 'light' })).toBe('#0f172a')
+
+    expect(pathStrokeForBasemap(yellow, { mapStyle: 'satellite', uiTheme: 'light' })).toBe(yellow)
+    expect(pathStrokeForBasemap(yellow, { mapStyle: 'street', uiTheme: 'dark' })).toBe(yellow)
+    expect(pathStrokeForBasemap(yellow, { mapStyle: 'street', uiTheme: 'glass' })).toBe(yellow)
+    expect(pathCasingForBasemap({ mapStyle: 'satellite', uiTheme: 'light' })).toBeNull()
+    expect(pathCasingForBasemap({ mapStyle: 'street', uiTheme: 'dark' })).toBeNull()
   })
 })

@@ -1,3 +1,5 @@
+import { contrastRatio, parseHexColor, rgbToHex } from './contrast'
+
 /** Seed palette — extended automatically so every path gets a unique color. */
 export const PATH_COLORS = [
   '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899',
@@ -51,4 +53,32 @@ export function getPathColor(pathId, colorMap) {
 /** Map glow layer — 8-digit hex with ~30% alpha */
 export function pathGlowFromColor(hex) {
   return `${hex || colorAtIndex(0)}4D`
+}
+
+const STREET_LIGHT_BASEMAP = '#f8f4f0'
+const MIN_ROUTE_CONTRAST = 3
+
+/**
+ * Darken a route color until it clears 3:1 on the light street basemap.
+ * Satellite, dark, and glass keep the original stroke.
+ */
+export function pathStrokeForBasemap(color, { mapStyle, uiTheme } = {}) {
+  const hex = color || colorAtIndex(0)
+  if (mapStyle !== 'street' || uiTheme !== 'light') return hex
+  if (contrastRatio(hex, STREET_LIGHT_BASEMAP) >= MIN_ROUTE_CONTRAST) return hex
+  const rgb = parseHexColor(hex)
+  if (!rgb) return hex
+  let next = rgb
+  for (let step = 0; step < 16; step += 1) {
+    next = next.map((channel) => channel * 0.82)
+    const candidate = rgbToHex(next)
+    if (contrastRatio(candidate, STREET_LIGHT_BASEMAP) >= MIN_ROUTE_CONTRAST) return candidate
+  }
+  return '#92400e'
+}
+
+/** Dark casing under street-light routes so the stroke stays readable on pale roads. */
+export function pathCasingForBasemap({ mapStyle, uiTheme } = {}) {
+  if (mapStyle === 'street' && uiTheme === 'light') return '#0f172a'
+  return null
 }

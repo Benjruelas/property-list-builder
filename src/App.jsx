@@ -4795,6 +4795,8 @@ function App() {
             dealCountByLead={dealCountByLead}
             boundaryColor={settings.parcelBoundaryColor}
             boundaryOpacity={settings.parcelBoundaryOpacity}
+            mapStyle={settings.mapStyle}
+            uiTheme={settings.uiTheme}
             onLayerReady={(layerFunctions) => {
               parcelLayerRef.current = layerFunctions
             }}
@@ -4815,8 +4817,16 @@ function App() {
             savedPathsToShow={paths.filter(p => visiblePathIds.includes(p.id))}
             pathColorMap={pathColorMap}
             smoothingLevel={settings.pathSmoothing}
+            mapStyle={settings.mapStyle}
+            uiTheme={settings.uiTheme}
           />
-          {isTeamAdminViewer ? <TeamLivePathsLayer sessions={teamLiveSessions} /> : null}
+          {isTeamAdminViewer ? (
+            <TeamLivePathsLayer
+              sessions={teamLiveSessions}
+              mapStyle={settings.mapStyle}
+              uiTheme={settings.uiTheme}
+            />
+          ) : null}
           <LocationMarker />
           <HailStormBasemapDim active={!!selectedHailEvent} />
           {selectedHailEvent ? (
