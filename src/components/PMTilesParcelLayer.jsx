@@ -260,10 +260,14 @@ function hasParcelFillLayer(map) {
   }
 }
 
-const SELECTED_PARCEL_FILTER = ['any',
-  ['boolean', ['feature-state', 'clicked'], false],
+// MapLibre filters cannot read feature-state. Drive the above-label highlight
+// with paint instead, and leave opacity at 0 for every other parcel.
+const SELECTED_FEATURE = ['any',
   ['boolean', ['feature-state', 'selected'], false],
+  ['boolean', ['feature-state', 'clicked'], false],
 ]
+const SELECTED_FILL_OPACITY = ['case', SELECTED_FEATURE, 0.28, 0]
+const SELECTED_LINE_WIDTH = ['case', SELECTED_FEATURE, 3.5, 0]
 
 function removeParcelStyle(map) {
   for (const id of [
@@ -356,8 +360,7 @@ function addParcelPaintLayers(map, { color, opacity, mapStyle, uiTheme }) {
         source: SOURCE_ID,
         'source-layer': sourceLayer,
         minzoom: PARCEL_LAYER_MIN_ZOOM,
-        filter: SELECTED_PARCEL_FILTER,
-        paint: { 'fill-color': color, 'fill-opacity': 0.28 },
+        paint: { 'fill-color': color, 'fill-opacity': SELECTED_FILL_OPACITY },
       })
     }
     if (!safeGetLayer(map, lineId)) {
@@ -367,8 +370,7 @@ function addParcelPaintLayers(map, { color, opacity, mapStyle, uiTheme }) {
         source: SOURCE_ID,
         'source-layer': sourceLayer,
         minzoom: PARCEL_LAYER_MIN_ZOOM,
-        filter: SELECTED_PARCEL_FILTER,
-        paint: { 'line-color': color, 'line-width': 3.5, 'line-opacity': 1 },
+        paint: { 'line-color': color, 'line-width': SELECTED_LINE_WIDTH, 'line-opacity': 1 },
       })
     }
   }
@@ -590,6 +592,14 @@ export function PMTilesParcelLayer({
           buildWidthExpression(clicked, idxMap))
         map.setPaintProperty(lineId, 'line-opacity',
           (opacityRef.current ?? 80) / 100)
+      }
+      for (const fillId of PARCEL_SELECTED_FILL_LAYERS) {
+        if (!safeGetLayer(map, fillId)) continue
+        map.setPaintProperty(fillId, 'fill-color', color)
+      }
+      for (const lineId of PARCEL_SELECTED_LINE_LAYERS) {
+        if (!safeGetLayer(map, lineId)) continue
+        map.setPaintProperty(lineId, 'line-color', color)
       }
       map.triggerRepaint()
     } catch { /* ignore if layers not ready */ }

@@ -6,6 +6,7 @@ import { isDesktopProject, isPhoneProject, openDesktopNav, openOffice } from './
 const OVERLAY_IDS = [
   'parcels-fill',
   'parcels-line',
+  'parcels-selected-line',
   'parcels-label',
   'leads-map-glow',
   'leads-map-core',
@@ -76,6 +77,7 @@ test.describe('map overlays across basemaps', () => {
     expect(satelliteOverlays).toEqual(expect.arrayContaining([
       'parcels-fill',
       'parcels-line',
+      'parcels-selected-line',
       'path-live-stroke',
       'leads-map-glow',
     ]))
@@ -85,6 +87,7 @@ test.describe('map overlays across basemaps', () => {
         && ids.indexOf('parcels-line') < ids.indexOf('basemap-place-label')
         && ids.indexOf('path-live-stroke') < ids.indexOf('basemap-place-label')
         && ids.indexOf('leads-map-glow') > ids.indexOf('basemap-poi-label')
+        && ids.indexOf('parcels-selected-line') > ids.indexOf('basemap-poi-label')
     }).toBe(true)
 
     const settings = await openMapSettings(page, testInfo)
@@ -103,6 +106,7 @@ test.describe('map overlays across basemaps', () => {
       return ids.indexOf('parcels-line') < ids.indexOf('basemap-place-label')
         && ids.indexOf('path-live-stroke') < ids.indexOf('basemap-place-label')
         && ids.indexOf('leads-map-glow') > ids.indexOf('basemap-poi-label')
+        && ids.indexOf('parcels-selected-line') > ids.indexOf('basemap-poi-label')
         && ids.includes('parcels-casing')
     }).toBe(true)
 
