@@ -59,7 +59,7 @@ export function HailStormMapMarkers({ parcel, event, address }) {
 }
 
 const RADAR_LAYER_ID = 'hail-storm-radar-layer'
-const BASEMAP_LAYER_IDS = ['basemap-layer', 'carto-labels-layer']
+const BASEMAP_LAYER_IDS = ['basemap-layer', 'basemap-place-label', 'basemap-street-label', 'basemap-housenumber', 'basemap-poi-label']
 const OPENFREEMAP_SOURCE_IDS = new Set(['openmaptiles', 'ne2_shaded'])
 
 function isOpenFreeMapBasemapLayer(layer) {

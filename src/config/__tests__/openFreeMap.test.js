@@ -128,26 +128,24 @@ describe('fetchOpenFreeMapStreetStyle', () => {
     expect(style.sources.openmaptiles.url).toContain('openfreemap.org')
     expect(style.metadata['knockscout:theme']).toBe('light')
     expect(fetch).toHaveBeenCalledWith(
-      OPENFREEMAP_STREET_STYLE_URL,
+      'https://tiles.openfreemap.org/planet',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
+    expect(style.layers.some((layer) => layer.id === 'basemap-street-label')).toBe(true)
+    expect(style.layers.some((layer) => layer.type === 'symbol' && layer.layout?.['icon-image'])).toBe(false)
   })
 
-  it('fetches the dark style for dark and glass themes', async () => {
+  it('builds distinct custom styles for dark and glass themes', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true,
-      json: async () => VALID_STYLE,
+      json: async () => ({}),
     })))
-    await fetchOpenFreeMapStreetStyle({ theme: 'dark' })
-    expect(fetch).toHaveBeenCalledWith(
-      OPENFREEMAP_DARK_STYLE_URL,
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    )
-    await fetchOpenFreeMapStreetStyle({ theme: 'glass' })
-    expect(fetch).toHaveBeenLastCalledWith(
-      OPENFREEMAP_DARK_STYLE_URL,
-      expect.objectContaining({ signal: expect.any(AbortSignal) }),
-    )
+    const dark = await fetchOpenFreeMapStreetStyle({ theme: 'dark' })
+    const glass = await fetchOpenFreeMapStreetStyle({ theme: 'glass' })
+    expect(dark.metadata['knockscout:theme']).toBe('dark')
+    expect(glass.metadata['knockscout:theme']).toBe('glass')
+    expect(dark.layers.find((layer) => layer.id === 'background').paint['background-color']).toBe('#0a0a0a')
+    expect(glass.layers.find((layer) => layer.id === 'background').paint['background-color']).toBe('#121826')
   })
 
   it('aborts a hung style fetch after the timeout', async () => {

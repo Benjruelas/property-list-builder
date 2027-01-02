@@ -127,7 +127,10 @@ export function LeadMapLayer({
 
     const syncLabelStack = () => {
       try {
-        setLabelBeforeId(map.getLayer?.(CARTO_LABELS_LAYER_ID) ? CARTO_LABELS_LAYER_ID : undefined)
+        const beforeId = map.getLayer?.('basemap-place-label')
+          ? 'basemap-place-label'
+          : (map.getLayer?.(CARTO_LABELS_LAYER_ID) ? CARTO_LABELS_LAYER_ID : undefined)
+        setLabelBeforeId(beforeId)
       } catch {
         setLabelBeforeId(undefined)
       }

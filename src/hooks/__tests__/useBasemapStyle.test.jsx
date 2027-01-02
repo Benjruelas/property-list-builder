@@ -161,7 +161,7 @@ describe('useBasemapStyle street provider selection', () => {
     const fetchMock = vi.fn((url) => {
       const href = String(url)
       if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
-      if (href.includes('tiles.openfreemap.org/styles/')) return jsonResponse(OPENFREEMAP_STYLE)
+      if (href.includes('tiles.openfreemap.org/planet')) return jsonResponse(OPENFREEMAP_STYLE)
       return Promise.reject(new Error(`unexpected ${href}`))
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -178,7 +178,7 @@ describe('useBasemapStyle street provider selection', () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const href = String(url)
       if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
-      if (href.includes('tiles.openfreemap.org/styles/')) return Promise.reject(new Error('ofm down'))
+      if (href.includes('tiles.openfreemap.org/planet')) return Promise.reject(new Error('ofm down'))
       if (href.includes('google-tiles-session')) {
         return jsonResponse({
           tileUrl: '/api/google-tiles-proxy?z={z}&x={x}&y={y}&session=test',
@@ -261,7 +261,7 @@ describe('useBasemapStyle street provider selection', () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const href = String(url)
       if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
-      if (href.includes('tiles.openfreemap.org/styles/')) return jsonResponse(OPENFREEMAP_STYLE)
+      if (href.includes('tiles.openfreemap.org/planet')) return jsonResponse(OPENFREEMAP_STYLE)
       if (href.includes('google-tiles-session')) {
         return jsonResponse({
           tileUrl: '/api/google-tiles-proxy?z={z}&x={x}&y={y}&session=test',
@@ -291,7 +291,7 @@ describe('useBasemapStyle street provider selection', () => {
     const fetchMock = vi.fn((url) => {
       const href = String(url)
       if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
-      if (href.includes('tiles.openfreemap.org/styles/')) return jsonResponse(OPENFREEMAP_STYLE)
+      if (href.includes('tiles.openfreemap.org/planet')) return jsonResponse(OPENFREEMAP_STYLE)
       return Promise.reject(new Error(`unexpected ${href}`))
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -300,13 +300,13 @@ describe('useBasemapStyle street provider selection', () => {
     await waitFor(() => {
       expect(screen.getByTestId('status').textContent).toMatch(/^ready:openfreemap:light:/)
     })
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/styles/bright'))).toBe(true)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/planet'))).toBe(true)
 
     rerender(<BasemapHarness mapStyle="street" uiTheme="dark" />)
     await waitFor(() => {
       expect(screen.getByTestId('status').textContent).toMatch(/^ready:openfreemap:dark:/)
     })
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/styles/dark'))).toBe(true)
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/planet')).length).toBeGreaterThan(1)
 
     rerender(<BasemapHarness mapStyle="street" uiTheme="glass" />)
     await waitFor(() => {

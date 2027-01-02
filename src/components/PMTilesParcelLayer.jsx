@@ -81,11 +81,12 @@ function parcelLabelLayerLayout() {
   }
 }
 
-function parcelLabelLayerPaint() {
+function parcelLabelLayerPaint(mapStyle, uiTheme) {
+  const lightStreet = mapStyle === 'street' && uiTheme === 'light'
   return {
-    'text-color': '#ffffff',
-    'text-halo-color': 'rgba(0,0,0,0.8)',
-    'text-halo-width': 1.5,
+    'text-color': lightStreet ? '#111827' : '#ffffff',
+    'text-halo-color': lightStreet ? '#ffffff' : 'rgba(0,0,0,0.8)',
+    'text-halo-width': 1.6,
   }
 }
 
@@ -538,6 +539,17 @@ export function PMTilesParcelLayer({
     }
   }, [boundaryColor, boundaryOpacity, mapStyle, uiTheme, clickedParcelId, applyClickedHighlight, clearClickedHighlight])
 
+  useEffect(() => {
+    const map = mapRef?.current
+    if (!map || !safeGetLayer(map, LABEL_LAYER)) return
+    const paint = parcelLabelLayerPaint(mapStyle, uiTheme)
+    try {
+      map.setPaintProperty(LABEL_LAYER, 'text-color', paint['text-color'])
+      map.setPaintProperty(LABEL_LAYER, 'text-halo-color', paint['text-halo-color'])
+      map.setPaintProperty(LABEL_LAYER, 'text-halo-width', paint['text-halo-width'])
+    } catch { /* style swap in progress */ }
+  }, [mapRef, mapStyle, uiTheme])
+
   const setSelectedFeatureState = useCallback((map, featureStateId, selected) => {
     setParcelFeatureState(map, featureStateId, { selected: !!selected })
   }, [])
@@ -854,7 +866,7 @@ export function PMTilesParcelLayer({
             source: LABEL_SOURCE,
             minzoom: 17,
             layout: parcelLabelLayerLayout(),
-            paint: parcelLabelLayerPaint(),
+            paint: parcelLabelLayerPaint(mapStyleRef.current, uiThemeRef.current),
           })
         }
         layersAddedRef.current = true
@@ -1097,7 +1109,7 @@ export function PMTilesParcelLayer({
         source: LABEL_SOURCE,
         minzoom: 17,
         layout: parcelLabelLayerLayout(),
-        paint: parcelLabelLayerPaint(),
+        paint: parcelLabelLayerPaint(mapStyleRef.current, uiThemeRef.current),
       })
       layersAddedRef.current = true
       repaint()

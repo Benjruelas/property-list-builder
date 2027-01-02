@@ -1,5 +1,6 @@
 import { resolveApiUrl } from '../utils/apiBase'
 import { normalizeUiTheme } from '../utils/uiTheme'
+import { buildStreetBasemapStyle, OPENFREEMAP_PLANET_URL } from './streetBasemapStyle'
 
 /** Bright is a light street style without 3D buildings — better for parcel outlines. */
 export const OPENFREEMAP_STREET_STYLE_URL = 'https://tiles.openfreemap.org/styles/bright'
@@ -207,20 +208,20 @@ export async function resolveOpenFreeMapStreetEnabled(opts = {}) {
 }
 
 /**
- * Fetch and validate the OpenFreeMap street style for the active UI theme.
+ * Build the custom OpenFreeMap street style after confirming the planet source is reachable.
  * @param {{ timeoutMs?: number, url?: string, theme?: string }} [opts]
  */
 export async function fetchOpenFreeMapStreetStyle(opts = {}) {
   const timeoutMs = opts.timeoutMs ?? OPENFREEMAP_STYLE_FETCH_TIMEOUT_MS
   const theme = normalizeUiTheme(opts.theme)
-  const url = opts.url || getOpenFreeMapStreetStyleUrl(theme)
+  const url = opts.url || OPENFREEMAP_PLANET_URL
   const res = await fetchJsonWithTimeout(url, timeoutMs)
   if (!res.ok) {
     throw new Error(`OpenFreeMap style HTTP ${res.status}`)
   }
-  const style = await res.json()
+  const style = buildStreetBasemapStyle(theme)
   if (!isValidOpenFreeMapStyle(style)) {
     throw new Error('Invalid OpenFreeMap style')
   }
-  return adaptOpenFreeMapStyle(style, { theme })
+  return style
 }

@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { getModalPortalContainer } from './utils/modalPortal'
-import MapGL, { AttributionControl, Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
+import MapGL, { Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { CompassOrientation } from './components/CompassOrientation'
 import { PMTilesParcelLayer } from './components/PMTilesParcelLayer'
@@ -756,6 +756,27 @@ function App() {
     enabled: showMap,
     uiTheme: settings.uiTheme,
   })
+  useEffect(() => {
+    if (!mapReady) return undefined
+    const map = mapInstanceRef.current
+    if (!map) return undefined
+    const publish = () => {
+      try {
+        if (import.meta.env.VITE_E2E !== '1') return
+        const ids = (map.getStyle()?.layers || []).map((layer) => layer.id)
+        document.documentElement.dataset.mapLayers = ids.join(',')
+      } catch {
+        /* style swapping */
+      }
+    }
+    publish()
+    map.on?.('idle', publish)
+    map.on?.('styledata', publish)
+    return () => {
+      map.off?.('idle', publish)
+      map.off?.('styledata', publish)
+    }
+  }, [mapReady, basemapStyle])
   useEffect(() => {
     if (!showMap || basemapProvider !== 'openfreemap' || mapReady) return undefined
     const timer = window.setTimeout(() => {
@@ -4732,6 +4753,7 @@ function App() {
             const map = evt.target
             mapInstanceRef.current = map
             mapRef.current = map
+            if (import.meta.env.VITE_E2E === '1') window.__ksMap = map
             setMapReady(true)
             // iOS black-translucent: canvas can mount against a short box; remeasure
             // after layout so tiles fill under the floating action bar.
@@ -4763,12 +4785,12 @@ function App() {
           maxZoom={20.5}
           maxPitch={0}
           attributionControl={false}
+          maplibreLogo={false}
           dragRotate={true}
           touchZoomRotate={true}
           pitchWithRotate={false}
           touchPitch={false}
         >
-          <AttributionControl compact position="bottom-left" />
           <CompassOrientation
             isActive={isCompassActive}
             mapRef={mapInstanceRef}

@@ -1,4 +1,5 @@
-import { CARTO_LABEL_ATTRIBUTION, CARTO_LABELS_LAYER_ID, getCartoLabelTileUrl, GLYPHS_URL } from './mapProviders'
+import { GLYPHS_URL } from './mapProviders'
+import { satelliteLabelSourcesAndLayers } from './streetBasemapStyle'
 
 /** Minimal style shown while basemap session loads (covered by AppLoadingScreen). */
 export function buildEmptyMapStyle() {
@@ -37,21 +38,18 @@ export function buildMapStyle(basemapSource, mapStyleSetting) {
     },
   ]
 
-  // Satellite and hybrid imagery has no baked-in labels — overlay CARTO label tiles.
-  const labelTiles = getCartoLabelTileUrl(mapStyleSetting)
-  if (labelTiles) {
-    sources['carto-labels'] = {
-      type: 'raster',
-      tiles: [labelTiles],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: CARTO_LABEL_ATTRIBUTION,
+  // Satellite and hybrid imagery has no baked-in labels — overlay the same
+  // theme-invariant vector street names, house numbers, and POIs used on street.
+  if (mapStyleSetting === 'satellite' || mapStyleSetting === 'hybrid') {
+    const labels = satelliteLabelSourcesAndLayers()
+    Object.assign(sources, labels.sources)
+    layers.push(...labels.layers)
+    return {
+      version: 8,
+      sources,
+      layers,
+      glyphs: labels.glyphs,
     }
-    layers.push({
-      id: CARTO_LABELS_LAYER_ID,
-      type: 'raster',
-      source: 'carto-labels',
-    })
   }
 
   return {
