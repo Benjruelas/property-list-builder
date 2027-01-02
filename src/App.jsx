@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, lazy, Suspense } from 'react'
 import { createPortal } from 'react-dom'
 import { getModalPortalContainer } from './utils/modalPortal'
-import MapGL, { AttributionControl, Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
+import MapGL, { Marker as MapMarker, Source, Layer } from 'react-map-gl/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { CompassOrientation } from './components/CompassOrientation'
 import { PMTilesParcelLayer } from './components/PMTilesParcelLayer'
@@ -121,6 +121,7 @@ import { templateToCreateDealPrefill } from './utils/dealTemplates'
 import { AppLoadingScreen } from './components/AppLoadingScreen'
 import { getAppLoadingMessage } from './config/appLoadingMessages'
 import { isBootAppReady } from './utils/bootAppReady'
+import { isPhoneMapChromeReady, shouldShowMapActionBar, shouldShowMapOffice } from './utils/mapChromeReady'
 import { getPublicRouteFromWindow } from './utils/publicLinks'
 import {
   resolvePendingShareClaimToken,
@@ -754,7 +755,34 @@ function App() {
   } = useBasemapStyle(settings.mapStyle, {
     onTileUrlRefresh: refreshBasemapTiles,
     enabled: showMap,
+    uiTheme: settings.uiTheme,
   })
+  useEffect(() => {
+    if (!mapReady) return undefined
+    const map = mapInstanceRef.current
+    if (!map) return undefined
+    const publish = () => {
+      try {
+        if (import.meta.env.VITE_E2E !== '1') return
+        const ids = (map.getStyle()?.layers || []).map((layer) => layer.id)
+        document.documentElement.dataset.mapLayers = ids.join(',')
+        document.documentElement.dataset.clickedParcel = clickedParcelId || ''
+      } catch {
+        /* style swapping */
+      }
+    }
+    publish()
+    map.on?.('idle', publish)
+    map.on?.('styledata', publish)
+    return () => {
+      map.off?.('idle', publish)
+      map.off?.('styledata', publish)
+    }
+  }, [mapReady, basemapStyle, clickedParcelId])
+  useEffect(() => {
+    if (import.meta.env.VITE_E2E !== '1') return
+    document.documentElement.dataset.clickedParcel = clickedParcelId || ''
+  }, [clickedParcelId])
   useEffect(() => {
     if (!showMap || basemapProvider !== 'openfreemap' || mapReady) return undefined
     const timer = window.setTimeout(() => {
@@ -784,16 +812,40 @@ function App() {
     [authLoading, basemapStatus, mapReady, currentUser, leadsLoading, leadsBootSettled]
   )
   const showHome = desktopShell.enabled && desktopShell.page === 'home' && !welcomeTourActive
-  const hideMapOffice =
-    desktopShell.enabled
-    || bootSplashVisible
-    || shouldShowLocationOnboarding({ currentUser, permissionsReady, bootSplashVisible, desktopHome: showHome })
-    || shouldShowNotificationOnboarding({
-      currentUser,
-      permissionsReady,
-      notificationsReady,
-      bootSplashVisible,
-    })
+  const locationOnboarding = shouldShowLocationOnboarding({
+    currentUser,
+    permissionsReady,
+    bootSplashVisible,
+    desktopHome: showHome,
+  })
+  const notificationOnboarding = shouldShowNotificationOnboarding({
+    currentUser,
+    permissionsReady,
+    notificationsReady,
+    bootSplashVisible,
+  })
+  const phoneMapChromeReady = isPhoneMapChromeReady({
+    bootSplashVisible,
+    locationOnboarding,
+    notificationOnboarding,
+  })
+  const showMapActionBar = shouldShowMapActionBar({
+    showMap,
+    desktopShell: desktopShell.enabled,
+    phoneChromeReady: phoneMapChromeReady,
+  })
+  const showMapOffice = shouldShowMapOffice({
+    desktopShell: desktopShell.enabled,
+    phoneChromeReady: phoneMapChromeReady,
+  })
+  const mapChromeConcealed = Boolean(mapOfficeOpen)
+  useLayoutEffect(() => {
+    if (mapChromeConcealed) document.documentElement.dataset.mapChromeConcealed = '1'
+    else delete document.documentElement.dataset.mapChromeConcealed
+    return () => {
+      delete document.documentElement.dataset.mapChromeConcealed
+    }
+  }, [mapChromeConcealed])
   const mapInitialViewState = useMemo(() => ({
     longitude: -96.7970,
     latitude: 32.7767,
@@ -4731,6 +4783,7 @@ function App() {
             const map = evt.target
             mapInstanceRef.current = map
             mapRef.current = map
+            if (import.meta.env.VITE_E2E === '1') window.__ksMap = map
             setMapReady(true)
             // iOS black-translucent: canvas can mount against a short box; remeasure
             // after layout so tiles fill under the floating action bar.
@@ -4762,12 +4815,12 @@ function App() {
           maxZoom={20.5}
           maxPitch={0}
           attributionControl={false}
+          maplibreLogo={false}
           dragRotate={true}
           touchZoomRotate={true}
           pitchWithRotate={false}
           touchPitch={false}
         >
-          <AttributionControl compact position="bottom-left" />
           <CompassOrientation
             isActive={isCompassActive}
             mapRef={mapInstanceRef}
@@ -4794,6 +4847,8 @@ function App() {
             dealCountByLead={dealCountByLead}
             boundaryColor={settings.parcelBoundaryColor}
             boundaryOpacity={settings.parcelBoundaryOpacity}
+            mapStyle={settings.mapStyle}
+            uiTheme={settings.uiTheme}
             onLayerReady={(layerFunctions) => {
               parcelLayerRef.current = layerFunctions
             }}
@@ -4814,8 +4869,17 @@ function App() {
             savedPathsToShow={paths.filter(p => visiblePathIds.includes(p.id))}
             pathColorMap={pathColorMap}
             smoothingLevel={settings.pathSmoothing}
+            mapStyle={settings.mapStyle}
+            uiTheme={settings.uiTheme}
           />
-          {isTeamAdminViewer ? <TeamLivePathsLayer sessions={teamLiveSessions} /> : null}
+          {isTeamAdminViewer ? (
+            <TeamLivePathsLayer
+              sessions={teamLiveSessions}
+              mapStyle={settings.mapStyle}
+              uiTheme={settings.uiTheme}
+              mapRef={mapInstanceRef}
+            />
+          ) : null}
           <LocationMarker />
           <HailStormBasemapDim active={!!selectedHailEvent} />
           {selectedHailEvent ? (
@@ -4867,7 +4931,7 @@ function App() {
         </button>
       ) : null}
 
-      {showMap ? (
+      {showMapActionBar ? (
       <MapControls
         searchSlot={(
           <AddressSearch
@@ -4956,9 +5020,10 @@ function App() {
       />
       ) : null}
 
-      {!hideMapOffice && (
+      {showMapOffice && (
         <MapOffice
           open={mapOfficeOpen}
+          faded={mapOfficeOpen}
           onOpenChange={setMapOfficeOpen}
           activeId={
             isDealPipelineOpen ? 'pipes'

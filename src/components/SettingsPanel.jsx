@@ -26,6 +26,7 @@ import { TeamSettingsSection } from './TeamSettingsSection'
 import { GoogleBusinessProfileSection } from './settings/GoogleBusinessProfileSection'
 import { BillingSettingsSection } from './settings/BillingSettingsSection'
 import { LegalFooterLinks } from './legal/LegalFooterLinks'
+import { MAP_DATA_CREDITS } from '../config/mapCredits'
 
 const MAP_STYLES = [
   { value: 'satellite', label: 'Satellite' },
@@ -873,6 +874,27 @@ export function SettingsPanel({
               </button>
             )}
           </div>
+
+          <Section panelOpen={isOpen} icon={Map} title="Map data">
+            <p className="settings-map-data-copy text-xs">
+              Map credits are listed here so the map itself stays clear.
+            </p>
+            <ul className="space-y-2">
+              {MAP_DATA_CREDITS.map((credit) => (
+                <li key={credit.name} className="text-sm">
+                  <a
+                    href={credit.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-blue-300 hover:text-blue-200 underline"
+                  >
+                    {credit.name}
+                  </a>
+                  <span className="settings-map-data-copy block text-xs">{credit.detail}</span>
+                </li>
+              ))}
+            </ul>
+          </Section>
 
           <LegalFooterLinks className="mt-6 pt-4 border-t border-white/15 text-white/50 [&_a]:text-blue-300 [&_a:hover]:text-blue-200" />
         </div>

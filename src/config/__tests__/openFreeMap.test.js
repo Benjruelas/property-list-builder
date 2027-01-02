@@ -4,15 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   adaptOpenFreeMapStyle,
   fetchOpenFreeMapStreetStyle,
+  getOpenFreeMapStreetStyleUrl,
   isOpenFreeMapResourceError,
   isOpenFreeMapStreetBuildEnabled,
   isValidOpenFreeMapStyle,
   OPENFREEMAP_ATTRIBUTION,
+  OPENFREEMAP_DARK_STYLE_URL,
   OPENFREEMAP_LOCAL_OVERRIDE_KEY,
   OPENFREEMAP_STREET_STYLE_URL,
   parseOpenFreeMapFlag,
   readClientOpenFreeMapOverride,
   resolveOpenFreeMapStreetEnabled,
+  themeOpenFreeMapStreetStyle,
 } from '../openFreeMap'
 
 const VALID_STYLE = {
@@ -45,6 +48,36 @@ describe('OpenFreeMap style helpers', () => {
     expect(adapted.sources.openmaptiles.attribution).toBe(OPENFREEMAP_ATTRIBUTION)
     expect(OPENFREEMAP_ATTRIBUTION).toContain('OpenStreetMap')
     expect(OPENFREEMAP_ATTRIBUTION).toContain('OpenFreeMap')
+  })
+
+  it('picks OpenFreeMap street styles from the UI theme', () => {
+    expect(getOpenFreeMapStreetStyleUrl('light')).toBe(OPENFREEMAP_STREET_STYLE_URL)
+    expect(getOpenFreeMapStreetStyleUrl('dark')).toBe(OPENFREEMAP_DARK_STYLE_URL)
+    expect(getOpenFreeMapStreetStyleUrl('glass')).toBe(OPENFREEMAP_DARK_STYLE_URL)
+  })
+
+  it('lifts dark labels and retints glass fills', () => {
+    const dark = themeOpenFreeMapStreetStyle({
+      layers: [
+        { id: 'background', type: 'background', paint: { 'background-color': 'rgb(12,12,12)' } },
+        { id: 'place_city', type: 'symbol', paint: { 'text-color': 'rgb(101,101,101)' } },
+      ],
+    }, 'dark')
+    expect(dark.layers[1].paint['text-color']).toBe('#f1f5f9')
+
+    const glass = adaptOpenFreeMapStyle({
+      version: 8,
+      sources: { openmaptiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+      layers: [
+        { id: 'background', type: 'background', paint: { 'background-color': 'rgb(12,12,12)' } },
+        { id: 'water', type: 'fill', paint: { 'fill-color': 'rgb(27,27,29)' } },
+        { id: 'place_city', type: 'symbol', paint: { 'text-color': 'rgb(101,101,101)' } },
+      ],
+    }, { theme: 'glass' })
+    expect(glass.metadata['knockscout:theme']).toBe('glass')
+    expect(glass.layers[0].paint['background-color']).toBe('#121826')
+    expect(glass.layers[1].paint['fill-color']).toBe('#1a2740')
+    expect(glass.layers[2].paint['text-color']).toBe('#e0f2fe')
   })
 
   it('detects OpenFreeMap resource errors', () => {
@@ -91,12 +124,28 @@ describe('fetchOpenFreeMapStreetStyle', () => {
       ok: true,
       json: async () => VALID_STYLE,
     })))
-    const style = await fetchOpenFreeMapStreetStyle()
+    const style = await fetchOpenFreeMapStreetStyle({ theme: 'light' })
     expect(style.sources.openmaptiles.url).toContain('openfreemap.org')
+    expect(style.metadata['knockscout:theme']).toBe('light')
     expect(fetch).toHaveBeenCalledWith(
-      OPENFREEMAP_STREET_STYLE_URL,
+      'https://tiles.openfreemap.org/planet',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     )
+    expect(style.layers.some((layer) => layer.id === 'basemap-street-label')).toBe(true)
+    expect(style.layers.some((layer) => layer.type === 'symbol' && layer.layout?.['icon-image'])).toBe(false)
+  })
+
+  it('builds distinct custom styles for dark and glass themes', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({}),
+    })))
+    const dark = await fetchOpenFreeMapStreetStyle({ theme: 'dark' })
+    const glass = await fetchOpenFreeMapStreetStyle({ theme: 'glass' })
+    expect(dark.metadata['knockscout:theme']).toBe('dark')
+    expect(glass.metadata['knockscout:theme']).toBe('glass')
+    expect(dark.layers.find((layer) => layer.id === 'background').paint['background-color']).toBe('#0a0a0a')
+    expect(glass.layers.find((layer) => layer.id === 'background').paint['background-color']).toBe('#121826')
   })
 
   it('aborts a hung style fetch after the timeout', async () => {

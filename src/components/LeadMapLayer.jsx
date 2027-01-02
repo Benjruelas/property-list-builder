@@ -13,12 +13,18 @@ import {
   heatmapPaintForColor,
   leadGlowPaint,
   PARCEL_CLOSE_ZOOM,
+  LEAD_MAP_SOURCE_ID,
+  LEAD_GLOW_LAYER_ID,
+  LEAD_CORE_LAYER_ID,
+  LEAD_ICON_LAYER_ID,
+  ensureLeadMapLayers,
 } from '@/utils/leadMapStyle'
+import { queryRenderedFeaturesSafe } from '@/utils/mapQuery'
 
-const SOURCE_ID = 'leads-map'
-const GLOW_LAYER = 'leads-map-glow'
-const CORE_LAYER = 'leads-map-core'
-const ICON_LAYER = 'leads-map-icon'
+const SOURCE_ID = LEAD_MAP_SOURCE_ID
+const GLOW_LAYER = LEAD_GLOW_LAYER_ID
+const CORE_LAYER = LEAD_CORE_LAYER_ID
+const ICON_LAYER = LEAD_ICON_LAYER_ID
 const ICON_ID = 'leads-map-user-icon'
 
 function colorLayerKey(hex) {
@@ -67,15 +73,7 @@ function ensureLeadIcon(map) {
 }
 
 function queryParcelFeatures(map) {
-  try {
-    const layers = PARCEL_FILL_LAYERS.filter((id) => {
-      try { return !!map.getLayer?.(id) } catch { return false }
-    })
-    if (!layers.length) return []
-    return map.queryRenderedFeatures({ layers }) || []
-  } catch {
-    return []
-  }
+  return queryRenderedFeaturesSafe(map, null, { layers: PARCEL_FILL_LAYERS })
 }
 
 /**
@@ -129,7 +127,10 @@ export function LeadMapLayer({
 
     const syncLabelStack = () => {
       try {
-        setLabelBeforeId(map.getLayer?.(CARTO_LABELS_LAYER_ID) ? CARTO_LABELS_LAYER_ID : undefined)
+        const beforeId = map.getLayer?.('basemap-place-label')
+          ? 'basemap-place-label'
+          : (map.getLayer?.(CARTO_LABELS_LAYER_ID) ? CARTO_LABELS_LAYER_ID : undefined)
+        setLabelBeforeId(beforeId)
       } catch {
         setLabelBeforeId(undefined)
       }
@@ -181,12 +182,22 @@ export function LeadMapLayer({
     const map = mapRef?.current
     if (!map) return undefined
 
-    const register = () => ensureLeadIcon(map)
+    const register = () => {
+      ensureLeadIcon(map)
+      if (geojson.features.length) {
+        ensureLeadMapLayers(map, {
+          visible: visibleRef.current,
+          beforeId: map.getLayer?.(CARTO_LABELS_LAYER_ID) ? CARTO_LABELS_LAYER_ID : undefined,
+        })
+      }
+    }
     register()
     map.on?.('style.load', register)
+    map.on?.('styledata', register)
     map.on?.('load', register)
     return () => {
       map.off?.('style.load', register)
+      map.off?.('styledata', register)
       map.off?.('load', register)
     }
   }, [mapRef, mapReady, geojson.features.length])
@@ -225,7 +236,7 @@ export function LeadMapLayer({
     const onClick = (e) => {
       if (!visibleRef.current) return
       const leadId = e.features?.[0]?.properties?.leadId
-        || (map.queryRenderedFeatures?.(e.point, { layers: interactiveIds }) || [])[0]?.properties?.leadId
+        || queryRenderedFeaturesSafe(map, e.point, { layers: interactiveIds })[0]?.properties?.leadId
       if (!leadId) return
       e.originalEvent?.stopPropagation?.()
       e.preventDefault?.()
@@ -243,16 +254,31 @@ export function LeadMapLayer({
     }
 
     // Wait until layers exist (Source/Layer mount after first paint).
+    // Style swaps drop the layers, so re-bind when they come back.
     let attached = false
+    const detach = () => {
+      if (!attached) return
+      attached = false
+      for (const layerId of interactiveIds) {
+        map.off('click', layerId, onClick)
+        map.off('mouseenter', layerId, onEnter)
+        map.off('mouseleave', layerId, onLeave)
+      }
+    }
     const tryAttach = () => {
       try {
-        if (!map.getLayer?.(CORE_LAYER)) return
+        if (!map.getLayer?.(CORE_LAYER) && !map.getLayer?.(GLOW_LAYER)) {
+          detach()
+          return
+        }
       } catch {
+        detach()
         return
       }
       if (attached) return
       attached = true
       for (const layerId of interactiveIds) {
+        if (!map.getLayer?.(layerId)) continue
         map.on('click', layerId, onClick)
         map.on('mouseenter', layerId, onEnter)
         map.on('mouseleave', layerId, onLeave)
@@ -261,16 +287,12 @@ export function LeadMapLayer({
 
     tryAttach()
     map.on('idle', tryAttach)
+    map.on('style.load', tryAttach)
 
     return () => {
       map.off('idle', tryAttach)
-      if (attached) {
-        for (const layerId of interactiveIds) {
-          map.off('click', layerId, onClick)
-          map.off('mouseenter', layerId, onEnter)
-          map.off('mouseleave', layerId, onLeave)
-        }
-      }
+      map.off('style.load', tryAttach)
+      detach()
       const canvas = map.getCanvas?.()
       if (canvas) canvas.style.cursor = ''
     }
@@ -301,7 +323,6 @@ export function LeadMapLayer({
         id={GLOW_LAYER}
         type="circle"
         minzoom={DOTS_MIN_ZOOM}
-        beforeId={labelBeforeId}
         layout={{ visibility: layerVisibility }}
         paint={leadGlowPaint()}
       />
@@ -309,7 +330,6 @@ export function LeadMapLayer({
         id={CORE_LAYER}
         type="circle"
         minzoom={DOTS_MIN_ZOOM}
-        beforeId={labelBeforeId}
         layout={{ visibility: layerVisibility }}
         paint={{
           'circle-color': ['get', 'color'],
@@ -342,7 +362,6 @@ export function LeadMapLayer({
         id={ICON_LAYER}
         type="symbol"
         minzoom={DOTS_MIN_ZOOM}
-        beforeId={labelBeforeId}
         layout={{
           visibility: layerVisibility,
           'icon-image': ICON_ID,

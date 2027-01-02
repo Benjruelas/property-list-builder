@@ -8,6 +8,7 @@ import {
   resolveOpenFreeMapStreetEnabled,
 } from '../config/openFreeMap'
 import { resolveApiUrl } from '../utils/apiBase'
+import { normalizeUiTheme } from '../utils/uiTheme'
 
 const SESSION_REFRESH_BUFFER_MS = 120_000
 /** Max wait for Google tiles session so the boot splash cannot hang forever (iOS/Safari). */
@@ -39,9 +40,9 @@ function persistSession(mapStyleSetting, data) {
   }
 }
 
-function readyStateFromSession(mapStyleSetting, sessionData) {
+function readyStateFromSession(mapStyleSetting, sessionData, uiTheme) {
   return {
-    mapStyle: buildMapStyle(normalizeGoogleSource(sessionData), mapStyleSetting),
+    mapStyle: buildMapStyle(normalizeGoogleSource(sessionData), mapStyleSetting, { uiTheme }),
     basemapStatus: 'ready',
     basemapProvider: 'google',
   }
@@ -73,23 +74,27 @@ export async function fetchGoogleTilesSession(mapStyleSetting, opts = {}) {
 
 /**
  * Loads the basemap for the active map style.
- * Street prefers OpenFreeMap Bright, then Google, then Mapbox.
- * Satellite (default) and hybrid stay on Google with a Mapbox fallback.
+ * Street prefers a theme-matched OpenFreeMap style, then Google, then Mapbox.
+ * Satellite (default) and hybrid stay on Google with a Mapbox fallback and ignore UI theme.
  * Reuses a valid Google session from sessionStorage so repeat visits skip the API round-trip.
  * @param {'satellite' | 'street' | 'hybrid'} mapStyleSetting
- * @param {{ onTileUrlRefresh?: (tileUrl: string) => void }} [options]
+ * @param {{ onTileUrlRefresh?: (tileUrl: string) => void, enabled?: boolean, uiTheme?: string }} [options]
  */
 export function useBasemapStyle(mapStyleSetting, options = {}) {
   const enabled = options.enabled !== false
+  const uiTheme = normalizeUiTheme(options.uiTheme)
+  const streetThemeKey = mapStyleSetting === 'street' ? uiTheme : 'invariant'
   const onTileUrlRefreshRef = useRef(options.onTileUrlRefresh)
   onTileUrlRefreshRef.current = options.onTileUrlRefresh
+  const uiThemeRef = useRef(uiTheme)
+  uiThemeRef.current = uiTheme
 
   const [state, setState] = useState(() => {
     // Street may switch to OpenFreeMap; do not flash a cached Google street session.
     if (mapStyleSetting === 'street') return loadingState()
     const cached = readPersistedSession(mapStyleSetting)
     if (!cached) return loadingState()
-    return readyStateFromSession(mapStyleSetting, cached)
+    return readyStateFromSession(mapStyleSetting, cached, uiTheme)
   })
 
   const sessionCacheRef = useRef({})
@@ -101,7 +106,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
 
   const applyBasemapSource = useCallback((basemapSource, provider) => {
     setState({
-      mapStyle: buildMapStyle(basemapSource, mapStyleSetting),
+      mapStyle: buildMapStyle(basemapSource, mapStyleSetting, { uiTheme: uiThemeRef.current }),
       basemapStatus: 'ready',
       basemapProvider: provider,
     })
@@ -117,7 +122,10 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
   }, [])
 
   const applyMapboxFallback = useCallback((background) => {
-    const fallback = getMapboxFallbackSource(mapStyleSetting)
+    const fallback = getMapboxFallbackSource(
+      mapStyleSetting,
+      mapStyleSetting === 'street' ? uiThemeRef.current : undefined,
+    )
     if (!fallback) return false
     if (!background) {
       applyBasemapSource(fallback, 'mapbox')
@@ -184,7 +192,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
         const ofmEnabled = await resolveOpenFreeMapStreetEnabled()
         if (loadId !== loadIdRef.current) return
         if (ofmEnabled) {
-          const style = await fetchOpenFreeMapStreetStyle()
+          const style = await fetchOpenFreeMapStreetStyle({ theme: uiThemeRef.current })
           if (loadId !== loadIdRef.current) return
           applyOpenFreeMapStyle(style)
           return
@@ -196,7 +204,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
     }
 
     await loadGoogleOrMapbox({ background })
-  }, [mapStyleSetting, applyOpenFreeMapStyle, loadGoogleOrMapbox])
+  }, [mapStyleSetting, streetThemeKey, applyOpenFreeMapStyle, loadGoogleOrMapbox])
 
   const fallbackStreetBasemap = useCallback(() => {
     if (mapStyleSetting !== 'street') return
@@ -224,7 +232,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
   useEffect(() => {
     skipOpenFreeMapRef.current = false
     openFreeMapErrorCountRef.current = 0
-  }, [mapStyleSetting])
+  }, [mapStyleSetting, streetThemeKey])
 
   useEffect(() => {
     if (!enabled) return undefined
@@ -232,13 +240,13 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
       const persisted = readPersistedSession(mapStyleSetting)
       if (persisted) {
         sessionCacheRef.current[mapStyleSetting] = persisted
-        setState(readyStateFromSession(mapStyleSetting, persisted))
+        setState(readyStateFromSession(mapStyleSetting, persisted, uiThemeRef.current))
         loadBasemap({ background: true })
         return
       }
     }
     loadBasemap({ background: false })
-  }, [enabled, mapStyleSetting, loadBasemap])
+  }, [enabled, mapStyleSetting, streetThemeKey, loadBasemap])
 
   useEffect(() => {
     if (!enabled) return undefined

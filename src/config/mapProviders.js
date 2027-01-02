@@ -1,4 +1,5 @@
 import { resolveApiUrl } from '../utils/apiBase'
+import { normalizeUiTheme } from '../utils/uiTheme'
 
 /** Map style settings (Settings panel) → Google session API mapType param */
 export const MAP_STYLE_SETTINGS = ['satellite', 'street', 'hybrid']
@@ -54,17 +55,20 @@ const MAPBOX_TOKEN = () => import.meta.env.VITE_MAPBOX_ACCESS_TOKEN || ''
 
 /**
  * Mapbox raster fallback when Google session is unavailable.
+ * Street follows the UI theme. Satellite and hybrid ignore theme.
  * @param {'satellite' | 'street' | 'hybrid'} mapStyleSetting
+ * @param {string} [uiTheme]
  * @returns {{ tileUrl: string, tileSize: number, maxzoom: number, attribution: string, provider: 'mapbox' } | null}
  */
-export function getMapboxFallbackSource(mapStyleSetting) {
+export function getMapboxFallbackSource(mapStyleSetting, uiTheme) {
   const token = MAPBOX_TOKEN()
   if (!token) return null
 
   if (mapStyleSetting === 'street') {
+    const streetStyle = normalizeUiTheme(uiTheme) === 'light' ? 'streets-v12' : 'dark-v11'
     return {
       provider: 'mapbox',
-      tileUrl: `https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/512/{z}/{x}/{y}@2x?access_token=${token}`,
+      tileUrl: `https://api.mapbox.com/styles/v1/mapbox/${streetStyle}/tiles/512/{z}/{x}/{y}@2x?access_token=${token}`,
       tileSize: 512,
       maxzoom: 22,
       attribution: '&copy; Mapbox &copy; OpenStreetMap',

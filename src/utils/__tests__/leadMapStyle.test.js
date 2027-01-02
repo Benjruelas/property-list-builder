@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { CARTO_LABELS_LAYER_ID } from '@/config/mapProviders'
-import { heatmapPaintForColor, heatmapZoomedOutOpacity, leadGlowPaint } from '../leadMapStyle'
+import {
+  ensureLeadMapLayers,
+  heatmapPaintForColor,
+  heatmapZoomedOutOpacity,
+  LEAD_GLOW_LAYER_ID,
+  LEAD_MAP_SOURCE_ID,
+  leadGlowPaint,
+} from '../leadMapStyle'
 
 describe('leadMapStyle', () => {
   it('keeps zoomed-out heatmap translucent so city names stay readable', () => {
@@ -19,5 +26,18 @@ describe('leadMapStyle', () => {
 
   it('exposes the CARTO labels layer id for stacking under city names', () => {
     expect(CARTO_LABELS_LAYER_ID).toBe('carto-labels-layer')
+  })
+
+  it('re-adds the lead glow layer after a style swap', () => {
+    const layers = new Map()
+    const map = {
+      style: {},
+      getSource: (id) => (id === LEAD_MAP_SOURCE_ID ? { id } : undefined),
+      getLayer: (id) => layers.get(id),
+      addLayer: (layer) => { layers.set(layer.id, layer) },
+    }
+    expect(map.getLayer(LEAD_GLOW_LAYER_ID)).toBeUndefined()
+    expect(ensureLeadMapLayers(map)).toBe(true)
+    expect(map.getLayer(LEAD_GLOW_LAYER_ID)?.id).toBe(LEAD_GLOW_LAYER_ID)
   })
 })

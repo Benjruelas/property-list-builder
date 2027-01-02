@@ -39,6 +39,7 @@ export function ParcelPopupV1({
             '.map-tool-orbit',
             '.map-search-stack',
             '.map-office',
+            '.desktop-nav',
             '.tour-parcel-intro-stack',
             '.tour-demo-parcel-anchor',
             '.tour-tooltip',

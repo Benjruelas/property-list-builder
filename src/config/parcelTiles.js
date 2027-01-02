@@ -30,6 +30,26 @@ export function parcelLineLayerId(sourceLayer) {
 export const PARCEL_FILL_LAYERS = PARCEL_SOURCE_LAYERS.map(parcelFillLayerId)
 export const PARCEL_LINE_LAYERS = PARCEL_SOURCE_LAYERS.map(parcelLineLayerId)
 
+export function parcelCasingLayerId(sourceLayer, ring = 'outer') {
+  const base = sourceLayer === 'parcel_us' ? 'parcels-casing' : `parcels-casing-${sourceLayer}`
+  return ring === 'inner' ? `${base}-inner` : base
+}
+
+export function parcelSelectedFillLayerId(sourceLayer) {
+  return sourceLayer === 'parcel_us' ? 'parcels-selected-fill' : `parcels-selected-fill-${sourceLayer}`
+}
+
+export function parcelSelectedLineLayerId(sourceLayer) {
+  return sourceLayer === 'parcel_us' ? 'parcels-selected-line' : `parcels-selected-line-${sourceLayer}`
+}
+
+export const PARCEL_CASING_LAYERS = PARCEL_SOURCE_LAYERS.flatMap((layer) => [
+  parcelCasingLayerId(layer, 'outer'),
+  parcelCasingLayerId(layer, 'inner'),
+])
+export const PARCEL_SELECTED_FILL_LAYERS = PARCEL_SOURCE_LAYERS.map(parcelSelectedFillLayerId)
+export const PARCEL_SELECTED_LINE_LAYERS = PARCEL_SOURCE_LAYERS.map(parcelSelectedLineLayerId)
+
 export function parcelPromoteId() {
   return Object.fromEntries(PARCEL_SOURCE_LAYERS.map((layer) => [layer, 'lrid']))
 }

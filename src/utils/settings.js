@@ -70,6 +70,13 @@ export const DEFAULT_SETTINGS = {
   dealStatuses: null,
 }
 
+const MAP_STYLE_VALUES = new Set(['satellite', 'street', 'hybrid'])
+
+/** Invalid or missing map styles fall back to satellite. */
+export function normalizeMapStyle(value) {
+  return MAP_STYLE_VALUES.has(value) ? value : DEFAULT_SETTINGS.mapStyle
+}
+
 const DEPRECATED_PARCEL_BOUNDARY_COLORS = new Set(['#ffffff', '#fff', 'white'])
 
 /** Map retired parcel outline colors to the current default. */
@@ -121,6 +128,18 @@ function mergeSavedSettings(saved) {
   const parcelBoundaryColor = normalizeParcelBoundaryColor(merged.parcelBoundaryColor)
   if (parcelBoundaryColor !== merged.parcelBoundaryColor) {
     merged.parcelBoundaryColor = parcelBoundaryColor
+    settingsMigrationPending = true
+  }
+  const mapStyle = normalizeMapStyle(merged.mapStyle)
+  if (mapStyle !== merged.mapStyle) {
+    merged.mapStyle = mapStyle
+    settingsMigrationPending = true
+  }
+  // OpenFreeMap QA / a persisted street choice left many devices on street.
+  // Restore satellite unless the user picked a layer after this reset.
+  if (merged.mapStyle === 'street' && saved.mapStyleChosen !== true) {
+    merged.mapStyle = DEFAULT_SETTINGS.mapStyle
+    merged.mapStyleChosen = false
     settingsMigrationPending = true
   }
   return merged
@@ -178,6 +197,10 @@ export function updateSettings(partial, getToken) {
   }
   next.uiTheme = normalizeUiTheme(next.uiTheme)
   next.parcelBoundaryColor = normalizeParcelBoundaryColor(next.parcelBoundaryColor)
+  next.mapStyle = normalizeMapStyle(next.mapStyle)
+  if (Object.prototype.hasOwnProperty.call(partial, 'mapStyle')) {
+    next.mapStyleChosen = true
+  }
   try {
     localStorage.setItem(LS_KEY, JSON.stringify(next))
   } catch { /* ignore */ }

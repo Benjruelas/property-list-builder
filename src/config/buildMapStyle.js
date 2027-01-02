@@ -1,4 +1,6 @@
-import { CARTO_LABEL_ATTRIBUTION, CARTO_LABELS_LAYER_ID, getCartoLabelTileUrl, GLYPHS_URL } from './mapProviders'
+import { GLYPHS_URL } from './mapProviders'
+import { buildStreetLabelLayers, satelliteLabelSourcesAndLayers, OPENFREEMAP_PLANET_URL, OPENFREEMAP_GLYPHS_URL } from './streetBasemapStyle'
+import { normalizeUiTheme } from '../utils/uiTheme'
 
 /** Minimal style shown while basemap session loads (covered by AppLoadingScreen). */
 export function buildEmptyMapStyle() {
@@ -15,7 +17,7 @@ export function buildEmptyMapStyle() {
  * @param {{ tileUrl: string, tileSize: number, maxzoom: number, attribution: string, provider: string }} basemapSource
  * @param {'satellite' | 'street' | 'hybrid'} mapStyleSetting
  */
-export function buildMapStyle(basemapSource, mapStyleSetting) {
+export function buildMapStyle(basemapSource, mapStyleSetting, options = {}) {
   const sourceId = 'basemap'
   const layerId = 'basemap-layer'
 
@@ -37,21 +39,36 @@ export function buildMapStyle(basemapSource, mapStyleSetting) {
     },
   ]
 
-  // Satellite and hybrid imagery has no baked-in labels — overlay CARTO label tiles.
-  const labelTiles = getCartoLabelTileUrl(mapStyleSetting)
-  if (labelTiles) {
-    sources['carto-labels'] = {
-      type: 'raster',
-      tiles: [labelTiles],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: CARTO_LABEL_ATTRIBUTION,
+  // Satellite and hybrid imagery has no baked-in labels — overlay the same
+  // theme-invariant vector street names, house numbers, and POIs used on street.
+  if (mapStyleSetting === 'satellite' || mapStyleSetting === 'hybrid') {
+    const labels = satelliteLabelSourcesAndLayers()
+    Object.assign(sources, labels.sources)
+    layers.push(...labels.layers)
+    return {
+      version: 8,
+      sources,
+      layers,
+      glyphs: labels.glyphs,
     }
-    layers.push({
-      id: CARTO_LABELS_LAYER_ID,
-      type: 'raster',
-      source: 'carto-labels',
-    })
+  }
+
+  // Raster street fallbacks (Google / Mapbox) bake labels into the tiles.
+  // Overlay the same bright vector labels used on OpenFreeMap so dark and
+  // glass fallbacks stay readable when the raster glyphs are dim.
+  if (mapStyleSetting === 'street') {
+    const theme = normalizeUiTheme(options.uiTheme)
+    sources.openmaptiles = {
+      type: 'vector',
+      url: OPENFREEMAP_PLANET_URL,
+    }
+    layers.push(...buildStreetLabelLayers(theme))
+    return {
+      version: 8,
+      sources,
+      layers,
+      glyphs: OPENFREEMAP_GLYPHS_URL,
+    }
   }
 
   return {

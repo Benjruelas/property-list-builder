@@ -1,7 +1,32 @@
 import { resolveApiUrl } from '../utils/apiBase'
+import { normalizeUiTheme } from '../utils/uiTheme'
+import { buildStreetBasemapStyle, OPENFREEMAP_PLANET_URL } from './streetBasemapStyle'
 
 /** Bright is a light street style without 3D buildings — better for parcel outlines. */
 export const OPENFREEMAP_STREET_STYLE_URL = 'https://tiles.openfreemap.org/styles/bright'
+export const OPENFREEMAP_DARK_STYLE_URL = 'https://tiles.openfreemap.org/styles/dark'
+
+/** Light uses Bright, dark uses Dark, glass uses Dark retinted to the navy glass palette. */
+export const OPENFREEMAP_STREET_STYLE_URLS = {
+  light: OPENFREEMAP_STREET_STYLE_URL,
+  dark: OPENFREEMAP_DARK_STYLE_URL,
+  glass: OPENFREEMAP_DARK_STYLE_URL,
+}
+
+const DARK_LABEL_COLOR = '#f1f5f9'
+const DARK_LABEL_HALO = 'rgba(0, 0, 0, 0.88)'
+const GLASS_BACKGROUND = '#121826'
+const GLASS_WATER = '#1a2740'
+const GLASS_LAND = '#182233'
+const GLASS_BUILDING = '#0e1524'
+const GLASS_BUILDING_OUTLINE = '#243044'
+const GLASS_LABEL_COLOR = '#e0f2fe'
+const GLASS_LABEL_HALO = 'rgba(8, 12, 24, 0.92)'
+
+export function getOpenFreeMapStreetStyleUrl(uiTheme) {
+  return OPENFREEMAP_STREET_STYLE_URLS[normalizeUiTheme(uiTheme)]
+}
+
 export const OPENFREEMAP_STYLE_FETCH_TIMEOUT_MS = 8_000
 export const OPENFREEMAP_CONFIG_FETCH_TIMEOUT_MS = 2_500
 export const OPENFREEMAP_LOCAL_OVERRIDE_KEY = 'knockscout_openfreemap_street'
@@ -63,24 +88,82 @@ export function isValidOpenFreeMapStyle(style) {
   )
 }
 
+function liftSymbolLabels(style, color, halo) {
+  for (const layer of style.layers || []) {
+    if (layer?.type !== 'symbol') continue
+    const paint = { ...(layer.paint || {}) }
+    if (paint['text-color'] == null) continue
+    paint['text-color'] = color
+    paint['text-halo-color'] = halo
+    const width = Number(paint['text-halo-width'])
+    paint['text-halo-width'] = Number.isFinite(width) ? Math.max(width, 1.25) : 1.25
+    layer.paint = paint
+  }
+}
+
+function retintGlassFills(style) {
+  for (const layer of style.layers || []) {
+    if (!layer?.paint) continue
+    if (layer.id === 'background') {
+      layer.paint = { ...layer.paint, 'background-color': GLASS_BACKGROUND }
+    } else if (layer.id === 'water' || layer.id === 'road_area_pier') {
+      layer.paint = { ...layer.paint, 'fill-color': GLASS_WATER }
+    } else if (
+      layer.id === 'landuse_park'
+      || layer.id === 'landcover_wood'
+      || layer.id === 'landuse_residential'
+      || layer.id === 'landcover_ice_shelf'
+    ) {
+      layer.paint = { ...layer.paint, 'fill-color': GLASS_LAND }
+    } else if (layer.id === 'building') {
+      layer.paint = {
+        ...layer.paint,
+        'fill-color': GLASS_BUILDING,
+        'fill-outline-color': GLASS_BUILDING_OUTLINE,
+      }
+    }
+  }
+}
+
+/**
+ * Match street paint to the app theme. Light keeps OpenFreeMap Bright.
+ * Dark and glass lift dim labels so roads and place names stay readable.
+ * @param {object} style
+ * @param {string} [uiTheme]
+ */
+export function themeOpenFreeMapStreetStyle(style, uiTheme) {
+  const theme = normalizeUiTheme(uiTheme)
+  if (theme === 'light') return style
+  if (theme === 'glass') {
+    retintGlassFills(style)
+    liftSymbolLabels(style, GLASS_LABEL_COLOR, GLASS_LABEL_HALO)
+    return style
+  }
+  liftSymbolLabels(style, DARK_LABEL_COLOR, DARK_LABEL_HALO)
+  return style
+}
+
 /**
  * Stamp required attribution onto sources that omit it (Natural Earth raster).
  * MapLibre copies TileJSON attribution for the planet vector source.
  * @param {object} style
+ * @param {{ theme?: string }} [options]
  */
-export function adaptOpenFreeMapStyle(style) {
+export function adaptOpenFreeMapStyle(style, options = {}) {
+  const theme = normalizeUiTheme(options.theme ?? 'light')
   const next = JSON.parse(JSON.stringify(style))
   next.metadata = {
     ...(next.metadata && typeof next.metadata === 'object' ? next.metadata : {}),
     'knockscout:provider': 'openfreemap',
-    'knockscout:style': 'bright',
+    'knockscout:style': theme === 'light' ? 'bright' : theme === 'glass' ? 'glass' : 'dark',
+    'knockscout:theme': theme,
   }
   for (const source of Object.values(next.sources || {})) {
     if (source && typeof source === 'object' && !source.attribution) {
       source.attribution = OPENFREEMAP_ATTRIBUTION
     }
   }
-  return next
+  return themeOpenFreeMapStreetStyle(next, theme)
 }
 
 export function isOpenFreeMapResourceError(err) {
@@ -125,19 +208,20 @@ export async function resolveOpenFreeMapStreetEnabled(opts = {}) {
 }
 
 /**
- * Fetch and validate the OpenFreeMap Bright style JSON.
- * @param {{ timeoutMs?: number, url?: string }} [opts]
+ * Build the custom OpenFreeMap street style after confirming the planet source is reachable.
+ * @param {{ timeoutMs?: number, url?: string, theme?: string }} [opts]
  */
 export async function fetchOpenFreeMapStreetStyle(opts = {}) {
   const timeoutMs = opts.timeoutMs ?? OPENFREEMAP_STYLE_FETCH_TIMEOUT_MS
-  const url = opts.url || OPENFREEMAP_STREET_STYLE_URL
+  const theme = normalizeUiTheme(opts.theme)
+  const url = opts.url || OPENFREEMAP_PLANET_URL
   const res = await fetchJsonWithTimeout(url, timeoutMs)
   if (!res.ok) {
     throw new Error(`OpenFreeMap style HTTP ${res.status}`)
   }
-  const style = await res.json()
+  const style = buildStreetBasemapStyle(theme)
   if (!isValidOpenFreeMapStyle(style)) {
     throw new Error('Invalid OpenFreeMap style')
   }
-  return adaptOpenFreeMapStyle(style)
+  return style
 }

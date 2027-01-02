@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest'
 import {
   DEFAULT_SETTINGS,
   getSettings,
+  normalizeMapStyle,
   normalizeParcelBoundaryColor,
   updateSettings,
   consumeSettingsMigrationPending,
@@ -50,5 +51,46 @@ describe('getSettings parcel color migration', () => {
   it('blocks saving white through updateSettings', () => {
     updateSettings({ parcelBoundaryColor: '#ffffff' })
     expect(getSettings().parcelBoundaryColor).toBe(DEFAULT_SETTINGS.parcelBoundaryColor)
+  })
+})
+
+describe('normalizeMapStyle', () => {
+  it('keeps supported styles and falls back to satellite', () => {
+    expect(normalizeMapStyle('satellite')).toBe('satellite')
+    expect(normalizeMapStyle('street')).toBe('street')
+    expect(normalizeMapStyle('hybrid')).toBe('hybrid')
+    expect(normalizeMapStyle('roads')).toBe('satellite')
+    expect(normalizeMapStyle(undefined)).toBe('satellite')
+  })
+})
+
+describe('getSettings default map style', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    consumeSettingsMigrationPending()
+  })
+
+  it('defaults to satellite when storage is empty', () => {
+    expect(getSettings().mapStyle).toBe('satellite')
+    expect(DEFAULT_SETTINGS.mapStyle).toBe('satellite')
+  })
+
+  it('resets a stored street style that was never chosen after the satellite restore', () => {
+    localStorage.setItem(LS_KEY, JSON.stringify({ mapStyle: 'street', uiTheme: 'dark' }))
+    const settings = getSettings()
+    expect(settings.mapStyle).toBe('satellite')
+    expect(JSON.parse(localStorage.getItem(LS_KEY)).mapStyle).toBe('satellite')
+    expect(consumeSettingsMigrationPending()).toBe(true)
+  })
+
+  it('keeps street after the user explicitly picks it', () => {
+    updateSettings({ mapStyle: 'street' })
+    expect(getSettings().mapStyle).toBe('street')
+    expect(getSettings().mapStyleChosen).toBe(true)
+  })
+
+  it('keeps a stored hybrid choice', () => {
+    localStorage.setItem(LS_KEY, JSON.stringify({ mapStyle: 'hybrid' }))
+    expect(getSettings().mapStyle).toBe('hybrid')
   })
 })

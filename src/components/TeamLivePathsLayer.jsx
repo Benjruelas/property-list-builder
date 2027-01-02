@@ -1,20 +1,32 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Marker, Source, Layer } from 'react-map-gl/maplibre'
 import { colorForLiveUid, liveSessionLabel } from '../utils/teamLivePaths'
-import { pathGlowFromColor } from '../utils/pathColors'
+import { pathCasingForBasemap, pathGlowFromColor, pathStrokeForBasemap } from '../utils/pathColors'
+import { useBasemapLabelBeforeId } from '../hooks/useBasemapLabelBeforeId'
+import { moveLayersBelowBasemapLabels } from '../utils/mapLabelOrder'
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] }
 
 /**
  * Map overlay: teammate live trails + position markers (admin view).
  */
-export function TeamLivePathsLayer({ sessions = [] }) {
+export function TeamLivePathsLayer({ sessions = [], mapStyle = 'satellite', uiTheme = 'dark', mapRef }) {
+  const pathCasing = pathCasingForBasemap({ mapStyle, uiTheme })
+  const labelBeforeId = useBasemapLabelBeforeId(mapRef)
+  useEffect(() => {
+    moveLayersBelowBasemapLabels(mapRef?.current, [
+      'team-live-paths-glow',
+      'team-live-paths-casing',
+      'team-live-paths-casing-inner',
+      'team-live-paths-stroke',
+    ])
+  }, [mapRef, labelBeforeId, pathCasing, sessions.length])
   const geojson = useMemo(() => {
     const features = []
     for (const session of sessions) {
       const pts = Array.isArray(session.points) ? session.points : []
       if (pts.length < 2) continue
-      const color = colorForLiveUid(session.uid)
+      const color = pathStrokeForBasemap(colorForLiveUid(session.uid), { mapStyle, uiTheme })
       features.push({
         type: 'Feature',
         geometry: {
@@ -29,7 +41,7 @@ export function TeamLivePathsLayer({ sessions = [] }) {
       })
     }
     return { type: 'FeatureCollection', features }
-  }, [sessions])
+  }, [sessions, mapStyle, uiTheme])
 
   if (!sessions.length) return null
 
@@ -40,6 +52,7 @@ export function TeamLivePathsLayer({ sessions = [] }) {
           <Layer
             id="team-live-paths-glow"
             type="line"
+            beforeId={labelBeforeId}
             paint={{
               'line-color': ['get', 'glow'],
               'line-width': 10,
@@ -47,9 +60,38 @@ export function TeamLivePathsLayer({ sessions = [] }) {
             }}
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           />
+          {pathCasing ? (
+            <Layer
+              id="team-live-paths-casing"
+              type="line"
+              source="team-live-paths"
+              beforeId={labelBeforeId}
+              paint={{
+                'line-color': pathCasing.outer,
+                'line-width': 9,
+                'line-opacity': 0.95,
+              }}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            />
+          ) : null}
+          {pathCasing ? (
+            <Layer
+              id="team-live-paths-casing-inner"
+              type="line"
+              source="team-live-paths"
+              beforeId={labelBeforeId}
+              paint={{
+                'line-color': pathCasing.inner,
+                'line-width': 7,
+                'line-opacity': 0.95,
+              }}
+              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+            />
+          ) : null}
           <Layer
             id="team-live-paths-stroke"
             type="line"
+            beforeId={labelBeforeId}
             paint={{
               'line-color': ['get', 'color'],
               'line-width': 4,
