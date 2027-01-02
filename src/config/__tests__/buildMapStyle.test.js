@@ -75,4 +75,34 @@ describe('getMapboxFallbackSource', () => {
       expect(source).toBeNull()
     }
   })
+
+  it('themes Mapbox street fallbacks and leaves satellite unchanged', () => {
+    const token = import.meta.env.VITE_MAPBOX_ACCESS_TOKEN
+    if (!token) return
+    expect(getMapboxFallbackSource('street', 'light')?.tileUrl).toContain('streets-v12')
+    expect(getMapboxFallbackSource('street', 'dark')?.tileUrl).toContain('dark-v11')
+    expect(getMapboxFallbackSource('street', 'glass')?.tileUrl).toContain('dark-v11')
+    const satelliteLight = getMapboxFallbackSource('satellite', 'light')
+    const satelliteDark = getMapboxFallbackSource('satellite', 'dark')
+    const satelliteGlass = getMapboxFallbackSource('satellite', 'glass')
+    expect(satelliteLight?.tileUrl).toContain('mapbox.satellite')
+    expect(satelliteLight?.tileUrl).toBe(satelliteDark?.tileUrl)
+    expect(satelliteDark?.tileUrl).toBe(satelliteGlass?.tileUrl)
+  })
+})
+
+describe('satellite style ignores UI theme', () => {
+  it('builds the same satellite imagery and CARTO labels for every theme input', () => {
+    const source = {
+      tileUrl: 'https://example.com/sat/{z}/{x}/{y}',
+      tileSize: 512,
+      maxzoom: 22,
+      attribution: 'test',
+      provider: 'google',
+    }
+    const satellite = buildMapStyle(source, 'satellite')
+    expect(satellite.sources.basemap.tiles[0]).toBe(source.tileUrl)
+    expect(satellite.sources['carto-labels'].tiles[0]).toContain('light_only_labels')
+    expect(satellite.layers.map((layer) => layer.id)).toEqual(['basemap-layer', 'carto-labels-layer'])
+  })
 })

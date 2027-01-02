@@ -754,6 +754,7 @@ function App() {
   } = useBasemapStyle(settings.mapStyle, {
     onTileUrlRefresh: refreshBasemapTiles,
     enabled: showMap,
+    uiTheme: settings.uiTheme,
   })
   useEffect(() => {
     if (!showMap || basemapProvider !== 'openfreemap' || mapReady) return undefined

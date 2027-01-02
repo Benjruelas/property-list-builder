@@ -12,17 +12,19 @@ const {
   BASEMAP_SESSION_STORAGE_KEY,
 } = await import('../useBasemapStyle')
 
-function BasemapHarness({ mapStyle = 'satellite' }) {
-  const { basemapStatus, basemapProvider } = useBasemapStyle(mapStyle)
+function BasemapHarness({ mapStyle = 'satellite', uiTheme }) {
+  const { basemapStatus, basemapProvider, mapStyle: style } = useBasemapStyle(mapStyle, { uiTheme })
+  const tile = style?.sources?.basemap?.tiles?.[0] || ''
+  const theme = style?.metadata?.['knockscout:theme'] || ''
   return (
     <span data-testid="status">
-      {basemapStatus}:{basemapProvider || 'none'}
+      {basemapStatus}:{basemapProvider || 'none'}:{theme}:{tile}
     </span>
   )
 }
 
 function FallbackHarness() {
-  const { basemapStatus, basemapProvider, reportBasemapError } = useBasemapStyle('street')
+  const { basemapStatus, basemapProvider, reportBasemapError } = useBasemapStyle('street', { uiTheme: 'light' })
   return (
     <div>
       <span data-testid="status">
@@ -104,8 +106,9 @@ describe('useBasemapStyle fail-open on session failure', () => {
     render(<BasemapHarness />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('status').textContent).toBe('ready:mapbox')
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:mapbox:/)
     })
+    expect(screen.getByTestId('status').textContent).toContain('mapbox.satellite')
   })
 
   it('sets error when session fails and Mapbox token is missing', async () => {
@@ -115,7 +118,7 @@ describe('useBasemapStyle fail-open on session failure', () => {
     render(<BasemapHarness />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('status').textContent).toBe('error:none')
+      expect(screen.getByTestId('status').textContent).toMatch(/^error:none:/)
     })
   })
 })
@@ -158,15 +161,15 @@ describe('useBasemapStyle street provider selection', () => {
     const fetchMock = vi.fn((url) => {
       const href = String(url)
       if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
-      if (href.includes('tiles.openfreemap.org/styles/bright')) return jsonResponse(OPENFREEMAP_STYLE)
+      if (href.includes('tiles.openfreemap.org/styles/')) return jsonResponse(OPENFREEMAP_STYLE)
       return Promise.reject(new Error(`unexpected ${href}`))
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    render(<BasemapHarness mapStyle="street" />)
+    render(<BasemapHarness mapStyle="street" uiTheme="light" />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('status').textContent).toBe('ready:openfreemap')
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:openfreemap:light:/)
     })
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('google-tiles-session'))).toBe(false)
   })
@@ -175,7 +178,7 @@ describe('useBasemapStyle street provider selection', () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const href = String(url)
       if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
-      if (href.includes('tiles.openfreemap.org/styles/bright')) return Promise.reject(new Error('ofm down'))
+      if (href.includes('tiles.openfreemap.org/styles/')) return Promise.reject(new Error('ofm down'))
       if (href.includes('google-tiles-session')) {
         return jsonResponse({
           tileUrl: '/api/google-tiles-proxy?z={z}&x={x}&y={y}&session=test',
@@ -186,10 +189,10 @@ describe('useBasemapStyle street provider selection', () => {
       return Promise.reject(new Error(`unexpected ${href}`))
     }))
 
-    render(<BasemapHarness mapStyle="street" />)
+    render(<BasemapHarness mapStyle="street" uiTheme="light" />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('status').textContent).toBe('ready:google')
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:google:/)
     })
   })
 
@@ -202,10 +205,10 @@ describe('useBasemapStyle street provider selection', () => {
       return Promise.reject(new Error(`unexpected ${href}`))
     }))
 
-    render(<BasemapHarness mapStyle="street" />)
+    render(<BasemapHarness mapStyle="street" uiTheme="light" />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('status').textContent).toBe('ready:mapbox')
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:mapbox:/)
     })
   })
 
@@ -224,10 +227,10 @@ describe('useBasemapStyle street provider selection', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    render(<BasemapHarness mapStyle="street" />)
+    render(<BasemapHarness mapStyle="street" uiTheme="light" />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('status').textContent).toBe('ready:google')
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:google:/)
     })
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('openfreemap.org'))).toBe(false)
   })
@@ -249,7 +252,7 @@ describe('useBasemapStyle street provider selection', () => {
     render(<BasemapHarness mapStyle="satellite" />)
 
     await waitFor(() => {
-      expect(screen.getByTestId('status').textContent).toBe('ready:google')
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:google:/)
     })
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('openfreemap.org'))).toBe(false)
   })
@@ -258,7 +261,7 @@ describe('useBasemapStyle street provider selection', () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const href = String(url)
       if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
-      if (href.includes('tiles.openfreemap.org/styles/bright')) return jsonResponse(OPENFREEMAP_STYLE)
+      if (href.includes('tiles.openfreemap.org/styles/')) return jsonResponse(OPENFREEMAP_STYLE)
       if (href.includes('google-tiles-session')) {
         return jsonResponse({
           tileUrl: '/api/google-tiles-proxy?z={z}&x={x}&y={y}&session=test',
@@ -282,5 +285,79 @@ describe('useBasemapStyle street provider selection', () => {
     await waitFor(() => {
       expect(screen.getByTestId('status').textContent).toBe('ready:google')
     })
+  })
+
+  it('loads a theme-matched OpenFreeMap street style and reloads when the theme changes', async () => {
+    const fetchMock = vi.fn((url) => {
+      const href = String(url)
+      if (href.includes('/api/map-config')) return jsonResponse({ openFreeMapStreet: true })
+      if (href.includes('tiles.openfreemap.org/styles/')) return jsonResponse(OPENFREEMAP_STYLE)
+      return Promise.reject(new Error(`unexpected ${href}`))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const { rerender } = render(<BasemapHarness mapStyle="street" uiTheme="light" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:openfreemap:light:/)
+    })
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/styles/bright'))).toBe(true)
+
+    rerender(<BasemapHarness mapStyle="street" uiTheme="dark" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:openfreemap:dark:/)
+    })
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/styles/dark'))).toBe(true)
+
+    rerender(<BasemapHarness mapStyle="street" uiTheme="glass" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:openfreemap:glass:/)
+    })
+  })
+
+  it('keeps satellite on Mapbox imagery when Google tiles return 403', async () => {
+    const fetchMock = vi.fn((url) => {
+      const href = String(url)
+      if (href.includes('google-tiles-session')) {
+        return Promise.resolve({ ok: false, status: 403, json: async () => ({ error: 'forbidden' }) })
+      }
+      return Promise.reject(new Error(`unexpected ${href}`))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<BasemapHarness mapStyle="satellite" uiTheme="dark" />)
+
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:mapbox:/)
+    })
+    expect(screen.getByTestId('status').textContent).toContain('mapbox.satellite')
+    expect(screen.getByTestId('status').textContent).not.toContain('streets-v12')
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('openfreemap.org'))).toBe(false)
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('mapType=street'))).toBe(false)
+  })
+
+  it('does not change the satellite fallback when the UI theme changes', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const href = String(url)
+      if (href.includes('google-tiles-session')) {
+        return jsonResponse({
+          useClientFallback: true,
+          mapType: 'satellite',
+          provider: 'mapbox',
+        })
+      }
+      return Promise.reject(new Error(`unexpected ${href}`))
+    }))
+
+    const { rerender } = render(<BasemapHarness mapStyle="satellite" uiTheme="light" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toMatch(/^ready:mapbox:/)
+    })
+    const light = screen.getByTestId('status').textContent
+
+    rerender(<BasemapHarness mapStyle="satellite" uiTheme="glass" />)
+    await waitFor(() => {
+      expect(screen.getByTestId('status').textContent).toBe(light)
+    })
+    expect(light).toContain('mapbox.satellite')
   })
 })
