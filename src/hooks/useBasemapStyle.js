@@ -40,9 +40,9 @@ function persistSession(mapStyleSetting, data) {
   }
 }
 
-function readyStateFromSession(mapStyleSetting, sessionData) {
+function readyStateFromSession(mapStyleSetting, sessionData, uiTheme) {
   return {
-    mapStyle: buildMapStyle(normalizeGoogleSource(sessionData), mapStyleSetting),
+    mapStyle: buildMapStyle(normalizeGoogleSource(sessionData), mapStyleSetting, { uiTheme }),
     basemapStatus: 'ready',
     basemapProvider: 'google',
   }
@@ -94,7 +94,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
     if (mapStyleSetting === 'street') return loadingState()
     const cached = readPersistedSession(mapStyleSetting)
     if (!cached) return loadingState()
-    return readyStateFromSession(mapStyleSetting, cached)
+    return readyStateFromSession(mapStyleSetting, cached, uiTheme)
   })
 
   const sessionCacheRef = useRef({})
@@ -106,7 +106,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
 
   const applyBasemapSource = useCallback((basemapSource, provider) => {
     setState({
-      mapStyle: buildMapStyle(basemapSource, mapStyleSetting),
+      mapStyle: buildMapStyle(basemapSource, mapStyleSetting, { uiTheme: uiThemeRef.current }),
       basemapStatus: 'ready',
       basemapProvider: provider,
     })
@@ -240,7 +240,7 @@ export function useBasemapStyle(mapStyleSetting, options = {}) {
       const persisted = readPersistedSession(mapStyleSetting)
       if (persisted) {
         sessionCacheRef.current[mapStyleSetting] = persisted
-        setState(readyStateFromSession(mapStyleSetting, persisted))
+        setState(readyStateFromSession(mapStyleSetting, persisted, uiThemeRef.current))
         loadBasemap({ background: true })
         return
       }

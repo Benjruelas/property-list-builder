@@ -418,6 +418,21 @@ html[data-ui-theme='glass']:has(.map-panel-dialog.fullscreen-panel[data-state='o
   border-bottom: none !important;
 }
 
+/* Settings → Map data descriptions: ≥4.5:1 on dark, light, and glass panels. */
+.settings-map-data-copy {
+  color: #d4d4d4;
+  opacity: 1;
+}
+[data-ui-theme='light'] .settings-map-data-copy {
+  color: #374151;
+}
+[data-ui-theme='glass'] .settings-map-data-copy {
+  color: #ffffff;
+}
+[data-ui-theme='dark'] .settings-map-data-copy {
+  color: #d4d4d4;
+}
+
 [data-ui-theme='dark'] .map-panel.settings-panel input:not([type='checkbox']):not([type='radio']):not([type='file']),
 [data-ui-theme='dark'] .map-panel.settings-panel textarea,
 [data-ui-theme='dark'] .map-panel.settings-panel select {

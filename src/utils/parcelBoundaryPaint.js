@@ -19,9 +19,21 @@ function lightenUntilContrast(color, background, opacity) {
 }
 
 /**
+ * Dual casing under street parcel lines. Satellite stays uncased.
+ * Outer and inner rings keep a ≥3:1 edge on both pale and dark surfaces.
+ */
+export function parcelCasingForBasemap({ mapStyle, uiTheme } = {}) {
+  if (mapStyle !== 'street') return null
+  const theme = normalizeUiTheme(uiTheme)
+  if (theme === 'light') return { outer: '#0f172a', inner: '#ffffff' }
+  return { outer: '#f8fafc', inner: '#020617' }
+}
+
+/**
  * Parcel outline paint for the active basemap.
- * Satellite / hybrid / street-light keep the user's color and opacity.
- * Street dark and glass raise opacity or lighten the stroke to at least 3:1.
+ * Satellite / hybrid keep the user's color and opacity.
+ * Street raises opacity so the stroke stays solid over every surface it crosses.
+ * Street dark and glass also lighten the stroke when needed for 3:1 on the base.
  */
 export function parcelBoundaryPaint({
   color = '#2563eb',
@@ -35,17 +47,18 @@ export function parcelBoundaryPaint({
     return { color: nextColor, opacity: nextOpacity }
   }
   const theme = normalizeUiTheme(uiTheme)
+  const streetOpacity = Math.max(nextOpacity, 100)
   if (theme === 'light') {
-    return { color: nextColor, opacity: nextOpacity }
+    return { color: nextColor, opacity: streetOpacity }
   }
 
   const background = theme === 'glass' ? STREET_GLASS_BASEMAP : STREET_DARK_BASEMAP
-  const opacity01 = Math.max(0, Math.min(1, nextOpacity / 100))
+  const opacity01 = Math.max(0, Math.min(1, streetOpacity / 100))
   if (blendedContrast(nextColor, background, opacity01) >= MIN_PARCEL_CONTRAST) {
-    return { color: nextColor, opacity: nextOpacity }
+    return { color: nextColor, opacity: streetOpacity }
   }
 
-  for (let candidate = Math.max(nextOpacity, 80); candidate <= 100; candidate += 5) {
+  for (let candidate = Math.max(streetOpacity, 80); candidate <= 100; candidate += 5) {
     if (blendedContrast(nextColor, background, candidate / 100) >= MIN_PARCEL_CONTRAST) {
       return { color: nextColor, opacity: candidate }
     }

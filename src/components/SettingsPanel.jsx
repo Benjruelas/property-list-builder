@@ -876,7 +876,7 @@ export function SettingsPanel({
           </div>
 
           <Section panelOpen={isOpen} icon={Map} title="Map data">
-            <p className="text-xs opacity-70">
+            <p className="settings-map-data-copy text-xs">
               Map credits are listed here so the map itself stays clear.
             </p>
             <ul className="space-y-2">
@@ -890,7 +890,7 @@ export function SettingsPanel({
                   >
                     {credit.name}
                   </a>
-                  <span className="block text-xs opacity-60">{credit.detail}</span>
+                  <span className="settings-map-data-copy block text-xs">{credit.detail}</span>
                 </li>
               ))}
             </ul>

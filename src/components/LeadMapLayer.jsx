@@ -323,7 +323,6 @@ export function LeadMapLayer({
         id={GLOW_LAYER}
         type="circle"
         minzoom={DOTS_MIN_ZOOM}
-        beforeId={labelBeforeId}
         layout={{ visibility: layerVisibility }}
         paint={leadGlowPaint()}
       />
@@ -331,7 +330,6 @@ export function LeadMapLayer({
         id={CORE_LAYER}
         type="circle"
         minzoom={DOTS_MIN_ZOOM}
-        beforeId={labelBeforeId}
         layout={{ visibility: layerVisibility }}
         paint={{
           'circle-color': ['get', 'color'],
@@ -364,7 +362,6 @@ export function LeadMapLayer({
         id={ICON_LAYER}
         type="symbol"
         minzoom={DOTS_MIN_ZOOM}
-        beforeId={labelBeforeId}
         layout={{
           visibility: layerVisibility,
           'icon-image': ICON_ID,

@@ -11,8 +11,14 @@ import {
   PARCEL_SOURCE_LAYERS,
   PARCEL_FILL_LAYERS,
   PARCEL_LINE_LAYERS,
+  PARCEL_CASING_LAYERS,
+  PARCEL_SELECTED_FILL_LAYERS,
+  PARCEL_SELECTED_LINE_LAYERS,
   PARCEL_LABEL_SOURCE as LABEL_SOURCE,
   PARCEL_LABEL_LAYER as LABEL_LAYER,
+  parcelCasingLayerId,
+  parcelSelectedFillLayerId,
+  parcelSelectedLineLayerId,
   parcelPromoteId,
   parcelPromoteIdMatches,
 } from '@/config/parcelTiles'
@@ -24,8 +30,9 @@ import {
   buildLeadMapGeoJSON,
   buildParcelCentroidIndex,
 } from '@/utils/leadMapFeatures'
-import { parcelBoundaryPaint } from '@/utils/parcelBoundaryPaint'
+import { parcelBoundaryPaint, parcelCasingForBasemap } from '@/utils/parcelBoundaryPaint'
 import { queryRenderedFeaturesSafe } from '@/utils/mapQuery'
+import { addLayerBelowBasemapLabels } from '@/utils/mapLabelOrder'
 
 // LandRecords is a sparse pyramid. Source minzoom is 14 so empty z15 tiles can
 // keep a parent; layers themselves stay hidden until z15. maxzoom is 17 because
@@ -253,8 +260,20 @@ function hasParcelFillLayer(map) {
   }
 }
 
+const SELECTED_PARCEL_FILTER = ['any',
+  ['boolean', ['feature-state', 'clicked'], false],
+  ['boolean', ['feature-state', 'selected'], false],
+]
+
 function removeParcelStyle(map) {
-  for (const id of [LABEL_LAYER, ...PARCEL_LINE_LAYERS, ...PARCEL_FILL_LAYERS]) {
+  for (const id of [
+    LABEL_LAYER,
+    ...PARCEL_SELECTED_LINE_LAYERS,
+    ...PARCEL_SELECTED_FILL_LAYERS,
+    ...PARCEL_LINE_LAYERS,
+    ...PARCEL_CASING_LAYERS,
+    ...PARCEL_FILL_LAYERS,
+  ]) {
     try {
       if (safeGetLayer(map, id)) map.removeLayer(id)
     } catch { /* ignore */ }
@@ -267,11 +286,69 @@ function removeParcelStyle(map) {
   } catch { /* ignore */ }
 }
 
-function addParcelPaintLayers(map, { color, opacity }) {
+function addParcelPaintLayers(map, { color, opacity, mapStyle, uiTheme }) {
+  const casing = parcelCasingForBasemap({ mapStyle, uiTheme })
   for (let i = 0; i < PARCEL_SOURCE_LAYERS.length; i++) {
     const sourceLayer = PARCEL_SOURCE_LAYERS[i]
     const fillId = PARCEL_FILL_LAYERS[i]
     const lineId = PARCEL_LINE_LAYERS[i]
+    const outerId = parcelCasingLayerId(sourceLayer, 'outer')
+    const innerId = parcelCasingLayerId(sourceLayer, 'inner')
+    if (!safeGetLayer(map, fillId)) {
+      addLayerBelowBasemapLabels(map, {
+        id: fillId,
+        type: 'fill',
+        source: SOURCE_ID,
+        'source-layer': sourceLayer,
+        minzoom: PARCEL_LAYER_MIN_ZOOM,
+        paint: { 'fill-color': 'transparent', 'fill-opacity': 0.3 },
+      })
+    }
+    if (casing) {
+      if (!safeGetLayer(map, outerId)) {
+        addLayerBelowBasemapLabels(map, {
+          id: outerId,
+          type: 'line',
+          source: SOURCE_ID,
+          'source-layer': sourceLayer,
+          minzoom: PARCEL_LAYER_MIN_ZOOM,
+          paint: { 'line-color': casing.outer, 'line-width': 5, 'line-opacity': 0.95 },
+        })
+      }
+      if (!safeGetLayer(map, innerId)) {
+        addLayerBelowBasemapLabels(map, {
+          id: innerId,
+          type: 'line',
+          source: SOURCE_ID,
+          'source-layer': sourceLayer,
+          minzoom: PARCEL_LAYER_MIN_ZOOM,
+          paint: { 'line-color': casing.inner, 'line-width': 3.5, 'line-opacity': 0.95 },
+        })
+      }
+    } else {
+      for (const casingId of [outerId, innerId]) {
+        try {
+          if (safeGetLayer(map, casingId)) map.removeLayer(casingId)
+        } catch { /* style swap */ }
+      }
+    }
+    if (!safeGetLayer(map, lineId)) {
+      addLayerBelowBasemapLabels(map, {
+        id: lineId,
+        type: 'line',
+        source: SOURCE_ID,
+        'source-layer': sourceLayer,
+        minzoom: PARCEL_LAYER_MIN_ZOOM,
+        paint: { 'line-color': color, 'line-width': 2, 'line-opacity': opacity / 100 },
+      })
+    }
+  }
+
+  // Selected / clicked outlines stay above labels so the active parcel remains obvious.
+  for (let i = 0; i < PARCEL_SOURCE_LAYERS.length; i++) {
+    const sourceLayer = PARCEL_SOURCE_LAYERS[i]
+    const fillId = parcelSelectedFillLayerId(sourceLayer)
+    const lineId = parcelSelectedLineLayerId(sourceLayer)
     if (!safeGetLayer(map, fillId)) {
       map.addLayer({
         id: fillId,
@@ -279,7 +356,8 @@ function addParcelPaintLayers(map, { color, opacity }) {
         source: SOURCE_ID,
         'source-layer': sourceLayer,
         minzoom: PARCEL_LAYER_MIN_ZOOM,
-        paint: { 'fill-color': 'transparent', 'fill-opacity': 0.3 },
+        filter: SELECTED_PARCEL_FILTER,
+        paint: { 'fill-color': color, 'fill-opacity': 0.28 },
       })
     }
     if (!safeGetLayer(map, lineId)) {
@@ -289,7 +367,8 @@ function addParcelPaintLayers(map, { color, opacity }) {
         source: SOURCE_ID,
         'source-layer': sourceLayer,
         minzoom: PARCEL_LAYER_MIN_ZOOM,
-        paint: { 'line-color': color, 'line-width': 2, 'line-opacity': opacity / 100 },
+        filter: SELECTED_PARCEL_FILTER,
+        paint: { 'line-color': color, 'line-width': 3.5, 'line-opacity': 1 },
       })
     }
   }
@@ -535,9 +614,9 @@ export function PMTilesParcelLayer({
     if (!clickedFeatureIdRef.current) {
       applyClickedHighlight(clickedParcelId, clickedParcelId)
     } else {
-      repaint()
+      reapplyClickedHighlight()
     }
-  }, [boundaryColor, boundaryOpacity, mapStyle, uiTheme, clickedParcelId, applyClickedHighlight, clearClickedHighlight])
+  }, [boundaryColor, boundaryOpacity, mapStyle, uiTheme, clickedParcelId, applyClickedHighlight, clearClickedHighlight, reapplyClickedHighlight])
 
   useEffect(() => {
     const map = mapRef?.current
@@ -567,6 +646,19 @@ export function PMTilesParcelLayer({
 
   const reapplySelectedFeatureStatesRef = useRef(reapplySelectedFeatureStates)
   reapplySelectedFeatureStatesRef.current = reapplySelectedFeatureStates
+
+  useEffect(() => {
+    const map = mapRef?.current
+    if (!map || !layersAddedRef.current) return
+    addParcelPaintLayers(map, {
+      color: colorRef.current,
+      opacity: opacityRef.current ?? 80,
+      mapStyle,
+      uiTheme,
+    })
+    reapplyClickedHighlight()
+    reapplySelectedFeatureStates()
+  }, [mapRef, mapStyle, uiTheme, reapplyClickedHighlight, reapplySelectedFeatureStates])
 
   const syncLeadFeatureStates = useCallback(() => {
     const map = mapRef?.current
@@ -854,6 +946,8 @@ export function PMTilesParcelLayer({
         addParcelPaintLayers(map, {
           color: colorRef.current,
           opacity: opacityRef.current ?? 80,
+          mapStyle: mapStyleRef.current,
+          uiTheme: uiThemeRef.current,
         })
         ensureOwnershipIcons(map)
         if (!map.getSource(LABEL_SOURCE)) {
@@ -870,6 +964,8 @@ export function PMTilesParcelLayer({
           })
         }
         layersAddedRef.current = true
+        reapplyClickedHighlightRef.current?.()
+        reapplySelectedFeatureStatesRef.current?.()
         repaint()
         refreshLabels()
         syncLeadFeatureStatesRef.current?.()
@@ -899,10 +995,15 @@ export function PMTilesParcelLayer({
       addParcelPaintLayers(map, {
         color: colorRef.current,
         opacity: opacityRef.current ?? 80,
+        mapStyle: mapStyleRef.current,
+        uiTheme: uiThemeRef.current,
       })
       ensureOwnershipIcons(map)
+      reapplyClickedHighlightRef.current?.()
+      reapplySelectedFeatureStatesRef.current?.()
     }
     map.on('styledata', onStyleData)
+    map.on('style.load', onStyleData)
 
     // Refresh labels when the viewport settles — not on every parcel tile load.
     // Nationwide panning loads hundreds of vector tiles; per-tile label rebuilds
@@ -954,7 +1055,8 @@ export function PMTilesParcelLayer({
     const onEnter = () => { map.getCanvas().style.cursor = 'pointer' }
     const onLeave = () => { map.getCanvas().style.cursor = '' }
 
-    for (const fillId of PARCEL_FILL_LAYERS) {
+    const clickFillLayers = [...PARCEL_FILL_LAYERS, ...PARCEL_SELECTED_FILL_LAYERS]
+    for (const fillId of clickFillLayers) {
       map.on('click', fillId, onClick)
       map.on('mouseenter', fillId, onEnter)
       map.on('mouseleave', fillId, onLeave)
@@ -971,12 +1073,13 @@ export function PMTilesParcelLayer({
         map.off('idle', idleLabelHandler)
         idleLabelHandler = null
       }
-      for (const fillId of PARCEL_FILL_LAYERS) {
+      for (const fillId of clickFillLayers) {
         map.off('click', fillId, onClick)
         map.off('mouseenter', fillId, onEnter)
         map.off('mouseleave', fillId, onLeave)
       }
       map.off('styledata', onStyleData)
+      map.off('style.load', onStyleData)
       map.off('style.load', registerOoIcon)
       map.off('load', registerOoIcon)
       try {
@@ -1100,6 +1203,8 @@ export function PMTilesParcelLayer({
       addParcelPaintLayers(map, {
         color: colorRef.current,
         opacity: opacityRef.current ?? 80,
+        mapStyle: mapStyleRef.current,
+        uiTheme: uiThemeRef.current,
       })
       ensureOwnershipIcons(map)
       map.addSource(LABEL_SOURCE, { type: 'geojson', data: emptyGeoJSON })
@@ -1112,9 +1217,11 @@ export function PMTilesParcelLayer({
         paint: parcelLabelLayerPaint(mapStyleRef.current, uiThemeRef.current),
       })
       layersAddedRef.current = true
+      reapplyClickedHighlight()
+      reapplySelectedFeatureStates()
       repaint()
     } catch { /* ignore if style not ready */ }
-  }, [mapRef])
+  }, [mapRef, reapplyClickedHighlight, reapplySelectedFeatureStates])
 
   useEffect(() => {
     if (!onLayerReady) return

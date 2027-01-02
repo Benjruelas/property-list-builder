@@ -366,11 +366,32 @@ html[data-tasks-solo="1"]:not([data-tasks-solo-detail="1"]) .map-search-open-lay
   pointer-events: none;
 }
 
-/* #modal-root sits above #initial-loader, so Office would otherwise paint on the splash. */
+/* #modal-root sits above #initial-loader, so Office would otherwise paint on the splash.
+   Hide the action bar with the same rule so both chrome pieces appear together. */
 html:has(#initial-loader) .map-office,
 html:has(.app-loading-screen) .map-office,
-html:has(.permission-prompt-overlay) .map-office {
+html:has(.permission-prompt-overlay) .map-office,
+html:has(#initial-loader) .map-tool-orbit,
+html:has(.app-loading-screen) .map-tool-orbit,
+html:has(.permission-prompt-overlay) .map-tool-orbit {
   display: none !important;
+}
+
+@keyframes map-chrome-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.map-tool-orbit,
+.map-office {
+  animation: map-chrome-enter 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-tool-orbit,
+  .map-office {
+    animation: none;
+  }
 }
 
 @media (min-width: 768px) {

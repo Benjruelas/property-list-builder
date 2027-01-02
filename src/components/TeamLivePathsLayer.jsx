@@ -1,15 +1,26 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Marker, Source, Layer } from 'react-map-gl/maplibre'
 import { colorForLiveUid, liveSessionLabel } from '../utils/teamLivePaths'
 import { pathCasingForBasemap, pathGlowFromColor, pathStrokeForBasemap } from '../utils/pathColors'
+import { useBasemapLabelBeforeId } from '../hooks/useBasemapLabelBeforeId'
+import { moveLayersBelowBasemapLabels } from '../utils/mapLabelOrder'
 
 const EMPTY_FC = { type: 'FeatureCollection', features: [] }
 
 /**
  * Map overlay: teammate live trails + position markers (admin view).
  */
-export function TeamLivePathsLayer({ sessions = [], mapStyle = 'satellite', uiTheme = 'dark' }) {
+export function TeamLivePathsLayer({ sessions = [], mapStyle = 'satellite', uiTheme = 'dark', mapRef }) {
   const pathCasing = pathCasingForBasemap({ mapStyle, uiTheme })
+  const labelBeforeId = useBasemapLabelBeforeId(mapRef)
+  useEffect(() => {
+    moveLayersBelowBasemapLabels(mapRef?.current, [
+      'team-live-paths-glow',
+      'team-live-paths-casing',
+      'team-live-paths-casing-inner',
+      'team-live-paths-stroke',
+    ])
+  }, [mapRef, labelBeforeId, pathCasing, sessions.length])
   const geojson = useMemo(() => {
     const features = []
     for (const session of sessions) {
@@ -41,6 +52,7 @@ export function TeamLivePathsLayer({ sessions = [], mapStyle = 'satellite', uiTh
           <Layer
             id="team-live-paths-glow"
             type="line"
+            beforeId={labelBeforeId}
             paint={{
               'line-color': ['get', 'glow'],
               'line-width': 10,
@@ -49,20 +61,35 @@ export function TeamLivePathsLayer({ sessions = [], mapStyle = 'satellite', uiTh
             layout={{ 'line-cap': 'round', 'line-join': 'round' }}
           />
           {pathCasing ? (
-            <Layer
-              id="team-live-paths-casing"
-              type="line"
-              paint={{
-                'line-color': pathCasing,
-                'line-width': 7,
-                'line-opacity': 0.9,
-              }}
-              layout={{ 'line-cap': 'round', 'line-join': 'round' }}
-            />
+            <>
+              <Layer
+                id="team-live-paths-casing"
+                type="line"
+                beforeId={labelBeforeId}
+                paint={{
+                  'line-color': pathCasing.outer,
+                  'line-width': 9,
+                  'line-opacity': 0.95,
+                }}
+                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              />
+              <Layer
+                id="team-live-paths-casing-inner"
+                type="line"
+                beforeId={labelBeforeId}
+                paint={{
+                  'line-color': pathCasing.inner,
+                  'line-width': 7,
+                  'line-opacity': 0.95,
+                }}
+                layout={{ 'line-cap': 'round', 'line-join': 'round' }}
+              />
+            </>
           ) : null}
           <Layer
             id="team-live-paths-stroke"
             type="line"
+            beforeId={labelBeforeId}
             paint={{
               'line-color': ['get', 'color'],
               'line-width': 4,

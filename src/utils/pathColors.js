@@ -77,8 +77,12 @@ export function pathStrokeForBasemap(color, { mapStyle, uiTheme } = {}) {
   return '#92400e'
 }
 
-/** Dark casing under street-light routes so the stroke stays readable on pale roads. */
+/**
+ * Dual casing under street routes so the line stays ≥3:1 on every surface.
+ * Satellite keeps the original uncased stroke.
+ */
 export function pathCasingForBasemap({ mapStyle, uiTheme } = {}) {
-  if (mapStyle === 'street' && uiTheme === 'light') return '#0f172a'
-  return null
+  if (mapStyle !== 'street') return null
+  if (uiTheme === 'light') return { outer: '#0f172a', inner: '#ffffff' }
+  return { outer: '#020617', inner: '#f8fafc' }
 }

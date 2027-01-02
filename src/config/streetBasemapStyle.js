@@ -113,12 +113,29 @@ function labelLayer(id, sourceLayer, filter, palette, sizeStops, extraLayout = {
   }
 }
 
+export const BASEMAP_PLACE_LABEL_ID = 'basemap-place-label'
+
+/** Fill colors a parcel or route can cross on a street theme. */
+export function streetOverlaySurfaces(uiTheme) {
+  const palette = streetPaletteForTheme(uiTheme)
+  return [
+    palette.background,
+    palette.water,
+    palette.park,
+    palette.building,
+    palette.roadCasing,
+    palette.roadMinor,
+    palette.roadSecondary,
+    palette.roadPrimary,
+  ]
+}
+
 /** Shared crisp vector labels: street names, places, house numbers, sparse POIs. */
 export function buildStreetLabelLayers(paletteKey = 'satellite') {
   const palette = PALETTES[paletteKey] || PALETTES.satellite
   return [
     labelLayer(
-      'basemap-place-label',
+      BASEMAP_PLACE_LABEL_ID,
       'place',
       ['in', ['get', 'class'], ['literal', ['city', 'town', 'village']]],
       { ...palette, label: palette.place },

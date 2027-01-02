@@ -10,6 +10,8 @@ import {
   sortPathsForColorAssignment,
 } from '../pathColors'
 import { contrastRatio } from '../contrast'
+import { streetOverlaySurfaces } from '../../config/streetBasemapStyle'
+import { crossingContrast, MIN_CROSSING_CONTRAST } from '../overlayCrossing'
 
 describe('pathColors', () => {
   it('assigns unique colors for every path', () => {
@@ -69,12 +71,29 @@ describe('pathColors', () => {
     const streetLight = pathStrokeForBasemap(yellow, { mapStyle: 'street', uiTheme: 'light' })
     expect(streetLight).not.toBe(yellow)
     expect(contrastRatio(streetLight, '#f8f4f0')).toBeGreaterThanOrEqual(3)
-    expect(pathCasingForBasemap({ mapStyle: 'street', uiTheme: 'light' })).toBe('#0f172a')
+    expect(pathCasingForBasemap({ mapStyle: 'street', uiTheme: 'light' })).toEqual({
+      outer: '#0f172a',
+      inner: '#ffffff',
+    })
 
     expect(pathStrokeForBasemap(yellow, { mapStyle: 'satellite', uiTheme: 'light' })).toBe(yellow)
     expect(pathStrokeForBasemap(yellow, { mapStyle: 'street', uiTheme: 'dark' })).toBe(yellow)
     expect(pathStrokeForBasemap(yellow, { mapStyle: 'street', uiTheme: 'glass' })).toBe(yellow)
     expect(pathCasingForBasemap({ mapStyle: 'satellite', uiTheme: 'light' })).toBeNull()
-    expect(pathCasingForBasemap({ mapStyle: 'street', uiTheme: 'dark' })).toBeNull()
+    expect(pathCasingForBasemap({ mapStyle: 'street', uiTheme: 'dark' })).toEqual({
+      outer: '#020617',
+      inner: '#f8fafc',
+    })
+  })
+
+  it('keeps street route casings at least 3:1 against every surface they cross', () => {
+    const yellow = '#f59e0b'
+    for (const uiTheme of ['light', 'dark', 'glass']) {
+      const stroke = pathStrokeForBasemap(yellow, { mapStyle: 'street', uiTheme })
+      const casing = pathCasingForBasemap({ mapStyle: 'street', uiTheme })
+      for (const surface of streetOverlaySurfaces(uiTheme)) {
+        expect(crossingContrast(stroke, casing, surface)).toBeGreaterThanOrEqual(MIN_CROSSING_CONTRAST)
+      }
+    }
   })
 })

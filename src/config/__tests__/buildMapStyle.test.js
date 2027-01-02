@@ -24,7 +24,7 @@ describe('buildMapStyle', () => {
     expect(style.terrain).toBeUndefined()
   })
 
-  it('adds voyager labels for hybrid and none for street', () => {
+  it('adds vector labels for hybrid and bright street-fallback labels', () => {
     const source = {
       tileUrl: 'https://example.com/{z}/{x}/{y}',
       tileSize: 512,
@@ -36,9 +36,11 @@ describe('buildMapStyle', () => {
     expect(hybrid.layers.map((layer) => layer.id)).toContain('basemap-street-label')
     expect(hybrid.sources.openmaptiles).toBeTruthy()
 
-    const street = buildMapStyle(source, 'street')
-    expect(street.layers).toHaveLength(1)
-    expect(street.sources.openmaptiles).toBeUndefined()
+    const streetDark = buildMapStyle(source, 'street', { uiTheme: 'dark' })
+    expect(streetDark.layers.map((layer) => layer.id)).toContain('basemap-street-label')
+    expect(streetDark.layers.find((layer) => layer.id === 'basemap-street-label').paint['text-color']).toBe('#f8fafc')
+    const streetGlass = buildMapStyle(source, 'street', { uiTheme: 'glass' })
+    expect(streetGlass.layers.find((layer) => layer.id === 'basemap-place-label').paint['text-color']).toBe('#f0f9ff')
   })
 
   it('empty style has no sources', () => {

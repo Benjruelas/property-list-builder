@@ -79,6 +79,13 @@ test.describe('map overlays across basemaps', () => {
       'path-live-stroke',
       'leads-map-glow',
     ]))
+    await expect.poll(async () => {
+      const ids = String(await page.locator('html').getAttribute('data-map-layers') || '').split(',')
+      return ids.indexOf('parcels-line') > -1
+        && ids.indexOf('parcels-line') < ids.indexOf('basemap-place-label')
+        && ids.indexOf('path-live-stroke') < ids.indexOf('basemap-place-label')
+        && ids.indexOf('leads-map-glow') > ids.indexOf('basemap-poi-label')
+    }).toBe(true)
 
     const settings = await openMapSettings(page, testInfo)
     await settings.getByRole('button', { name: 'Street', exact: true }).click()
@@ -91,6 +98,13 @@ test.describe('map overlays across basemaps', () => {
 
     const streetOverlays = await overlayLayerIds(page)
     expect(streetOverlays).toEqual(satelliteOverlays)
+    await expect.poll(async () => {
+      const ids = String(await page.locator('html').getAttribute('data-map-layers') || '').split(',')
+      return ids.indexOf('parcels-line') < ids.indexOf('basemap-place-label')
+        && ids.indexOf('path-live-stroke') < ids.indexOf('basemap-place-label')
+        && ids.indexOf('leads-map-glow') > ids.indexOf('basemap-poi-label')
+        && ids.includes('parcels-casing')
+    }).toBe(true)
 
     await expect(page.locator('.maplibregl-ctrl-attrib')).toHaveCount(0)
     await expect(page.locator('.maplibregl-ctrl-logo')).toHaveCount(0)
